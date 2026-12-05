@@ -14,30 +14,30 @@ WALLPHP is a local-first, multi-language application generation, PHP protection 
 
 Compiled binaries (`wallphp.exe`, `wallphp-cli.exe`, `wallphp-api.exe`) are **intentionally excluded from git** (`.gitignore` and CI security hygiene disallow tracking native executables, private keys, or vendor loaders in source control). You have **two ways** to get the executables:
 
-### Option A — Download Ready-to-Run `.exe` (No Build Required)
+### Option A — 1-Click Windows Auto-Installer (Recommended, Zero Build Required)
 
-Every successful **WALLPHP CI** workflow run on GitHub Actions uploads compiled, checksummed executables (retained 14 days):
+Every successful **WALLPHP CI** workflow run on GitHub Actions uploads a clickable Windows Auto-Installer plus portable checksummed executables (retained 14 days):
 
 1. Open the repository's **Actions** tab on GitHub (`WALLPHP CI` workflow) and click the latest green run.
 2. Scroll to **Artifacts** at the bottom of the run page and download:
-   - **`wallphp-desktop-windows-amd64`** → extract **`wallphp.exe`** (Desktop GUI, double-click to launch) + `SHA256SUMS.txt`
-   - **`wallphp-cli-api-windows-amd64`** → extract **`wallphp-cli.exe`** (Terminal CLI & Live PHP/Laravel Lab) and **`wallphp-api.exe`** (Owner API) + `SHA256SUMS.txt`
+   - **`wallphp-windows-installer-amd64`** *(Recommended)* → extract and double-click **`WALLPHP-Setup-Windows-amd64.exe`**! Installs `wallphp.exe` (Desktop GUI), `wallphp-cli.exe`, and `wallphp-api.exe` into `%LOCALAPPDATA%\WALLPHP` (no admin password needed, safe with spaces in usernames), adds it to your User `PATH`, creates Desktop & Start Menu shortcuts, and offers to launch **`wallphp.exe --auto-bootstrap`** automatically to download verified portable runtimes.
+   - **`wallphp-desktop-windows-amd64`** → portable standalone **`wallphp.exe`** (built with `-tags desktop,production -H windowsgui`) + `SHA256SUMS.txt`.
+   - **`wallphp-cli-api-windows-amd64`** → portable **`wallphp-cli.exe`** + **`wallphp-api.exe`** + `SHA256SUMS.txt`.
    - *(Ubuntu equivalents: `wallphp-desktop-ubuntu-amd64` and `wallphp-cli-api-ubuntu-amd64`)*
-3. Verify the checksum on Windows PowerShell before launching:
+3. Verify the checksum on Windows PowerShell before launching (optional):
    ```powershell
-   Get-FileHash .\wallphp.exe -Algorithm SHA256
-   Get-Content .\SHA256SUMS.txt
+   Get-FileHash .\WALLPHP-Setup-Windows-amd64.exe -Algorithm SHA256
+   Get-Content .\INSTALLER-SHA256SUMS.txt
    ```
-4. Double-click **`wallphp.exe`** (requires Windows 10/11 Microsoft Edge WebView2 Runtime, preinstalled on Windows 11 and modern Windows 10).
 
-### Option B — Build Locally on Windows (Produces `bin\wallphp.exe`)
+### Option B — Build & Auto-Install Locally on Windows
 
 **Prerequisites:**
 - **Node.js 22 LTS (`>=22.22.2`)** — required for Vite 8 + Vitest 5 + jsdom 31 (`winget install OpenJS.NodeJS.LTS`)
 - **Go 1.24+** (`winget install GoLang.Go`)
-- **Optional PHP 8.3+ CLI** with `openssl`, `sodium`, `pdo_sqlite`, `mbstring`, `fileinfo`, `curl`, `dom`, `xml` (needed only to execute live PHP / Laravel 13 encryption demos locally; the Desktop GUI builds and runs without PHP)
+- **Optional PHP 8.3+ CLI** (or let WALLPHP's built-in SHA-256 verified Auto-Bootstrapper download portable Windows PHP 8.4 NTS automatically!)
 
-**One-command setup, test, build & launch (Windows PowerShell):**
+**One-command local build & auto-install (Windows PowerShell):**
 
 ```powershell
 # 1. Allow this session's PowerShell script (safe, process-only)
@@ -46,30 +46,37 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 # 2. Check environment prerequisites
 npm run doctor
 
-# 3. Install frontend deps, run checks/tests, compile .\bin\wallphp*.exe, and launch the GUI
+# 3. Build production Wails binaries (-tags desktop,production), install into %LOCALAPPDATA%\WALLPHP,
+#    add User PATH, create Desktop & Start Menu shortcuts, and launch wallphp.exe --auto-bootstrap:
+.\scripts\install-wallphp-windows.ps1
+```
+
+Or build into `.\bin\` without installing into `%LOCALAPPDATA%\WALLPHP`:
+
+```powershell
 .\scripts\windows-setup-and-run.ps1 -LaunchGui
 ```
 
-After the script finishes, all three Windows executables live in **`.\bin\`**:
+After a local build, all three Windows executables live in **`.\bin\`**:
 
 | Executable | Location after local build | Purpose |
 |---|---|---|
-| **Desktop GUI** | `bin\wallphp.exe` | Native Wails v2 + Svelte 5 Desktop Application (10 views, WebView2, no console window) |
+| **Desktop GUI** | `bin\wallphp.exe` | Native Wails v2 + Svelte 5 Desktop Application (`-tags desktop,production -H windowsgui`) |
 | **Headless CLI** | `bin\wallphp-cli.exe` | Terminal inspection, PHP encryption, Laravel 13 Code Studio, live tests, loopback preview |
 | **Owner API** | `bin\wallphp-api.exe` | HTTPS/MySQL licensing & Merchant-of-Record webhook backend |
 | **Checksums** | `bin\SHA256SUMS.txt` | SHA-256 verification digests for all three binaries |
 
-**Manual Windows build commands** (if you prefer running each step yourself):
+**Manual Windows build commands** (always include **`-tags desktop,production`** for `cmd/wallphp`!):
 
 ```powershell
 npm run setup                                                                       # installs frontend/package-lock.json
 npm run check                                                                       # svelte-check + TypeScript
-npm test                                                                            # 32 Vitest UI & a11y tests
+npm test                                                                            # 33 Vitest UI & a11y tests
 npm run build                                                                       # builds frontend/dist (required BEFORE go build!)
 New-Item -ItemType Directory -Force -Path bin | Out-Null
-go build -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o bin\wallphp.exe .\cmd\wallphp
-go build -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp-cli.exe .\cmd\wallphp-cli
-go build -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp-api.exe .\cmd\wallphp-api
+go build -tags desktop,production -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o bin\wallphp.exe .\cmd\wallphp
+go build                          -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp-cli.exe .\cmd\wallphp-cli
+go build                          -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp-api.exe .\cmd\wallphp-api
 ```
 
 ### Option C — Build Locally on Ubuntu 24.04 / Linux (Produces `bin/wallphp`)
@@ -78,7 +85,7 @@ go build -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp
 # Install GTK3 + WebKit2GTK 4.1 development libraries (Ubuntu 24.04)
 sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config jq
 
-# Install deps, run checks/tests, compile ./bin/{wallphp,wallphp-cli,wallphp-api}, and run live PHP demo
+# Install deps, run checks/tests, compile ./bin/{wallphp,wallphp-cli,wallphp-api} (-tags desktop,production,webkit2_41), and run live PHP demo
 ./scripts/unix-setup-and-run.sh --run-cli-demo
 
 # Launch the native Desktop GUI (on a desktop Linux session):
@@ -93,7 +100,7 @@ sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-de
 ## Launching & Managing WALLPHP
 
 ### 1. Desktop GUI (`wallphp.exe` / `wallphp`) & Automatic Runtime Bootstrapper
-- **Launch:** Double-click `bin\wallphp.exe` (or run `.\bin\wallphp.exe` in PowerShell / `./bin/wallphp` on Linux).
+- **Launch:** Double-click `WALLPHP Desktop` on your Desktop / Start Menu (or run `bin\wallphp.exe` / `./bin/wallphp`).
 - **Automatic Environment & Compiler Download (Optional & Verified):**
   - On startup, `wallphp.exe` locally probes your system for **PHP CLI (8.3/8.4 + extensions)**, **Composer 2**, **Go Compiler**, **Node.js 22+ LTS**, and **Git** (zero network calls until opted in).
   - Open **Runtime & Engines (`Alt+3`) → Environment & Compiler Auto-Bootstrapper** to preview and 1-click download any missing open-source runtimes/compilers into isolated **`%USERPROFILE%\.wallphp\toolchains\`** (or `~/.wallphp/toolchains/`) — verified with **mandatory SHA-256 checksums** over a strict HTTPS allowlist (`downloads.php.net`, `windows.php.net`, `getcomposer.org`, `go.dev`, `dl.google.com`, `nodejs.org`) and safe archive extraction, with portable `php.ini` auto-configured for Windows PHP!
@@ -149,6 +156,7 @@ sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-de
 
 | Symptom / Error | Cause | Exact Fix |
 |---|---|---|
+| `Wails applications will not build without the correct build tags` | `cmd/wallphp` was compiled with plain `go build` without `-tags desktop,production`. | Rebuild with **`-tags desktop,production`** (Windows/macOS) or **`-tags desktop,production,webkit2_41`** (Ubuntu), or run **`.\scripts\install-wallphp-windows.ps1`** / download **`WALLPHP-Setup-Windows-amd64.exe`** from CI Artifacts. |
 | `npm error code ENOENT: Could not read package.json` | Older clones only had `frontend/package.json`, not a root `package.json`. | Pull latest branch (includes root `package.json`) and run `npm run setup` (or `npm --prefix frontend ci`). |
 | `npm warn EBADENGINE` / `ERR_REQUIRE_ESM` / `SyntaxError` during `npm ci` or `npm test` | Node.js is older than `22.22.2` (required by Vitest 5 + jsdom 31; Vite 8 needs `>=20.19.0` or `>=22.12.0`). | Upgrade to Node.js 22 LTS (`winget install OpenJS.NodeJS.LTS` or `nvm install 22 && nvm use 22`), then re-open terminal and run `npm run doctor`. |
 | `npm.ps1 cannot be loaded because running scripts is disabled` (`PSSecurityException`) | Default Windows PowerShell execution policy blocks `.ps1` shims. | Run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in PowerShell, or run `npm.cmd` / Command Prompt (`cmd.exe`). |
@@ -225,7 +233,7 @@ Go executables are not PHP Zend extensions. A real PHP extension must match the 
 - [ADR-0001: Platform boundaries](docs/11-decisions/ADR-0001-platform-boundaries.md)
 - [ADR-0002: Payments, plugins, tooling, and AI policy](docs/11-decisions/ADR-0002-payments-plugins-ai-policy.md)
 - [Antigravity instructions](AGENTS.md) and [cloud environment setup](.agents/environment.json)
-- [Windows setup & build script](scripts/windows-setup-and-run.ps1) and [Unix setup & build script](scripts/unix-setup-and-run.sh)
+- [Windows auto-installer script](scripts/install-wallphp-windows.ps1), [NSIS installer spec](packaging/windows/wallphp-installer.nsi), [Windows setup & build script](scripts/windows-setup-and-run.ps1), and [Unix setup & build script](scripts/unix-setup-and-run.sh)
 
 ## Non-negotiable engineering rules
 

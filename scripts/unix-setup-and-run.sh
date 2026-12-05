@@ -77,19 +77,23 @@ echo "==> 3/5 Running go vet & compiling hardened binaries into ./bin/"
 mkdir -p bin
 go vet ./...
 
-DESKTOP_BUILD_TAGS=()
+DESKTOP_BUILD_TAGS=(-tags desktop,production)
 if [ "$(uname -s)" = "Linux" ]; then
   if pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
-    DESKTOP_BUILD_TAGS=(-tags webkit2_41)
+    DESKTOP_BUILD_TAGS=(-tags desktop,production,webkit2_41)
   else
     echo "WARN: libwebkit2gtk-4.1-dev not detected via pkg-config."
     echo "      On Ubuntu 24.04 install: sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config"
-    DESKTOP_BUILD_TAGS=(-tags webkit2_41)
+    DESKTOP_BUILD_TAGS=(-tags desktop,production,webkit2_41)
   fi
 fi
 
 go vet "${DESKTOP_BUILD_TAGS[@]}" ./cmd/wallphp
 go build -trimpath -buildvcs=false -ldflags="-s -w" "${DESKTOP_BUILD_TAGS[@]}" -o bin/wallphp ./cmd/wallphp
+if grep -aFq "Wails applications will not build without the correct build tags" bin/wallphp; then
+  echo "ERROR: bin/wallphp compiled with Wails stub instead of desktop,production runtime!" >&2
+  exit 1
+fi
 go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp-cli ./cmd/wallphp-cli
 go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp-api ./cmd/wallphp-api
 

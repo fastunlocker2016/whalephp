@@ -146,8 +146,15 @@ try {
     & $goExe vet ./...
     if ($LASTEXITCODE -ne 0) { throw "go vet failed (exit $LASTEXITCODE)" }
 
-    & $goExe build -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o $guiExe ./cmd/wallphp
-    if ($LASTEXITCODE -ne 0) { throw "go build ./cmd/wallphp failed (exit $LASTEXITCODE)" }
+    & $goExe vet -tags desktop,production ./cmd/wallphp
+    if ($LASTEXITCODE -ne 0) { throw "go vet -tags desktop,production ./cmd/wallphp failed (exit $LASTEXITCODE)" }
+
+    & $goExe build -tags desktop,production -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o $guiExe ./cmd/wallphp
+    if ($LASTEXITCODE -ne 0) { throw "go build -tags desktop,production ./cmd/wallphp failed (exit $LASTEXITCODE)" }
+
+    if (Select-String -Path $guiExe -SimpleMatch "Wails applications will not build without the correct build tags" -Quiet) {
+        throw "Regression detected: wallphp.exe was linked against Wails stub instead of production runtime!"
+    }
 
     & $goExe build -trimpath -buildvcs=false "-ldflags=-s -w" -o $cliExe ./cmd/wallphp-cli
     if ($LASTEXITCODE -ne 0) { throw "go build ./cmd/wallphp-cli failed (exit $LASTEXITCODE)" }

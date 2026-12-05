@@ -194,9 +194,13 @@ jobs:
 
       - name: Vet and build hardened Wails desktop binary (Ubuntu)
         run: |
-          go vet -tags webkit2_41 ./cmd/wallphp
+          go vet -tags desktop,production,webkit2_41 ./cmd/wallphp
           mkdir -p bin
-          go build -trimpath -buildvcs=false -ldflags="-s -w" -tags webkit2_41 -o bin/wallphp ./cmd/wallphp
+          go build -tags desktop,production,webkit2_41 -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp ./cmd/wallphp
+          if grep -aFq "Wails applications will not build without the correct build tags" bin/wallphp; then
+            echo "ERROR: bin/wallphp linked against Wails stub instead of production runtime!" >&2
+            exit 1
+          fi
           (cd bin && sha256sum wallphp > SHA256SUMS.txt)
           cat bin/SHA256SUMS.txt
 
@@ -211,7 +215,7 @@ jobs:
           if-no-files-found: error
 
   desktop-windows:
-    name: Wails Desktop Build (Windows)
+    name: Wails Desktop & Auto-Installer Build (Windows)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -235,15 +239,56 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: Vet and build hardened Wails desktop binary (Windows)
+      - name: Vet and build hardened Wails production desktop, CLI & API binaries (Windows)
         shell: pwsh
         run: |
-          go vet ./cmd/wallphp
+          go vet -tags desktop,production ./cmd/wallphp
           New-Item -ItemType Directory -Force -Path bin | Out-Null
-          go build -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o bin/wallphp.exe ./cmd/wallphp
-          $h = (Get-FileHash -Path bin/wallphp.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -Path bin/SHA256SUMS.txt -Value "$h  wallphp.exe" -Encoding UTF8
+          go build -tags desktop,production -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o bin/wallphp.exe ./cmd/wallphp
+          if (Select-String -Path bin/wallphp.exe -SimpleMatch "Wails applications will not build without the correct build tags" -Quiet) {
+            throw "ERROR: bin/wallphp.exe linked against Wails stub instead of desktop,production runtime!"
+          }
+          go build -trimpath -buildvcs=false "-ldflags=-s -w" -o bin/wallphp-cli.exe ./cmd/wallphp-cli
+          go build -trimpath -buildvcs=false "-ldflags=-s -w" -o bin/wallphp-api.exe ./cmd/wallphp-api
+          $lines = @("bin/wallphp.exe", "bin/wallphp-cli.exe", "bin/wallphp-api.exe") | ForEach-Object {
+            $h = (Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $(Split-Path -Leaf $_)"
+          }
+          Set-Content -Path bin/SHA256SUMS.txt -Value ($lines -join "`n") -Encoding UTF8
           Get-Content bin/SHA256SUMS.txt
+
+      - name: Build Windows Auto-Installer (WALLPHP-Setup-Windows-amd64.exe via NSIS)
+        shell: pwsh
+        run: |
+          $makensis = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          if (-not $makensis -and (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            $makensisPath = "C:\Program Files (x86)\NSIS\makensis.exe"
+          } elseif ($makensis) {
+            $makensisPath = $makensis.Source
+          } else {
+            choco install nsis -y --no-progress
+            $makensisPath = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          & $makensisPath /V3 packaging/windows/wallphp-installer.nsi
+          if ($LASTEXITCODE -ne 0) {
+            throw "makensis failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Test-Path "bin/WALLPHP-Setup-Windows-amd64.exe")) {
+            throw "Expected installer bin/WALLPHP-Setup-Windows-amd64.exe was not produced"
+          }
+          $ih = (Get-FileHash -Path bin/WALLPHP-Setup-Windows-amd64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path bin/INSTALLER-SHA256SUMS.txt -Value "$ih  WALLPHP-Setup-Windows-amd64.exe" -Encoding UTF8
+          Get-Content bin/INSTALLER-SHA256SUMS.txt
+
+      - name: Upload Windows Auto-Installer (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-windows-installer-amd64
+          path: |
+            bin/WALLPHP-Setup-Windows-amd64.exe
+            bin/INSTALLER-SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Upload Windows Desktop GUI executable (.exe)
         uses: actions/upload-artifact@v4
