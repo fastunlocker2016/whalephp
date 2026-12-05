@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
 )
 
 type parsedEnvelopeFrame struct {
@@ -448,7 +450,11 @@ func TestPreparePHPPlaintextEdgeCasesAndLiveExecution(t *testing.T) {
 	}
 
 	t.Run("live_php_shebang_bom_strict_types_sealed_execution", func(t *testing.T) {
-		phpBin, _ := requireLivePHPWithCrypto(t)
+		phpBin, fp := requireLivePHPWithCrypto(t)
+		strictVal := "1"
+		if len(runtimephp.DetectIntrospectionModules(fp.CLI.LoadedModules, fp.CLI.ZendModules)) > 0 {
+			strictVal = "0"
+		}
 
 		aesKey, err := GenerateEnvelopeKey()
 		if err != nil {
@@ -522,7 +528,7 @@ func TestPreparePHPPlaintextEdgeCasesAndLiveExecution(t *testing.T) {
 		cmd.Dir = workDir
 		cmd.Env = append(os.Environ(),
 			EnvEnvelopeKey+"="+hexKey,
-			EnvStrictRuntime+"=1",
+			EnvStrictRuntime+"="+strictVal,
 		)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
