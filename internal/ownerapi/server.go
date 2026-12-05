@@ -16,6 +16,7 @@ import (
 	"github.com/fastunlocker2016/whalephp/internal/clock"
 	"github.com/fastunlocker2016/whalephp/internal/config"
 	"github.com/fastunlocker2016/whalephp/internal/licensing"
+	"github.com/fastunlocker2016/whalephp/internal/version"
 )
 
 // ServerConfig configures the hardened Go Owner API HTTP handler.
@@ -183,9 +184,12 @@ func (s *Server) handleWellKnownTDMRep(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	info := version.Current()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "ok",
 		"service": "wallphp-owner-api",
+		"version": info.Version,
+		"commit":  info.Commit,
 	})
 }
 

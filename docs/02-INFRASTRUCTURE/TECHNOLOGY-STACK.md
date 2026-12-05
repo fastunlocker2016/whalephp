@@ -1,48 +1,26 @@
-# WHALE PHP PROTECT — Technology Stack
+# WALLPHP — Technology Stack (`v0.8.0`)
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Application language | Go | Desktop logic, adapters, owner API |
-| Desktop host | Wails | Native Windows desktop shell |
-| Frontend | Svelte + TypeScript | Modern component-driven UI |
-| Styling | CSS design tokens and reusable components | Keep dependencies lean |
-| Local DB | SQLite | Embedded single-file storage |
-| Server DB | MySQL | Owner licensing records |
-| API | Go HTTP + JSON | Versioned HTTPS endpoints |
-| License signatures | Ed25519 using vetted Go crypto | Private key stays server-side/offline |
-| Vendor integration | Official PHPcube and ionCube CLIs | Isolated child processes |
-| Runtime validation | Linux x86_64 environments | Exact PHP/loader combinations |
+| Primary application core | **Go 1.26+** | Desktop services, CLI, archive/scanner security, Laravel Code Studio, Owner API |
+| Native PHP cryptographic core (`ADR-0003`) | **Rust 2021 (`native/wallphp-crypto-rs`)** | Zero external Cargo dependencies; links vetted OpenSSL 3 `libcrypto` (AES-256-GCM, Ed25519, HKDF-SHA256, `OPENSSL_cleanse`) |
+| Native PHP Zend loader (`ADR-0003`) | **Narrow C Zend extension (`native/wallphp-zend-ext`)** | Compiles `wallphp_loader_php8.x.so` (Linux) & `config.w32` (Windows PHP SDK); hooks `zend_compile_file()` with zero `eval()` |
+| Desktop host | **Wails v2 (`v2.17.x`)** | Windows WebView2 (`-tags desktop,production -H windowsgui`) & Ubuntu WebKit2GTK 4.1 (`-tags desktop,production,webkit2_41`) |
+| Frontend UI | **Svelte 5 + TypeScript + Vite 8** | Presentational only; Dark Neutral & Crisp Daylight themes; `sourcemap: false` in production; 34 Vitest unit/a11y tests |
+| Local database | **Pure-Go SQLite (`modernc.org/sqlite`)** | Zero CGO local metadata storage (`~/.wallphp/wallphp.db`) |
+| Server database | **MySQL 8.x** | Owner API licensing, customer, and idempotent webhook persistence |
+| Version control & provenance | **Authoritative `VERSION` + `internal/version`** | Injected via Go `-ldflags`, Rust `Cargo.toml`, C `PHP_WALLPHP_LOADER_VERSION`, and NSIS `/DAPP_VERSION` |
+| CI, security & release automation | **GitHub Actions** | `ci.yml` (12 jobs across Ubuntu, Windows, PHP 8.1–8.5), `security-scan.yml` (secret audit, `govulncheck`, `npm audit`, Rust `clippy`, `AN-007`), `release.yml` (SemVer `v*.*.*` releases) |
 
-## Why Go
+## Language Boundary Rationale
 
-Go gives the project one primary language for desktop services, engine adapters, and owner API. It offers a straightforward toolchain, strong process management, concurrency, and a small operational footprint.
+- **Go** is the primary language for all orchestration, I/O security, HTTP APIs, and cross-platform CLI/desktop delivery.
+- **Rust** (`ADR-0003`) handles binary `WPHP01` frame parsing, PHP comment/docblock stripping, and FFI cryptographic verification with memory safety and deterministic zeroization (`OPENSSL_cleanse`), while maintaining **zero external crates** for air-gapped buildability and minimal supply-chain surface.
+- **C** (`ADR-0003`) is restricted strictly to the thin PHP Zend ABI shim (`wallphp_loader.c`) because PHP modules must conform to the native C Zend ABI (`ZEND_MODULE_API_NO`); Go binaries are never PHP Zend extensions.
 
-## Why Wails + Svelte
+## Dependency & Supply-Chain Policy
 
-A pure Go widget toolkit may limit the visual flexibility needed for a premium desktop experience. Wails provides a native desktop shell while Svelte/TypeScript gives precise control over layout, typography, interaction, and reusable components.
-
-The frontend is a presentation layer. Validation, build orchestration, licensing decisions, and persistence belong in Go.
-
-## Dependency policy
-
-- Prefer the Go standard library where practical.
-- Select a stable Wails release after validating packaging and WebView2 requirements.
-- Keep frontend dependencies small and pinned.
-- Use explicit SQL migrations rather than a heavy ORM.
-- Use vetted, maintained cryptographic libraries.
-- Review dependency licenses and security advisories before adoption.
-
-## Optional language policy
-
-- Rust: only for a measured low-level, performance, or memory-safety requirement.
-- C: only for a required native ABI or vendor SDK.
-- C#: only if a vendor or Windows integration has no practical Go binding.
-- Any exception must be isolated behind a narrow, tested interface.
-
-## Build and release environments
-
-- Windows x64 is the initial desktop target.
-- Build and test owner API on a supported Linux server environment.
-- Run protected-output tests in clean Linux x86_64 images.
-- Keep encoder installations and vendor licenses outside source control.
-- Pin toolchain and dependency versions for reproducible releases.
+- Prefer the Go standard library and zero-dependency Rust + system OpenSSL 3.
+- Keep `frontend/package-lock.json` minimal and audited (`npm audit --omit=dev --audit-level=high`).
+- Run weekly Dependabot updates (`.github/dependabot.yml`) and `govulncheck ./...` on every PR and weekly schedule.
+- Never commit compiled binaries, `.env` files, private keys, or third-party vendor loaders to source control.

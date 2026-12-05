@@ -1,34 +1,23 @@
-# 03 — Phase M03: First Protected Builds
+# 03 — Phase M03: Isolated Protected Builds & Automated Batch Encryption (`v0.8.0`)
 
-**Status:** Planned  
-**Depends on:** M01 and M02  
-**Goal:** Produce and validate the first real protected artifacts using official licensed engines.
+**Status:** Completed (Phases 3, 6, 7 & 8)  
+**Goal:** Produce reproducible, isolated, integrity-verified protected PHP builds with zero source mutation and automated live runtime verification.
 
-## Scope
+## Implemented Capabilities
 
-- Separate PHPcube and ionCube build profiles.
-- Always build from the original project in an isolated workspace.
-- Validate selected engine, target PHP, encoder version and loader requirements before build.
-- Capture exit status, bounded logs, duration and output manifest.
-- Run protected synthetic fixtures in clean Linux x86_64 environments.
-- Generate deployment instructions and build reports.
+- **Automated Multi-File, Folder & ZIP Import (`internal/app/auto_encrypt.go`):**
+  - Supports dragging & dropping multiple `.php` files, entire folders, or `.zip` archives into **Protection Studio (`Alt+5`)** or running `wallphp-cli auto-encrypt <paths...>`.
+  - Automatically manages isolated directories under `~/.wallphp/`:
+    - `imports/<batch-id>/` (immutable staged input copy)
+    - `encrypted/<batch-id>/` (protected output + Ed25519 `manifest.sig` + AI opt-out pack)
+    - `exports/<batch-id>-protected.zip` (SHA-256 verified deployment archive)
+    - `vault/<batch-id>.env` (owner-only `0600` key file strictly outside webroot)
+- **Laravel-Safe Exclusions (`DefaultLaravelPolicy`):** Preserves `public/index.php`, Composer manifests, migrations, public assets, and `vendor/` by default while protecting proprietary application source.
+- **Pre-Seal Hardening (`v0.8.0`):** Strips PHP developer comments and `/** ... */` docblocks (`--strip-comments`) while preserving PHP 8 `#[Attribute]`, strings, heredocs, and exact line numbers.
+- **Fail-Closed Verification:** Runs `AN-001`–`AN-007` static anti-nulling & secret-leak checks, verifies Ed25519 `manifest.sig`, asserts original source SHA-256 hashes are 100% unchanged, and executes live PHP verification (`ValidateLiveNativeBuild` / `ValidateLiveEnvelopeBuild`).
 
-## Build isolation
+## Build Isolation Invariants
 
-- Source directory is read-only to the build workflow.
-- Output and temporary workspaces are separate from source.
-- Use safe argument arrays, timeouts, cancellation and bounded logs.
-- Reject output paths that resolve outside the configured build root.
-- Clean temporary data after completion and recover safely after interruption.
-
-## Acceptance criteria
-
-- A synthetic sample is encoded by an official licensed encoder.
-- Output executes with the matching official loader on the exact tested PHP target.
-- Original source files remain unchanged.
-- Build report records source/output hashes, engine and encoder versions, PHP target, loader and Linux environment.
-- No vendor loader is redistributed unless permitted by vendor terms.
-
-## Exit gate
-
-At least one engine/target combination passes a reproducible clean-runtime test. Only that exact combination may be marked Supported.
+- Original source directories remain strictly read-only.
+- Archive ingestion rejects `../` traversal, absolute/UNC paths, symlink escapes, duplicate normalized paths, and ZIP bombs (`FuzzSafeArchiveExtract`).
+- Runtime keys are never embedded inside exported ZIPs or logged in plaintext.

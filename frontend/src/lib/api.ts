@@ -184,7 +184,7 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
       localFirstOnly: this.consent.localFirstOnly,
       aiEgressBlocked: this.consent.blockAIEgress,
       offlineMode: this.consent.offlineMode,
-      appVersion: '0.1.0-dev',
+      appVersion: '0.8.0',
       projectCount: this.projects.length,
       activeJobCount,
       lastInspectionAt: latestJob?.finishedAt ?? latestJob?.startedAt ?? null,

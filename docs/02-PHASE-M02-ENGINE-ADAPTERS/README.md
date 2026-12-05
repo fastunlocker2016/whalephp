@@ -1,45 +1,22 @@
-# 02 — Phase M02: Engine Adapters
+# 02 — Phase M02: Engine Contracts & First-Party Native Engine (`v0.8.0`)
 
-**Status:** Planned  
-**Depends on:** M01  
-**Goal:** Add a common, testable integration boundary for official PHPcube and ionCube encoders.
+**Status:** Completed (superseded by first-party WALLPHP Native Engine per [`ADR-0003`](../11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md))  
+**Depends on:** Phase 1 Foundation  
+**Goal:** Provide a clean, testable engine boundary led by WALLPHP's own first-party native PHP engine (`WPHP01`) and zero-extension portable fallback (`WALLPHP-ENV-V1`), without requiring any third-party commercial encoder licenses.
 
-## Scope
+## Implemented Engines
 
-- Define a vendor-neutral engine adapter contract.
-- Implement PHPcube adapter using documented official interfaces.
-- Implement ionCube adapter using documented official CLI options.
-- Detect executable, version, license/prerequisite status and environment.
-- Maintain a capability registry with source URL and checked date.
-- Validate command arguments and capture bounded output.
-- Use child processes with argument arrays, timeouts and cancellation.
+1. **`wallphp-native` (Primary — 100% First-Party):**
+   - Implemented in [`internal/nativeengine`](../../internal/nativeengine/nativeengine.go), backed by Rust [`native/wallphp-crypto-rs`](../../native/wallphp-crypto-rs/Cargo.toml) (`wallphp-encoder`) and C PHP Zend loader [`native/wallphp-zend-ext`](../../native/wallphp-zend-ext/wallphp_loader.c) (`wallphp_loader.so`).
+   - Seals PHP files into `WPHP01` (AES-256-GCM + RFC 8032 Ed25519 verify-before-decrypt + RFC 5869 HKDF-SHA256 + `--strip-comments` + domain/expiry/path bindings).
+   - Passes all cryptographic keys strictly via environment variables or `0600` key files — never via CLI arguments (`argv`).
+2. **`sealed-envelope` (Shared-Host Fallback — 100% First-Party):**
+   - Implemented in [`internal/protection`](../../internal/protection/pipeline.go) (`WALLPHP-ENV-V1`), enabling immediate encryption and live PHP execution on restricted shared hosts or Windows workstations where custom PHP Zend extensions cannot be installed.
+3. **Optional Read-Only Third-Party Compatibility Probes (`internal/vendoradapter`):**
+   - Retained strictly as optional read-only preflight inspection interfaces for users migrating from legacy PHPcube or ionCube installations. Zero vendor licenses or binaries are required or bundled by WALLPHP.
 
-## Adapter contract
+## Adapter Security & Testing Contract
 
-Each adapter reports:
-- Engine identifier and installed version.
-- License/prerequisite state without exposing credentials.
-- Supported source syntax versions.
-- Supported encoded target PHP versions.
-- Required runtime loader and platform details.
-- Supported documented options.
-- Capability evidence and last-checked timestamp.
-
-## Test strategy
-
-- Fake encoder processes in CI test argument handling, exit codes, timeout and cancellation.
-- Real integration tests run only where the official encoder is installed and validly licensed.
-- Never bundle or redistribute vendor binaries/loaders without permission.
-- Never chain encoded outputs between vendors unless both vendors explicitly document support.
-
-## Acceptance criteria
-
-- Both adapters implement the same contract.
-- Missing tools and invalid license states produce clear errors.
-- Unsupported and unknown combinations are not advertised as supported.
-- Logs are bounded and secrets are redacted.
-- Integration tests identify exact encoder versions.
-
-## Exit gate
-
-Both adapters pass contract tests and have documented, evidence-backed capability records. A detected executable alone does not mean an engine is compatible.
+- Explicit argument arrays (`exec.CommandContext`) — zero shell interpolation.
+- Fixed working directory, cleaned environment, wall-clock timeouts, cancellation, and bounded stdout/stderr capture.
+- Real live integration tests execute against actual PHP 8.1–8.5 runtimes in CI (`native-php-loader-matrix`), verifying CLI, HTTP 200, OPcache compatibility, zero-downtime multi-key keyring rotation, comment stripping, and fail-closed attack vectors.

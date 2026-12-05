@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# WALLPHP Local Pre-Commit Anti-Leak & Repository Hygiene Hook
+# Activate with: make install-hooks  (or: ./scripts/install-git-hooks.sh)
+set -euo pipefail
+
+staged_files="$(git diff --cached --name-only --diff-filter=ACMR || true)"
+if [ -z "$staged_files" ]; then
+  exit 0
+fi
+
+fail=0
+
+# 1. Block forbidden files (keys, secrets, .env, compiled binaries, local SQLite DBs)
+while IFS= read -r path; do
+  [ -z "$path" ] && continue
+  case "$path" in
+    .env|*/.env|.env.*|*/.env.*)
+      case "$path" in
+        *.example|*.sample|*.template) ;;
+        *)
+          echo "BLOCKED [secret-file]: Refusing to commit environment file '$path'" >&2
+          fail=1
+          ;;
+      esac
+      ;;
+  esac
+
+  if printf '%s\n' "$path" | grep -qEi '\.(so|dll|dylib|exe|a|lib|pem|key|p12|pfx|keyring|db|sqlite|sqlite3)$|(^|/)wallphp-vault'; then
+    echo "BLOCKED [forbidden-artifact]: Refusing to commit binary, database, or key file '$path'" >&2
+    fail=1
+  fi
+done <<< "$staged_files"
+
+# 2. Block leaked secrets in staged added lines (without ever printing secret values)
+pem_pat='-----BEGIN ''((RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY-----'
+wallphp_key_pat='WALLPHP_(NATIVE_KEY|ENVELOPE_KEY|ENCODER_MASTER_KEY|ENCODER_SIGNING_SEED)[[:space:]]*[:=][[:space:]]*["'"'"']?[0-9a-fA-F]{64}'
+gh_pat='\b(ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b'
+aws_pat='\bAKIA[0-9A-Z]{16}\b'
+stripe_pat='\bsk_live_[A-Za-z0-9]{16,}\b'
+
+while IFS= read -r path; do
+  [ -z "$path" ] && continue
+  # Skip scanning hook/workflow definitions that contain regex patterns themselves
+  case "$path" in
+    .githooks/*|.github/workflows/security-scan.yml) continue ;;
+  esac
+
+  added_lines="$(git diff --cached -U0 -- "$path" | grep -E '^\+[^+]' || true)"
+  [ -z "$added_lines" ] && continue
+
+  if printf '%s\n' "$added_lines" | grep -qE -- "$pem_pat"; then
+    echo "BLOCKED [secret-scan]: Staged change in '$path' contains a PEM private key header!" >&2
+    fail=1
+  fi
+  if printf '%s\n' "$added_lines" | grep -qE -- "$wallphp_key_pat"; then
+    echo "BLOCKED [secret-scan]: Staged change in '$path' contains a 64-hex WALLPHP cryptographic key!" >&2
+    fail=1
+  fi
+  if printf '%s\n' "$added_lines" | grep -qE -- "$gh_pat"; then
+    echo "BLOCKED [secret-scan]: Staged change in '$path' contains a GitHub Personal Access Token!" >&2
+    fail=1
+  fi
+  if printf '%s\n' "$added_lines" | grep -qE -- "$aws_pat"; then
+    echo "BLOCKED [secret-scan]: Staged change in '$path' contains an AWS Access Key ID!" >&2
+    fail=1
+  fi
+  if printf '%s\n' "$added_lines" | grep -qE -- "$stripe_pat"; then
+    echo "BLOCKED [secret-scan]: Staged change in '$path' contains a live Stripe secret key!" >&2
+    fail=1
+  fi
+done <<< "$staged_files"
+
+if [ "$fail" -ne 0 ]; then
+  echo "" >&2
+  echo "Commit aborted by WALLPHP anti-leak pre-commit hook (.githooks/pre-commit)." >&2
+  echo "Remove secrets/binaries from staging (git reset HEAD <file>) and store keys in 0600 vault outside git." >&2
+  exit 1
+fi
+
+exit 0

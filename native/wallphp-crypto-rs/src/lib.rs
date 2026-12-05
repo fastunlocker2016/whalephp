@@ -6,18 +6,19 @@ pub mod openssl_ffi;
 mod tests {
     use super::ffi::{
         wallphp_native_free_buffer, wallphp_native_has_magic, wallphp_native_open_payload,
+        wallphp_native_peek_key_id, WALLPHP_ERR_INVALID_ARG, WALLPHP_ERR_VERIFY_OR_DECRYPT,
         WALLPHP_OK,
     };
     use super::format::{
         hex_decode, hex_encode, host_matches_policy, inspect_frame, open_php_payload,
-        path_matches_bound_rel, prepare_after_open_tag_source, seal_php_source, OpenContext,
-        SealOptions,
+        path_matches_bound_rel, prepare_after_open_tag_source, seal_php_source, strip_php_comments,
+        OpenContext, SealOptions, FLAG_COMMENTS_STRIPPED,
     };
     use super::openssl_ffi::{
         aes_256_gcm_decrypt, aes_256_gcm_encrypt, constant_time_eq, ed25519_keygen,
         ed25519_public_from_seed, ed25519_sign, ed25519_verify, hkdf_sha256, random_bytes, sha256,
     };
-    use std::ffi::CString;
+    use std::ffi::{CStr, CString};
     use std::ptr;
 
     #[test]
@@ -89,6 +90,7 @@ mod tests {
             expires_at_unix: 1_900_000_000,
             strict_runtime: true,
             include_php_guard_stub: true,
+            strip_comments: false,
         }
     }
 
@@ -173,6 +175,87 @@ mod tests {
     }
 
     #[test]
+    fn test_strip_php_comments_preserves_syntax_attributes_strings_heredoc_and_lines() {
+        let src = concat!(
+            "#!/usr/bin/env php\n",
+            "<!-- HTML // keep #ff0000 /* keep */ -->\n",
+            "<?php\n",
+            "/**\n",
+            " * INTERNAL_DEV_SECRET_DOCBLOCK_DO_NOT_LEAK\n",
+            " * @author Internal Engineer\n",
+            " */\n",
+            "#[\\Attribute]\n",
+            "final class Route {\n",
+            "    // INTERNAL_LINE_COMMENT_DROP\n",
+            "    # HASH_COMMENT_DROP\n",
+            "    public function url(array $a): string {\n",
+            "        $u1 = 'https://example.com/#frag /* keep */';\n",
+            "        $u2 = \"https://api.example.com/{$a[\"k // keep\"]}/* keep */\";\n",
+            "        $doc = <<<'TXT'\n",
+            "            // heredoc comment kept\n",
+            "            /* block kept */\n",
+            "        TXT;\n",
+            "        return/*inline*/$u1 . $u2 . $doc; // trailing ?><span>HTML // kept</span><?php echo 1;\n",
+            "    }\n",
+            "}\n",
+        );
+
+        let stripped_bytes = strip_php_comments(src.as_bytes());
+        let stripped = std::str::from_utf8(&stripped_bytes).unwrap();
+
+        // Developer comments and docblocks must be gone
+        assert!(!stripped.contains("INTERNAL_DEV_SECRET_DOCBLOCK_DO_NOT_LEAK"));
+        assert!(!stripped.contains("INTERNAL_LINE_COMMENT_DROP"));
+        assert!(!stripped.contains("HASH_COMMENT_DROP"));
+        assert!(!stripped.contains("/*inline*/"));
+
+        // Safe syntax elements must be 100% preserved
+        assert!(stripped.starts_with("#!/usr/bin/env php\n"));
+        assert!(stripped.contains("<!-- HTML // keep #ff0000 /* keep */ -->"));
+        assert!(stripped.contains("#[\\Attribute]"));
+        assert!(stripped.contains("'https://example.com/#frag /* keep */'"));
+        assert!(stripped.contains("\"https://api.example.com/{$a[\"k // keep\"]}/* keep */\""));
+        assert!(stripped.contains("// heredoc comment kept"));
+        assert!(stripped.contains("/* block kept */"));
+        assert!(
+            stripped.contains("return $u1 . $u2 . $doc; ?><span>HTML // kept</span><?php echo 1;")
+        );
+
+        // Exact line count preserved for stack traces & __LINE__
+        assert_eq!(
+            src.bytes().filter(|&b| b == b'\n').count(),
+            stripped.bytes().filter(|&b| b == b'\n').count()
+        );
+    }
+
+    #[test]
+    fn test_seal_with_strip_comments_removes_docblocks_and_sets_flag() {
+        let (seed, pub_key) = ed25519_keygen().unwrap();
+        let mut master_key = [0u8; 32];
+        random_bytes(&mut master_key).unwrap();
+        let src = b"<?php\n/** TOP_SECRET_INTERNAL_NOTES */\n#[\\AllowDynamicProperties]\nclass Demo { // drop me\n public int $v = 7;\n}\n";
+        let mut opts = sample_seal_opts();
+        opts.strip_comments = true;
+
+        let sealed = seal_php_source(src, &master_key, &seed, &opts).unwrap();
+        let meta = inspect_frame(&sealed, Some(&pub_key)).unwrap();
+        assert_ne!(meta.flags & FLAG_COMMENTS_STRIPPED, 0);
+
+        let ctx = OpenContext {
+            php_version_id: 80306,
+            now_unix: 1_770_000_000,
+            runtime_host: "localhost",
+            actual_file_path: "/srv/app/app/Services/PricingEngine.php",
+        };
+        let opened = open_php_payload(&sealed, &master_key, &pub_key, &ctx).unwrap();
+        let pt = std::str::from_utf8(opened.plaintext.as_slice()).unwrap();
+        assert!(!pt.contains("TOP_SECRET_INTERNAL_NOTES"));
+        assert!(!pt.contains("drop me"));
+        assert!(pt.contains("#[\\AllowDynamicProperties]"));
+        assert!(pt.contains("public int $v = 7;"));
+    }
+
+    #[test]
     fn test_host_and_path_matching_rules() {
         assert!(host_matches_policy("localhost,127.0.0.1", "127.0.0.1:8080"));
         assert!(host_matches_policy("*.example.com", "shop.example.com:443"));
@@ -206,12 +289,13 @@ mod tests {
     }
 
     #[test]
-    fn test_c_ffi_roundtrip_and_zeroized_free() {
+    fn test_c_ffi_roundtrip_peek_key_id_and_zeroized_free() {
         let (seed, pub_key) = ed25519_keygen().unwrap();
         let mut master_key = [0u8; 32];
         random_bytes(&mut master_key).unwrap();
         let src = b"<?php echo 'ffi-ok';";
-        let opts = sample_seal_opts();
+        let mut opts = sample_seal_opts();
+        opts.key_id = "prod-rot-2026-q4".to_string();
         let sealed = seal_php_source(src, &master_key, &seed, &opts).unwrap();
 
         let host_c = CString::new("localhost:8080").unwrap();
@@ -220,9 +304,37 @@ mod tests {
         let mut out_buf: *mut u8 = ptr::null_mut();
         let mut out_len: usize = 0;
         let mut err_buf = [0i8; 256];
+        let mut kid_buf = [0i8; 128];
 
         unsafe {
             assert_eq!(wallphp_native_has_magic(sealed.as_ptr(), sealed.len()), 1);
+            assert_eq!(
+                wallphp_native_peek_key_id(
+                    sealed.as_ptr(),
+                    sealed.len(),
+                    kid_buf.as_mut_ptr(),
+                    kid_buf.len()
+                ),
+                WALLPHP_OK
+            );
+            let kid = CStr::from_ptr(kid_buf.as_ptr()).to_str().unwrap();
+            assert_eq!(kid, "prod-rot-2026-q4");
+
+            // Negative FFI tests for peek_key_id
+            assert_eq!(
+                wallphp_native_peek_key_id(ptr::null(), 0, kid_buf.as_mut_ptr(), kid_buf.len()),
+                WALLPHP_ERR_INVALID_ARG
+            );
+            assert_eq!(
+                wallphp_native_peek_key_id(
+                    b"not-a-frame".as_ptr(),
+                    11,
+                    kid_buf.as_mut_ptr(),
+                    kid_buf.len()
+                ),
+                WALLPHP_ERR_VERIFY_OR_DECRYPT
+            );
+
             let rc = wallphp_native_open_payload(
                 sealed.as_ptr(),
                 sealed.len(),

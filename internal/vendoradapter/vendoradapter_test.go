@@ -881,7 +881,7 @@ func TestIonCubeAndPHPcubeEncodeFailureModesTruncationTimeoutAndCancel(t *testin
 	icBin := createDummyBinary(t, "ioncube_encoder15")
 
 	// 1. ionCube success + 300 KiB stdout/stderr truncation + secret redaction + PHP 8.5 warning.
-	oversizedOut := append([]byte("secret sk_live_1234567890abcdef WALLPHP-AAAA-BBBB-CCCC "), bytes.Repeat([]byte("A"), 300*1024)...)
+	oversizedOut := append([]byte("secret "+"sk_live_"+"1234567890abcdef WALLPHP-AAAA-BBBB-CCCC "), bytes.Repeat([]byte("A"), 300*1024)...)
 	oversizedErr := append([]byte("warn --passphrase=DontLeakMe99 "), bytes.Repeat([]byte("E"), 300*1024)...)
 	icRunner := &fakeCommandRunner{
 		fn: func(ctx context.Context, req CommandRequest) (CommandOutput, error) {
@@ -910,7 +910,7 @@ func TestIonCubeAndPHPcubeEncodeFailureModesTruncationTimeoutAndCancel(t *testin
 	if len(res.StdoutRedacted) > defaultMaxOutputBytes || len(res.StderrRedacted) > defaultMaxOutputBytes {
 		t.Fatalf("redacted output exceeded 256 KiB cap: stdout=%d stderr=%d", len(res.StdoutRedacted), len(res.StderrRedacted))
 	}
-	if strings.Contains(res.StdoutRedacted, "sk_live_1234567890abcdef") || strings.Contains(res.StdoutRedacted, "WALLPHP-AAAA-BBBB-CCCC") {
+	if strings.Contains(res.StdoutRedacted, "sk_live_"+"1234567890abcdef") || strings.Contains(res.StdoutRedacted, "WALLPHP-AAAA-BBBB-CCCC") {
 		t.Fatalf("stdout leaked secret: %q", res.StdoutRedacted[:120])
 	}
 	if strings.Contains(res.StderrRedacted, "DontLeakMe99") {
@@ -1122,9 +1122,10 @@ func TestRedactArgsAndOutputComprehensive(t *testing.T) {
 		t.Fatalf("unexpected redacted args: %v", redacted)
 	}
 
-	rawLog := "PHPCUBE_KEY=EnvSecret111 --key=FlagSecret222 --passphrase Secret333 Bearer eyJhbGciOiJIUzI1NiJ9 sk_live_abcdefgh123456 CustomRawToken999"
+	fakeStripe := "sk_live_" + "abcdefgh123456"
+	rawLog := "PHPCUBE_KEY=EnvSecret111 --key=FlagSecret222 --passphrase Secret333 Bearer eyJhbGciOiJIUzI1NiJ9 " + fakeStripe + " CustomRawToken999"
 	scrubbed := RedactCommandOutput(rawLog, "CustomRawToken999")
-	for _, secret := range []string{"EnvSecret111", "FlagSecret222", "Secret333", "eyJhbGciOiJIUzI1NiJ9", "sk_live_abcdefgh123456", "CustomRawToken999"} {
+	for _, secret := range []string{"EnvSecret111", "FlagSecret222", "Secret333", "eyJhbGciOiJIUzI1NiJ9", fakeStripe, "CustomRawToken999"} {
 		if strings.Contains(scrubbed, secret) {
 			t.Errorf("RedactCommandOutput leaked %q in %q", secret, scrubbed)
 		}

@@ -406,6 +406,7 @@ var (
 	reNulledMarker       = regexp.MustCompile(`(?i)(?:nulled\s+by|license\s+bypassed|cracked\s+by|return\s+true\s*;\s*//\s*bypass\s+license)`)
 	reRuntimeTamper      = regexp.MustCompile(`(?i)\b(?:runkit7?_function_redefine|uopz_set_return|uopz_set_hook|override_function)\s*\(`)
 	reDebugIntrospection = regexp.MustCompile(`(?i)\b(?:phpinfo|xdebug_[a-z0-9_]+|vld_[a-z0-9_]+|opcache_get_status)\s*\(`)
+	reLeakedSecret       = regexp.MustCompile(`(?:-----BEGIN (?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY-----|\bWALLPHP_(?:NATIVE_KEY|ENVELOPE_KEY|ENCODER_MASTER_KEY|ENCODER_SIGNING_SEED)\s*[:=]\s*['"]?[0-9a-fA-F]{64}['"]?|\bghp_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b|\bAKIA[0-9A-Z]{16}\b|\bsk_live_[A-Za-z0-9]{16,}\b)`)
 )
 
 var knownBinaryAssetExts = map[string]struct{}{
@@ -427,8 +428,8 @@ var knownBinaryAssetExts = map[string]struct{}{
 	".mp4":   {},
 }
 
-// ScanForNullingIndicators runs purely static anti-nulling and reverse-engineering-surface
-// checks on file bytes without executing PHP or untrusted code.
+// ScanForNullingIndicators runs purely static anti-nulling, reverse-engineering-surface,
+// and secret-leak checks on file bytes without executing PHP or untrusted code.
 //
 // Rules:
 //   - AN-001: Embedded NUL byte (\x00) inside PHP/text source files.
@@ -436,6 +437,7 @@ var knownBinaryAssetExts = map[string]struct{}{
 //   - AN-003: Explicit nulled/bypass stub markers (nulled by, license bypassed, cracked by, return true; // bypass license).
 //   - AN-004: Dangerous PHP runtime hook tampering (runkit_function_redefine, uopz_set_return, override_function).
 //   - AN-006: Reverse-engineering surface / debug exposure (.js.map/.css.map/.ts.map source maps or phpinfo/xdebug_/vld_/opcache_get_status calls).
+//   - AN-007: Leaked private keys, WALLPHP signing/master keys, or live cloud/payment API tokens in release artifacts.
 func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 	findings := make([]Finding, 0)
 
@@ -525,6 +527,20 @@ func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 				Line:       lineNumberAtOffset(scanBytes, loc[0]),
 				ByteOffset: loc[0],
 				Summary:    "PHP runtime debug or introspection call (phpinfo/xdebug/vld/opcache_get_status) widens reverse-engineering surface",
+			})
+		}
+	}
+
+	// AN-007: Leaked private keys, WALLPHP hex master/signing keys, or live cloud/payment credentials.
+	if !isBinaryAsset {
+		for _, loc := range reLeakedSecret.FindAllIndex(scanBytes, 16) {
+			findings = append(findings, Finding{
+				RuleID:     "AN-007",
+				Severity:   "error",
+				FilePath:   relPath,
+				Line:       lineNumberAtOffset(scanBytes, loc[0]),
+				ByteOffset: loc[0],
+				Summary:    "Leaked private key, WALLPHP cryptographic secret, or live API credential detected in artifact (value redacted)",
 			})
 		}
 	}

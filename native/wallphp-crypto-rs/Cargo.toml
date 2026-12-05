@@ -1,6 +1,6 @@
 [package]
 name = "wallphp-crypto"
-version = "0.1.0"
+version = "0.8.0"
 edition = "2021"
 license = "Proprietary"
 description = "WALLPHP First-Party Native PHP Encryption & Verification Core (WPHP01: AES-256-GCM + Ed25519 + HKDF-SHA256 via vetted OpenSSL 3 libcrypto)"

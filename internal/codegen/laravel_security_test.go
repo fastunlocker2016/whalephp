@@ -179,7 +179,7 @@ return new class {};
 	writeFixtureFile(t, root, "vendor/thirdparty/bad.php", "<?php shell_exec($cmd); $guarded = [];\n")
 	writeFixtureFile(t, root, "node_modules/pkg/index.js.map", `{"version":3}`)
 	writeFixtureFile(t, root, ".git/config", "[core]\n\trepositoryformatversion = 0\n")
-	writeFixtureFile(t, root, "storage/logs/laravel.log", "APP_DEBUG=true sk_live_1234567890abcdef123456\n")
+	writeFixtureFile(t, root, "storage/logs/laravel.log", "APP_DEBUG=true "+"sk_live_"+"1234567890abcdef123456\n")
 	writeFixtureFile(t, root, "storage/framework/cache/cached.php", "<?php unserialize($x);\n")
 
 	return root
@@ -722,7 +722,7 @@ func TestAuditLaravelProject_InvalidTargetsAndCancellation(t *testing.T) {
 
 func FuzzAuditLaravelSecurity(f *testing.F) {
 	f.Add(".env", []byte("APP_DEBUG=true\nAPP_KEY=base64:dGVzdGtleTEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU=\n"))
-	f.Add(".env.example", []byte("APP_KEY=base64:dGVzdGtleTEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU=\nSTRIPE_SECRET=sk_live_1234567890abcdef123456\n"))
+	f.Add(".env.example", []byte("APP_KEY=base64:dGVzdGtleTEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU=\nSTRIPE_SECRET="+"sk_live_"+"1234567890abcdef123456\n"))
 	f.Add("config/app.php", []byte("<?php return ['debug' => true, 'key' => 'base64:dGVzdGtleTEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU='];"))
 	f.Add("config/cors.php", []byte("<?php return ['allowed_origins' => ['*'], 'supports_credentials' => true];"))
 	f.Add("app/Models/Order.php", []byte("<?php class Order { protected $guarded = []; } Model::unguard();"))

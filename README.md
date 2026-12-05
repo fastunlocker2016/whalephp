@@ -172,11 +172,34 @@ make test-rust && make build-native
 
 ---
 
+## Production Anti-Leak Hardening & Version Control (`v0.8.0`)
+
+WALLPHP enforces defense-in-depth from developer workstation to production PHP server so proprietary source code and cryptographic secrets do not leak:
+
+1. **Repository Confidentiality ([`SECURITY.md`](SECURITY.md)):** Keep proprietary application and commercial source repositories **Private** on GitHub; publish only compiled, SHA-256-checksummed, Ed25519-signed distribution artifacts (protected builds, `wallphp_loader_php8.x.so`, installers, `SHA256SUMS.txt`, and `build-provenance.json`) to public or customer channels.
+2. **Local Anti-Leak Git Hooks (`make install-hooks`):** Activates [`.githooks/pre-commit`](.githooks/pre-commit), automatically blocking `.env`, private keys (`.pem`/`.key`), `.keyring`, `WALLPHP_NATIVE_KEY`/`WALLPHP_ENVELOPE_KEY`, live API tokens, SQLite DBs, and compiled binaries (`.so`/`.dll`/`.exe`/`.a`/`.lib`) before commit.
+3. **Production Engine Hardening (`WPHP01` + `wallphp_loader` v0.8.0):**
+   - **Comment & Docblock Stripping (`--strip-comments`):** Strips developer comments and `/** ... */` docblocks before encryption while preserving PHP 8 `#[Attribute]` metadata, strings, heredocs/nowdocs, HTML regions, and exact `__LINE__` numbers.
+   - **OS Kernel Core-Dump & Ptrace Guard (`wallphp.disable_core_dumps=1`, default ON):** Calls `prctl(PR_SET_DUMPABLE, 0)` (Linux) and `setrlimit(RLIMIT_CORE, {0, 0})` (POSIX) in `PHP_MINIT` so crashes cannot dump decrypted opcodes/keys to core files.
+   - **Zero-Downtime Key Rotation (`wallphp.key_file`):** Supports simultaneous `key.<key_id>.master` / `key.<key_id>.public` entries in a `0600` keyring outside webroot so rolling deployments decrypt both old and rotated `WPHP01` artifacts inside the same PHP process.
+   - **Expanded Anti-Introspection & Path Redaction:** Blocks `xdebug`, `vld`, `uopz`, `runkit7`, `spx`, `xhprof`, `tideways_xhprof`, `pcov`, `zend_test`, `phpdbg` SAPI, and Linux `TracerPid`, plus optional `wallphp.hide_error_paths=1`.
+4. **Authoritative Semantic Versioning & Automated Releases:** Single [`VERSION`](VERSION) file (`0.8.0`) synchronized across Go (`internal/version` `-ldflags`), Rust (`wallphp-crypto-rs`), C (`wallphp_loader`), Svelte UI, and NSIS (`/DAPP_VERSION`). Pushing a `v*.*.*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) alongside continuous [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [`.github/workflows/security-scan.yml`](.github/workflows/security-scan.yml).
+
+```bash
+# Activate local anti-leak git pre-commit hooks (one-time per clone)
+make install-hooks
+
+# Inspect authoritative version, commit SHA, and build timestamp
+./bin/wallphp-cli version --json
+```
+
+---
+
 ## Product pillars
 
-1. **Protection Studio (100% First-Party Native Engine):** encrypt PHP/Laravel apps with WALLPHP's own Rust cryptographic core (`WPHP01`) and native PHP Zend extension (`wallphp_loader.so` / `php_wallphp.dll`) featuring AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 path binding, license expiry, domain locks, anti-debugger guards, and zero userland `eval()` — plus WALLPHP Portable Envelope fallback for restricted shared hosts. Zero PHPcube or ionCube licenses required.
+1. **Protection Studio (100% First-Party Native Engine):** encrypt PHP/Laravel apps with WALLPHP's own Rust cryptographic core (`WPHP01`) and native PHP Zend extension (`wallphp_loader.so` / `php_wallphp.dll`) featuring AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 path binding, safe comment/docblock stripping, zero-downtime key rotation, OS core-dump disable, license expiry, domain locks, anti-debugger guards, and zero userland `eval()` — plus WALLPHP Portable Envelope fallback for restricted shared hosts. Zero PHPcube or ionCube licenses required.
 2. **Code Studio:** generate editable Laravel 13/PHP (and planned Go/Rust) application projects with modular profiles, Laravel Security Guard (`LSG-001`–`LSG-012`), and language-native quality gates.
-3. **AI Policy & Anti-Nulling Guard:** emit standardized static AI opt-out directives (`robots.txt` with `__usage_ai-training`, `Content-Usage`, `/.well-known/ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore` pack) and enforce fail-closed Ed25519 `manifest.sig` + SHA-256 + static anti-nulling checks (`AN-001`–`AN-006`).
+3. **AI Policy & Anti-Nulling Guard:** emit standardized static AI opt-out directives (`robots.txt` with `__usage_ai-training`, `Content-Usage`, `/.well-known/ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore` pack) and enforce fail-closed Ed25519 `manifest.sig` + SHA-256 + static anti-nulling & secret-leak checks (`AN-001`–`AN-007`).
 4. **Runtime, Compiler & Extension Manager:** inspect Go, Rust, PHP, Composer, and Node.js compilers/runtimes plus exact PHP CLI vs. Web/FPM ABI prerequisites and `wallphp_loader` multi-version readiness.
 5. **Validation Lab:** test generated and encrypted applications on real PHP HTTP servers across independent Ubuntu (PHP 8.1–8.5 matrix) and Windows environments.
 6. **Owner Console & MoR Billing:** manage customers, plans, provider-agnostic Merchant-of-Record webhooks (Paddle Billing, Polar.sh, Stripe), Ed25519-signed license entitlements, activations, and audit logs.
@@ -187,20 +210,28 @@ Code generation and source protection are separate pipelines. Generated Laravel,
 
 | Layer | Baseline |
 |---|---|
-| Primary application language | Go 1.24+ (modular monolith) |
+| Primary application language | Go 1.26+ (modular monolith, authoritative `VERSION` + `-ldflags` provenance) |
 | First-party native PHP crypto & loader (`ADR-0003`) | **Rust (`native/wallphp-crypto-rs`, zero external crates, OpenSSL 3 `libcrypto`) + Narrow C PHP Zend Extension (`native/wallphp-zend-ext` → `wallphp_loader.so` / `config.w32`)** |
-| Desktop shell | Wails v2 (`v2.17.x`; Ubuntu 24.04 `-tags desktop,production,webkit2_41`, Windows WebView2 `-tags desktop,production` + NSIS Auto-Installer) |
-| Desktop UI | Svelte 5 + TypeScript + Vite 8 (presentational only; 10 views; Dark Neutral & Crisp Daylight themes) |
+| Desktop shell | Wails v2 (`v2.17.x`; Ubuntu 24.04 `-tags desktop,production,webkit2_41`, Windows WebView2 `-tags desktop,production` + NSIS Auto-Installer with bundled `wallphp-encoder.exe`) |
+| Desktop UI | Svelte 5 + TypeScript + Vite 8 (presentational only; 10 views; Dark Neutral & Crisp Daylight themes; production source maps disabled) |
 | Local desktop database | SQLite via pure-Go `modernc.org/sqlite` (zero CGO) |
 | Owner API & database | Single modular Go HTTPS service (`cmd/wallphp-api`) + MySQL 8.x |
 | Billing & MoR | Provider-agnostic `PaymentProvider` — Paddle Billing (primary), Polar.sh (secondary), Stripe (enterprise); hosted checkout/portals only (PCI-DSS SAQ-A); Lemon Squeezy excluded (Nov 2026 / Mar 2027 sunset) |
 | Skills & plugins | Workspace Agent Skills (`.agents/skills/`, `agentskills.io`) + Tier-1 compiled Go / Ed25519-signed declarative Skill Packs + Tier-2 planned pure-Go `wazero` Wasm (Go native `.so` rejected) |
-| AI policy & anti-nulling | IETF `__usage_ai-training` & `Content-Usage`, `draft-car-ai-txt-wellknown-00`, W3C `tdmrep.json`, `.aiignore` pack + Ed25519 `manifest.sig` & static tamper scanner |
+| AI policy & anti-nulling | IETF `__usage_ai-training` & `Content-Usage`, `draft-car-ai-txt-wellknown-00`, W3C `tdmrep.json`, `.aiignore` pack + Ed25519 `manifest.sig` & static tamper/secret-leak scanner (`AN-001`–`AN-007`) |
 | Shared-host fallback | WALLPHP Portable Envelope (`WALLPHP-ENV-V1` AES-256-GCM + Ed25519) for shared hosts forbidding custom PHP extensions |
 
 Go executables are not PHP Zend extensions. WALLPHP's own `wallphp_loader` uses the native PHP Zend C ABI backed by our Rust cryptographic static library (`ADR-0003`), matching each target PHP minor version (`ZEND_MODULE_API_NO`), OS, architecture, NTS/ZTS, debug mode, compiler runtime, and libc.
 
 ## Documentation
+
+### Security, Version Control & Release Governance
+- [Security & anti-leak policy](SECURITY.md)
+- [Changelog (SemVer)](CHANGELOG.md)
+- [Contributing & release tagging guide](CONTRIBUTING.md)
+- [Authoritative `VERSION` file](VERSION)
+- [Local anti-leak pre-commit hook](.githooks/pre-commit) & [hook installer](scripts/install-git-hooks.sh)
+- [CI workflow](.github/workflows/ci.yml) | [Security & leak scan workflow](.github/workflows/security-scan.yml) | [SemVer release workflow](.github/workflows/release.yml)
 
 ### Core Architecture & Infrastructure
 - [Documentation index](docs/README.md)
@@ -236,6 +267,7 @@ Go executables are not PHP Zend extensions. WALLPHP's own `wallphp_loader` uses 
 - [Engineering mind map](docs/07-implementation/ENGINEERING-MIND-MAP.md)
 - [Phase 1 implementation blueprint](docs/07-implementation/PHASE-1-IMPLEMENTATION-BLUEPRINT.md)
 - [Roadmap](docs/08-roadmap/ROADMAP.md)
+- [Deployment profiles & production hardening](docs/10-operations/DEPLOYMENT-PROFILES.md)
 - [ADR-0001: Platform boundaries](docs/11-decisions/ADR-0001-platform-boundaries.md)
 - [ADR-0002: Payments, plugins, tooling, and AI policy](docs/11-decisions/ADR-0002-payments-plugins-ai-policy.md)
 - [ADR-0003: First-party native PHP encryption engine & Rust core](docs/11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)
@@ -245,7 +277,7 @@ Go executables are not PHP Zend extensions. WALLPHP's own `wallphp_loader` uses 
 ## Non-negotiable engineering rules
 
 - No universal 100% compatibility, 100% security, 100% AI-undetectability, or unbreakable-protection claims.
-- Static AI directives govern compliant AI systems and IDEs; technical integrity and vendor encoding raise attack cost but cannot stop a privileged host administrator inspecting runtime execution.
+- Static AI directives govern compliant AI systems and IDEs; technical integrity and native Zend encryption raise attack cost significantly but cannot stop a privileged `root` host administrator inspecting local CPU execution.
 - Never redistribute PHPcube/ionCube binaries unless the vendor license permits it, and never bypass or decode third-party encoders.
 - Never upload source code remotely by default or transmit workspace contents to AI models silently.
 - Never collect or store raw payment card data (hosted MoR checkout/portals only; PCI-DSS SAQ-A).

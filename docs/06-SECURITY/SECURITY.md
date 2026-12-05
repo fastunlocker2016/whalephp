@@ -1,61 +1,36 @@
-# WHALE PHP PROTECT — Security Requirements
+# WALLPHP — Security Engineering Requirements (`v0.8.0`)
 
-## Threat model
+> **Authoritative Policies:** [`SECURITY.md`](../../SECURITY.md) | [`docs/05-security/THREAT-MODEL.md`](../05-security/THREAT-MODEL.md) | [`docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md`](../05-security/AI-PROTECTION-AND-ANTI-NULLING.md)
 
-Protect customer project integrity, build workspaces, local records, owner license data, signing keys, and the desktop-to-server trust boundary. Assume project files and metadata may be malicious, vendor tools may fail, and a local administrator can inspect their own machine.
+## 1. Threat Model & Repository Confidentiality
 
-## Project scanning and builds
+WALLPHP protects proprietary PHP source code, build workspaces, cryptographic vaults, signed license entitlements, and supply-chain integrity.
 
-- Use bounded file reads, recursion depth, archive expansion, and log capture.
-- Canonicalize and validate paths; reject traversal outside the selected workspace.
-- Handle symlinks and Windows reparse points explicitly.
-- Never execute customer project code during scanning.
-- Keep source read-only and use a separate workspace for each build.
-- Invoke vendor encoders as child processes with argument arrays, never shell-concatenated strings.
-- Apply timeouts, cancellation, exit-code checks, and bounded output.
-- Validate encoder output paths.
+- **Private Source vs. Public Distribution:** Proprietary application and commercial source repositories MUST remain **Private** on GitHub; only compiled, checksummed, Ed25519-signed release artifacts should be distributed publicly or to customers (`SECURITY.md`).
+- **Pre-Commit & CI Leak Prevention:** `.githooks/pre-commit` (`make install-hooks`) and `.github/workflows/security-scan.yml` block `.env`, private keys, `.keyring`, `WALLPHP_NATIVE_KEY`/`WALLPHP_ENVELOPE_KEY`, live cloud/payment tokens, SQLite files, and compiled binaries from entering git history.
 
-## Go application
+## 2. Filesystem, Archive & Process Isolation
 
-- Prefer standard-library functionality where practical.
-- Keep dependencies small and reviewed.
-- Validate API and IPC inputs.
-- Use context cancellation and bounded resource use for long-running operations.
-- Avoid unsafe code. Any optional Rust, C, or C# component needs a documented reason and narrow interface.
+- Treat all imported PHP files, ZIP archives, Composer metadata, and child-process output as untrusted input.
+- Enforce canonical root confinement; reject `../` traversal, absolute/UNC/drive paths, symlink escapes, duplicate/case-folded collisions, compression bombs, and special files (verified via Go fuzzing: `FuzzSafeArchiveExtract`, `FuzzValidateRelativePath`).
+- Never overwrite original source files; stage imports and protected outputs into isolated directories (`~/.wallphp/{imports,encrypted,exports}`).
+- Invoke `wallphp-encoder` and PHP runtimes strictly with explicit argument arrays (zero shell interpolation), cleaned environments, timeouts, and bounded stdout/stderr capture. Pass cryptographic keys exclusively via environment variables or `0600` key files — never via `argv`.
 
-## Secrets and cryptography
+## 3. Production Anti-Leak Engine Controls (`WPHP01` + `wallphp_loader` v0.8.0)
 
-- Use vetted cryptographic libraries; never design custom cryptography.
-- Use Ed25519 signatures for WHALE-issued licenses and release manifests.
-- Keep signing private keys out of desktop clients and source control.
-- Protect local credentials using platform secure storage where available.
-- Use TLS for network communication.
-- Redact passwords, tokens, private keys, and license secrets from logs.
+- **Vetted Cryptography Only:** AES-256-GCM + RFC 8032 Ed25519 verify-before-decrypt + RFC 5869 HKDF-SHA256 via system OpenSSL 3 `libcrypto` (zero custom ciphers).
+- **Comment & Docblock Stripping:** `--strip-comments` strips `//`, `#`, `/* ... */`, and `/** ... */` docblocks inside PHP tags before sealing while preserving PHP 8 `#[Attribute]` metadata, strings, heredocs/nowdocs, and line numbers.
+- **In-RAM Zend Compilation & Scrubbing:** `wallphp_loader.so` compiles directly into Zend opcodes via `zend_compile_string()` with **zero userland `eval()`**, **zero temp files**, and immediate `OPENSSL_cleanse` zeroization of keys and decrypted buffers.
+- **OS Kernel Core-Dump Disable:** `wallphp.disable_core_dumps=1` (default ON) invokes `prctl(PR_SET_DUMPABLE, 0)` (Linux) and `setrlimit(RLIMIT_CORE, {0, 0})` (POSIX) in `PHP_MINIT`.
+- **Anti-Introspection & Path Redaction:** Under `wallphp.strict_runtime=1`, blocks `xdebug`, `vld`, `uopz`, `runkit7`, `spx`, `xhprof`, `tideways_xhprof`, `pcov`, `zend_test`, `phpdbg` SAPI, and Linux `TracerPid`. Optional `wallphp.hide_error_paths=1` redacts server paths in `E_COMPILE_ERROR` messages.
+- **Zero-Downtime Key Rotation:** `wallphp.key_file` (`chmod 0600`, stored outside webroot) supports multiple `key.<key_id>.master` / `key.<key_id>.public` pairs simultaneously.
 
-## Database and API
+## 4. Anti-Nulling, Secret-Leak Audit & Supply Chain
 
-- Use parameterized SQL and versioned migrations.
-- Enforce authorization server-side for every owner operation.
-- Hash passwords using a current, purpose-built password hashing algorithm.
-- Apply rate limits and safe session/token handling.
-- Back up MySQL and test restore procedures.
-- Keep desktop SQLite data local; do not store unnecessary customer secrets.
+- Every protected build is signed with an Ed25519 `manifest.sig` and audited against static rules **`AN-001`–`AN-007`** (NUL bytes, `eval(base64_decode(...))` stubs, nulled bypass markers, runtime hook tamper calls, missing AI opt-out directives, exposed `.map`/debug calls, and leaked private keys or live API tokens).
+- Production frontend bundles disable source maps (`sourcemap: false` verified in CI and `security-scan.yml`).
+- Automated CI runs `govulncheck`, `npm audit --omit=dev --audit-level=high`, Rust `clippy -D warnings`, and Go `-race` tests.
 
-## Build integrity
+## 5. Honest Security Limitations
 
-- Generate SHA-256 manifests for source inputs and output artifacts.
-- Record engine, encoder, PHP, loader, OS, and architecture versions.
-- Verify release/update signatures before applying updates.
-- Keep per-build workspaces isolated and clean up safely after interruption.
-
-## Testing
-
-- Unit and integration tests for malformed inputs and failure paths.
-- Fuzz parsers and metadata readers.
-- Test traversal, symlinks, oversized files, interrupted processes, and log redaction.
-- Audit dependencies and run vulnerability checks.
-- Test owner API authorization, SQL access, license signatures, expiry, and revocation.
-
-## Security limitations
-
-No software can guarantee PHP source or runtime behavior is impossible to inspect on a server controlled by a sufficiently privileged administrator. WHALE must not promise “100% unbreakable” protection.
+No software can guarantee that PHP code executing on a server is impossible to inspect by a sufficiently privileged `root` or hypervisor administrator. WALLPHP raises reverse-engineering cost substantially without ever promising "100% unbreakable" protection. Keep ultra-sensitive secrets or proprietary algorithms behind an authenticated server-side API you control.

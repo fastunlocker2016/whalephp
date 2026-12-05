@@ -14,13 +14,21 @@ extern "C" {
 #define WALLPHP_ERR_ALLOC            -3
 #define WALLPHP_ERR_INTERNAL         -4
 
-#define WALLPHP_FLAG_STRICT_RUNTIME  (1u << 0)
-#define WALLPHP_FLAG_DOMAIN_BOUND    (1u << 1)
-#define WALLPHP_FLAG_TIME_LIMITED    (1u << 2)
+#define WALLPHP_FLAG_STRICT_RUNTIME    (1u << 0)
+#define WALLPHP_FLAG_DOMAIN_BOUND      (1u << 1)
+#define WALLPHP_FLAG_TIME_LIMITED      (1u << 2)
+#define WALLPHP_FLAG_COMMENTS_STRIPPED (1u << 3)
 
 const char *wallphp_native_version(void);
 
 int wallphp_native_has_magic(const uint8_t *buf, size_t len);
+
+int wallphp_native_peek_key_id(
+    const uint8_t *file_bytes,
+    size_t file_len,
+    char *out_buf,
+    size_t out_buf_len
+);
 
 int wallphp_native_open_payload(
     const uint8_t *file_bytes,

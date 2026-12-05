@@ -1,168 +1,112 @@
-# WHALE PHP PROTECT — System Architecture
+# WALLPHP — Design Architecture Overview (`v0.8.0`)
 
-## Goals
+> **Canonical detailed specs:** [`docs/01-architecture/SYSTEM-ARCHITECTURE.md`](../01-architecture/SYSTEM-ARCHITECTURE.md) | [`docs/01-architecture/ENGINE-DESIGN.md`](../01-architecture/ENGINE-DESIGN.md) | [`docs/11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md`](../11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)
 
-- Go is the primary language for desktop application logic, engine adapters, and owner API.
-- Keep modules cohesive and avoid microservices.
-- Keep vendor encoders external and replaceable through adapters.
-- Keep local and server data models small.
-- Organize the product around a clear user workflow.
+## Architectural Principles
 
-## Technology decisions
+- **Modular Monolith in Go:** Go 1.26+ owns desktop application orchestration, safe filesystem/archive handling, Laravel 13 Code Studio, protection pipeline, anti-nulling/secret-leak auditing, and the single deployable Owner API service.
+- **First-Party Native PHP Engine (`ADR-0003`):** Rust (`native/wallphp-crypto-rs`, zero external crates, OpenSSL 3 `libcrypto`) provides memory-safe `WPHP01` encryption, PHP comment/docblock stripping, and FFI verification; a narrow C PHP Zend extension (`native/wallphp-zend-ext`) hooks `zend_compile_file()` directly into Zend opcodes in RAM with zero userland `eval()`.
+- **Local-First, Presentational UI:** Svelte 5 + TypeScript renders state and collects operator intent; all security, cryptographic, filesystem, and licensing decisions execute inside Go services.
 
-| Concern | Decision |
-|---|---|
-| Primary language | Go |
-| Desktop shell | Wails |
-| UI | Svelte + TypeScript |
-| Desktop core | Go |
-| Owner API | Go HTTP service |
-| Local storage | SQLite |
-| Central storage | MySQL |
-| Optional native component | Rust only for a proven requirement |
-| Specific interop | C or C# only when required |
+## System Context
 
-Wails provides a native desktop window and bridges the Svelte UI to Go methods. The frontend is TypeScript; business rules, scanning, builds, persistence, and API logic stay in Go.
-
-## System context
-
-~~~mermaid
+```mermaid
 flowchart TB
-  USER["WHALE Operator"] --> DESKTOP["WHALE Windows Desktop"]
-  DESKTOP --> LOCAL[("Local SQLite")]
-  DESKTOP <-->|HTTPS / JSON| OWNER["WHALE Owner API (Go)"]
-  OWNER --> CENTRAL[("MySQL")]
-  DESKTOP --> PHPENGINE["Official PHPcube Encoder"]
-  DESKTOP --> IONENGINE["Official ionCube Encoder"]
-  PHPENGINE --> LINUX["Isolated Linux Runtime Tests"]
-  IONENGINE --> LINUX
-~~~
+  USER["WALLPHP Operator"] --> DESKTOP["WALLPHP Desktop (Wails v2 + Svelte 5) & CLI"]
+  DESKTOP --> LOCAL[("Local SQLite (pure-Go) & 0600 Vault")]
+  DESKTOP --> RUST["First-Party Rust Encoder (wallphp-encoder · WPHP01)"]
+  DESKTOP <-->|Optional HTTPS / JSON| OWNER["WALLPHP Owner API (Go)"]
+  OWNER --> CENTRAL[("MySQL 8.x")]
+  RUST --> PROD["Production PHP 8.1–8.5 Server (wallphp_loader.so)"]
+  PROD --> KEYRING["0600 Multi-Key Keyring (wallphp.key_file)"]
+```
 
-## Desktop component model
+## Desktop & Protection Component Model
 
-~~~mermaid
+```mermaid
 flowchart LR
-  subgraph UI["Wails + Svelte UI"]
-    NAV["Navigation"]
-    PAGES["Overview / Projects / Engines"]
-    BUILDS["Build Queue / Reports"]
-    SETTINGS["Settings"]
+  subgraph UI["Wails v2 + Svelte 5 UI (10 Views)"]
+    OV["Overview & Code Studio"]
+    PS["Protection Studio (Multi-File Auto-Encrypt)"]
+    RT["Runtime, AI Policy & Settings"]
   end
-  subgraph CORE["Go Application Core"]
-    APP["Application Services"]
-    PROJECT["Project Inspection"]
-    SCAN["Safe Scanner & Manifest"]
-    COORD["Build Coordinator"]
-    COMPAT["Compatibility Registry"]
-    LIC["License Client"]
+  subgraph CORE["Go Application Core (internal/)"]
+    APP["app (DesktopApp & AutoEncrypt)"]
+    SCAN["scanner & archive (Fuzzed Safe I/O)"]
+    CODEGEN["codegen (Laravel 13 & LSG-001..012)"]
+    PROT["protection & nativeengine"]
+    AI["aipolicy (AI Opt-Out & AN-001..AN-007)"]
+    BOOT["bootstrap (SHA-256 Toolchains)"]
+    VER["version (SemVer ldflags)"]
   end
-  STORAGE[("SQLite")]
-  PHP["PHPcube Adapter"]
-  ION["ionCube Adapter"]
-  NAV --> APP
-  PAGES --> APP
-  BUILDS --> APP
-  SETTINGS --> APP
-  APP --> PROJECT
-  PROJECT --> SCAN
-  APP --> COORD
-  APP --> COMPAT
-  APP --> LIC
-  APP --> STORAGE
-  COORD --> PHP
-  COORD --> ION
-~~~
+  SQLITE[("modernc.org/sqlite")]
+  ENC["Rust wallphp-encoder (WPHP01)"]
+  ZEND["C Zend wallphp_loader.so"]
 
-### Responsibilities
+  OV --> APP
+  PS --> APP
+  RT --> APP
+  APP --> SCAN
+  APP --> CODEGEN
+  APP --> PROT
+  APP --> AI
+  APP --> BOOT
+  APP --> VER
+  APP --> SQLITE
+  PROT --> ENC
+  PROT --> ZEND
+```
 
-- UI: display state and collect user intent; do not duplicate business rules.
-- Application services: validate requests and coordinate use cases.
-- Project inspection: read Composer metadata and identify PHP requirements.
-- Scanner and manifest: safe filesystem traversal and hashing.
-- Build coordinator: queue, cancellation, isolated workspaces, and reports.
-- Engine adapters: vendor-specific detection and documented command invocation.
-- Compatibility registry: evidence-based engine/PHP/loader state.
-- License client: communicates with owner API and verifies signed entitlements.
-- SQLite repositories: local persistence only.
+## Build, Strip, Seal & Runtime Load Sequence
 
-## Owner API
-
-The owner API is one Go service with versioned JSON endpoints. Suggested route groups:
-
-- /api/v1/auth
-- /api/v1/customers
-- /api/v1/products
-- /api/v1/licenses
-- /api/v1/activations
-- /api/v1/desktop/check
-
-Keep business logic in internal Go packages and HTTP handlers thin. Access MySQL through a small repository layer with explicit SQL and migrations. Do not create a separate service per resource.
-
-## Engine adapter boundary
-
-Each adapter should detect installation/version, check documented prerequisites without exposing secrets, return capabilities with evidence, construct validated CLI arguments, run with cancellation and bounded output, and validate expected output.
-
-PHPcube and ionCube must always build independently from the original project. Never chain encoded outputs unless both vendors explicitly document and support it.
-
-## Build and validation flow
-
-~~~mermaid
+```mermaid
 sequenceDiagram
   actor User
-  participant UI as Svelte UI
-  participant App as Go App Core
-  participant DB as SQLite
-  participant Engine as Vendor Adapter
-  participant Test as Linux Test Runner
-  User->>UI: Select project, engine, PHP target
-  UI->>App: Request preflight
-  App->>DB: Load project and profile
-  App-->>UI: Compatibility and prerequisite summary
-  User->>UI: Confirm build
-  UI->>App: Start build
-  App->>Engine: Run official encoder in isolated workspace
-  Engine-->>App: Exit status and diagnostics
-  App->>Test: Validate output on exact runtime
-  Test-->>App: Runtime test evidence
-  App->>DB: Save build, hashes, report
-  App-->>UI: Final status and report
-~~~
+  participant UI as Svelte 5 UI
+  participant Core as Go Core
+  participant Rust as wallphp-encoder (Rust)
+  participant PHP as PHP Server + wallphp_loader.so
 
-## Repository layout
+  User->>UI: Drop PHP files / folder / ZIP & click Auto-Encrypt
+  UI->>Core: AutoEncryptImportedFiles()
+  Core->>Core: Copy immutable inputs -> ~/.wallphp/imports/
+  Core->>Rust: wallphp-encoder encrypt --strip-comments (keys via env only)
+  Rust-->>Core: Signed WPHP01 (Ed25519 + AES-256-GCM + HKDF-SHA256)
+  Core->>Core: Sign manifest.sig + run AN-001..AN-007 leak scan + build ZIP
+  Core->>PHP: Live smoke test with wallphp_loader.so (or Portable Envelope)
+  PHP->>PHP: prctl(PR_SET_DUMPABLE=0) + peek key_id + verify Ed25519 + decrypt in RAM + zeroize
+  PHP-->>Core: Live HTTP 200 / CLI parity verified
+  Core-->>UI: Verified ZIP path + 0600 key vault path + run command
+```
 
-~~~text
+## Actual Repository Layout
+
+```text
+VERSION                     # Authoritative SemVer (0.8.0)
 cmd/
-  whale-desktop/
-  whale-api/
+  wallphp/                  # Wails v2 Desktop GUI (-tags desktop,production)
+  wallphp-cli/              # Headless CLI, Auto-Encrypt, Live Lab & Loopback Preview
+  wallphp-api/              # Go HTTPS Owner API (MySQL + MoR Webhooks + Ed25519 Licensing)
 internal/
-  app/
-  project/
-  scanner/
-  build/
-  engines/phpcube/
-  engines/ioncube/
-  compatibility/
-  licensing/
-  storage/sqlite/
-  storage/mysql/
-  transport/
-frontend/
-  src/
-    components/
-    features/
-    routes/
-    styles/
-migrations/
-tests/
-docs/
-~~~
-
-Use lowercase Go package names. Avoid circular dependencies and keep packages small.
-
-## Language exceptions
-
-Rust may be introduced only where profiling, memory-safety constraints, or a required native API provides a measurable advantage. C or C# may be introduced only for a documented vendor/platform interoperability requirement. Any exception needs a narrow interface, tests, and maintenance rationale.
-
-## Architecture approval gate
-
-Approve Wails packaging, WebView2 behavior, Svelte component strategy, Go package boundaries, SQL migration strategy, vendor CLI requirements, and Linux runtime-test strategy before implementation.
+  aipolicy/                 # Static AI opt-out pack, Ed25519 manifests & AN-001..AN-007
+  app/                      # DesktopApp facade, RPC bridge & automated batch encryption
+  archive/                  # Fuzzed safe ZIP validator/extractor
+  billing/                  # Paddle Billing, Polar.sh, Stripe MoR webhook adapters
+  bootstrap/                # SHA-256 verified toolchain auto-bootstrapper
+  codegen/                  # Laravel 13 modular generator & LSG-001..LSG-012 auditor
+  licensing/                # Offline-verifiable Ed25519 license entitlements
+  nativeengine/             # First-party Rust encoder & PHP Zend loader integration
+  ownerapi/                 # Rate-limited HTTPS Owner API server
+  protection/               # Isolated build pipeline & Portable Envelope fallback
+  runtimephp/               # Exact PHP ABI fingerprint inspector (CLI vs Web/FPM)
+  scanner/                  # Bounded read-only safe filesystem scanner
+  storage/sqlite/           # Pure-Go modernc.org/sqlite repository
+  version/                  # SemVer & build provenance (-ldflags)
+native/
+  wallphp-crypto-rs/        # Zero-crate Rust WPHP01 crypto core, comment stripper & CLI
+  wallphp-zend-ext/         # Narrow C PHP Zend extension (wallphp_loader.so / config.w32)
+frontend/                   # Svelte 5 + TypeScript + Vite 8 SPA (sourcemap: false)
+packaging/windows/          # NSIS 3 per-user Windows Auto-Installer
+.githooks/                  # Local pre-commit anti-leak hook
+.github/workflows/          # ci.yml, security-scan.yml, release.yml
+```

@@ -29,6 +29,13 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+
 #include "wallphp_crypto.h"
 #include "php_wallphp_loader.h"
 
@@ -70,53 +77,123 @@ static int wallphp_decode_hex32(const char *hex, uint8_t out[32]) {
     return 1;
 }
 
+static int wallphp_has_suffix(const char *str, const char *suffix) {
+    size_t slen = strlen(str);
+    size_t suflen = strlen(suffix);
+    if (slen < suflen) return 0;
+    return strcmp(str + slen - suflen, suffix) == 0;
+}
+
+/*
+ * Load keys from a 0600 keyring file.
+ * Supports zero-downtime multi-key rotation via `key.<key_id>.master` / `key.<key_id>.public`
+ * as well as legacy single-key entries (`WALLPHP_NATIVE_KEY`, `WALLPHP_PUBLIC_KEY`, `master_key`, `public_key`).
+ */
 static void wallphp_load_keys_from_file(const char *path,
+                                        const char *key_id,
                                         uint8_t master_key[32], int *has_master,
                                         uint8_t pub_key[32], int *has_pub) {
     FILE *fp;
     char line[512];
+    char want_mk[192];
+    char want_pk[192];
+    uint8_t fb_mk[32];
+    uint8_t fb_pk[32];
+    int has_fb_mk = 0;
+    int has_fb_pk = 0;
+    int has_kid = (key_id != NULL && key_id[0] != '\0');
+
     if (!path || !*path) return;
     fp = fopen(path, "rb");
     if (!fp) return;
+
+    want_mk[0] = '\0';
+    want_pk[0] = '\0';
+    if (has_kid) {
+        snprintf(want_mk, sizeof(want_mk), "key.%s.master", key_id);
+        snprintf(want_pk, sizeof(want_pk), "key.%s.public", key_id);
+    }
+
     while (fgets(line, sizeof(line), fp) != NULL) {
-        char *eq = strchr(line, '=');
+        char *eq;
+        char *k = line;
+        char *v;
+        char *kend;
+
+        while (*k && isspace((unsigned char)*k)) k++;
+        if (*k == '\0' || *k == '#' || *k == ';') continue;
+
+        eq = strchr(k, '=');
         if (!eq) continue;
         *eq = '\0';
-        char *k = line;
-        char *v = eq + 1;
-        while (*k && isspace((unsigned char)*k)) k++;
-        if (strncmp(k, "WALLPHP_NATIVE_KEY", 18) == 0 || strncmp(k, "master_key", 10) == 0) {
-            if (!*has_master && wallphp_decode_hex32(v, master_key)) {
+        v = eq + 1;
+
+        kend = eq;
+        while (kend > k && isspace((unsigned char)kend[-1])) {
+            *--kend = '\0';
+        }
+
+        if (has_kid && strcmp(k, want_mk) == 0) {
+            if (wallphp_decode_hex32(v, master_key)) {
                 *has_master = 1;
             }
-        } else if (strncmp(k, "WALLPHP_PUBLIC_KEY", 18) == 0 || strncmp(k, "public_key", 10) == 0) {
-            if (!*has_pub && wallphp_decode_hex32(v, pub_key)) {
+        } else if (has_kid && strcmp(k, want_pk) == 0) {
+            if (wallphp_decode_hex32(v, pub_key)) {
                 *has_pub = 1;
+            }
+        } else if (strcmp(k, "WALLPHP_NATIVE_KEY") == 0 || strcmp(k, "master_key") == 0) {
+            if (!has_fb_mk && wallphp_decode_hex32(v, fb_mk)) {
+                has_fb_mk = 1;
+            }
+        } else if (strcmp(k, "WALLPHP_PUBLIC_KEY") == 0 || strcmp(k, "public_key") == 0) {
+            if (!has_fb_pk && wallphp_decode_hex32(v, fb_pk)) {
+                has_fb_pk = 1;
+            }
+        } else if (!has_kid && strncmp(k, "key.", 4) == 0) {
+            /* Info probe without a specific frame key_id: confirm at least one rotated key exists */
+            if (!has_fb_mk && wallphp_has_suffix(k, ".master") && wallphp_decode_hex32(v, fb_mk)) {
+                has_fb_mk = 1;
+            } else if (!has_fb_pk && wallphp_has_suffix(k, ".public") && wallphp_decode_hex32(v, fb_pk)) {
+                has_fb_pk = 1;
             }
         }
     }
+
+    if (!*has_master && has_fb_mk) {
+        memcpy(master_key, fb_mk, 32);
+        *has_master = 1;
+    }
+    if (!*has_pub && has_fb_pk) {
+        memcpy(pub_key, fb_pk, 32);
+        *has_pub = 1;
+    }
+
+    wallphp_secure_zero(fb_mk, sizeof(fb_mk));
+    wallphp_secure_zero(fb_pk, sizeof(fb_pk));
     wallphp_secure_zero(line, sizeof(line));
     fclose(fp);
 }
 
-static void wallphp_resolve_keys(uint8_t master_key[32], int *has_master,
-                                 uint8_t pub_key[32], int *has_pub) {
+static void wallphp_resolve_keys_for_id(const char *key_id,
+                                        uint8_t master_key[32], int *has_master,
+                                        uint8_t pub_key[32], int *has_pub) {
     const char *env_val;
     *has_master = 0;
     *has_pub = 0;
 
-    if (WALLPHP_G(decrypt_key) && WALLPHP_G(decrypt_key)[0] != '\0') {
+    /* Prefer key-ID-aware 0600 keyring file first so zero-downtime key rotation works seamlessly */
+    if (WALLPHP_G(key_file) && WALLPHP_G(key_file)[0] != '\0') {
+        wallphp_load_keys_from_file(WALLPHP_G(key_file), key_id, master_key, has_master, pub_key, has_pub);
+    }
+    if (!*has_master && WALLPHP_G(decrypt_key) && WALLPHP_G(decrypt_key)[0] != '\0') {
         if (wallphp_decode_hex32(WALLPHP_G(decrypt_key), master_key)) {
             *has_master = 1;
         }
     }
-    if (WALLPHP_G(public_key) && WALLPHP_G(public_key)[0] != '\0') {
+    if (!*has_pub && WALLPHP_G(public_key) && WALLPHP_G(public_key)[0] != '\0') {
         if (wallphp_decode_hex32(WALLPHP_G(public_key), pub_key)) {
             *has_pub = 1;
         }
-    }
-    if ((!*has_master || !*has_pub) && WALLPHP_G(key_file) && WALLPHP_G(key_file)[0] != '\0') {
-        wallphp_load_keys_from_file(WALLPHP_G(key_file), master_key, has_master, pub_key, has_pub);
     }
     if (!*has_master) {
         env_val = getenv("WALLPHP_NATIVE_KEY");
@@ -132,7 +209,7 @@ static void wallphp_resolve_keys(uint8_t master_key[32], int *has_master,
     }
 }
 
-/* Check for active reverse-engineering/introspection extensions or attached debugger */
+/* Check for active reverse-engineering/introspection extensions, phpdbg SAPI, or attached debugger */
 static const char *wallphp_detect_hostile_runtime(void) {
     static const char *blocked_modules[] = {
         "xdebug",
@@ -143,9 +220,16 @@ static const char *wallphp_detect_hostile_runtime(void) {
         "spx",
         "xhprof",
         "tideways_xhprof",
+        "pcov",
+        "zend_test",
         NULL
     };
     int i;
+
+    if (sapi_module.name && strcmp(sapi_module.name, "phpdbg") == 0) {
+        return "phpdbg";
+    }
+
     for (i = 0; blocked_modules[i] != NULL; i++) {
         size_t len = strlen(blocked_modules[i]);
         if (zend_hash_str_exists(&module_registry, blocked_modules[i], len)) {
@@ -329,6 +413,7 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
         uint8_t pub_key[32];
         int has_master = 0;
         int has_pub = 0;
+        char frame_key_id[136];
         char runtime_host[256];
         char err_buf[256];
         uint32_t out_flags = 0;
@@ -336,6 +421,7 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
         size_t plain_len = 0;
         int rc;
         int strip_open_tag = 0;
+        const char *display_name = WALLPHP_G(hide_error_paths) ? "[protected-script]" : raw_name;
         zend_op_array *op_array = NULL;
         zend_string *opened_zstr = NULL;
 
@@ -344,22 +430,26 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
 #endif
 
         err_buf[0] = '\0';
+        frame_key_id[0] = '\0';
         file_bytes = wallphp_read_entire_file(fs_path, &file_len);
         if (!file_bytes) {
             if (resolved) zend_string_release(resolved);
             zend_error_noreturn(E_COMPILE_ERROR,
-                "WALLPHP Native Loader: unable to read protected file '%s'", raw_name);
+                "WALLPHP Native Loader: unable to read protected file '%s'", display_name);
             return NULL;
         }
 
-        wallphp_resolve_keys(master_key, &has_master, pub_key, &has_pub);
+        /* Peek frame key_id so multi-key wallphp.key_file supports zero-downtime key rotation */
+        (void)wallphp_native_peek_key_id(file_bytes, file_len, frame_key_id, sizeof(frame_key_id));
+        wallphp_resolve_keys_for_id(frame_key_id, master_key, &has_master, pub_key, &has_pub);
         if (!has_master || !has_pub) {
             wallphp_secure_zero(master_key, sizeof(master_key));
             wallphp_secure_zero(pub_key, sizeof(pub_key));
             efree(file_bytes);
             if (resolved) zend_string_release(resolved);
             zend_error_noreturn(E_COMPILE_ERROR,
-                "WALLPHP Native Loader: missing runtime keys (configure wallphp.decrypt_key/wallphp.public_key or WALLPHP_NATIVE_KEY/WALLPHP_PUBLIC_KEY)");
+                "WALLPHP Native Loader: missing runtime keys for key_id '%s' (configure wallphp.key_file, wallphp.decrypt_key/wallphp.public_key, or WALLPHP_NATIVE_KEY/WALLPHP_PUBLIC_KEY)",
+                frame_key_id[0] ? frame_key_id : "default");
             return NULL;
         }
 
@@ -393,7 +483,7 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
             if (resolved) zend_string_release(resolved);
             zend_error_noreturn(E_COMPILE_ERROR,
                 "WALLPHP Native Loader rejected protected file '%s': %s",
-                raw_name,
+                display_name,
                 err_buf[0] ? err_buf : "cryptographic verification failed");
             return NULL;
         }
@@ -466,11 +556,13 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
 
 /* INI entries */
 PHP_INI_BEGIN()
-    STD_PHP_INI_ENTRY("wallphp.public_key",     "",  PHP_INI_SYSTEM, OnUpdateString, public_key,     zend_wallphp_loader_globals, wallphp_loader_globals)
-    STD_PHP_INI_ENTRY("wallphp.decrypt_key",    "",  PHP_INI_SYSTEM, OnUpdateString, decrypt_key,    zend_wallphp_loader_globals, wallphp_loader_globals)
-    STD_PHP_INI_ENTRY("wallphp.key_file",       "",  PHP_INI_SYSTEM, OnUpdateString, key_file,       zend_wallphp_loader_globals, wallphp_loader_globals)
-    STD_PHP_INI_ENTRY("wallphp.allowed_host",   "",  PHP_INI_SYSTEM, OnUpdateString, allowed_host,   zend_wallphp_loader_globals, wallphp_loader_globals)
-    STD_PHP_INI_BOOLEAN("wallphp.strict_runtime", "1", PHP_INI_SYSTEM, OnUpdateBool, strict_runtime, zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_ENTRY("wallphp.public_key",          "",  PHP_INI_SYSTEM, OnUpdateString, public_key,         zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_ENTRY("wallphp.decrypt_key",         "",  PHP_INI_SYSTEM, OnUpdateString, decrypt_key,        zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_ENTRY("wallphp.key_file",            "",  PHP_INI_SYSTEM, OnUpdateString, key_file,           zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_ENTRY("wallphp.allowed_host",        "",  PHP_INI_SYSTEM, OnUpdateString, allowed_host,       zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_BOOLEAN("wallphp.strict_runtime",    "1", PHP_INI_SYSTEM, OnUpdateBool,   strict_runtime,     zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_BOOLEAN("wallphp.disable_core_dumps","1", PHP_INI_SYSTEM, OnUpdateBool,   disable_core_dumps, zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_BOOLEAN("wallphp.hide_error_paths",  "0", PHP_INI_SYSTEM, OnUpdateBool,   hide_error_paths,   zend_wallphp_loader_globals, wallphp_loader_globals)
 PHP_INI_END()
 
 static void php_wallphp_loader_init_globals(zend_wallphp_loader_globals *globals) {
@@ -479,12 +571,30 @@ static void php_wallphp_loader_init_globals(zend_wallphp_loader_globals *globals
     globals->key_file = NULL;
     globals->allowed_host = NULL;
     globals->strict_runtime = 1;
+    globals->disable_core_dumps = 1;
+    globals->hide_error_paths = 0;
     globals->files_loaded = 0;
 }
 
 PHP_MINIT_FUNCTION(wallphp_loader) {
     ZEND_INIT_MODULE_GLOBALS(wallphp_loader, php_wallphp_loader_init_globals, NULL);
     REGISTER_INI_ENTRIES();
+
+    /* Prevent process core dumps and non-root ptrace attachment from leaking decrypted RAM */
+    if (WALLPHP_G(disable_core_dumps)) {
+#ifdef __linux__
+        (void)prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+#endif
+#ifndef _WIN32
+        {
+            struct rlimit core_limit;
+            core_limit.rlim_cur = 0;
+            core_limit.rlim_max = 0;
+            (void)setrlimit(RLIMIT_CORE, &core_limit);
+        }
+#endif
+    }
+
     wallphp_orig_compile_file = zend_compile_file;
     zend_compile_file = wallphp_compile_file;
     return SUCCESS;
@@ -510,6 +620,8 @@ PHP_MINFO_FUNCTION(wallphp_loader) {
     php_info_print_table_row(2, "Rust Crypto Core", wallphp_native_version());
     php_info_print_table_row(2, "Format", "WPHP01 (AES-256-GCM + Ed25519 + HKDF-SHA256)");
     php_info_print_table_row(2, "Zend Compile Hook", "zend_compile_file (in-RAM, zero eval)");
+    php_info_print_table_row(2, "Key Rotation", "Multi-key keyring via wallphp.key_file (key.<id>.master/public)");
+    php_info_print_table_row(2, "Core Dump Protection", WALLPHP_G(disable_core_dumps) ? "enabled (PR_SET_DUMPABLE=0, RLIMIT_CORE=0)" : "disabled");
     php_info_print_table_end();
     DISPLAY_INI_ENTRIES();
 }
@@ -549,7 +661,7 @@ PHP_FUNCTION(wallphp_loader_info) {
     int has_mk = 0, has_pk = 0;
 
     ZEND_PARSE_PARAMETERS_NONE();
-    wallphp_resolve_keys(mk, &has_mk, pk, &has_pk);
+    wallphp_resolve_keys_for_id(NULL, mk, &has_mk, pk, &has_pk);
     wallphp_secure_zero(mk, sizeof(mk));
     wallphp_secure_zero(pk, sizeof(pk));
 
@@ -563,6 +675,9 @@ PHP_FUNCTION(wallphp_loader_info) {
     add_assoc_long(return_value, "zend_module_api_no", ZEND_MODULE_API_NO);
     add_assoc_string(return_value, "sapi", (char *)(sapi_module.name ? sapi_module.name : "unknown"));
     add_assoc_bool(return_value, "strict_runtime", WALLPHP_G(strict_runtime) ? 1 : 0);
+    add_assoc_bool(return_value, "disable_core_dumps", WALLPHP_G(disable_core_dumps) ? 1 : 0);
+    add_assoc_bool(return_value, "hide_error_paths", WALLPHP_G(hide_error_paths) ? 1 : 0);
+    add_assoc_bool(return_value, "key_rotation_supported", 1);
     add_assoc_bool(return_value, "has_master_key", has_mk ? 1 : 0);
     add_assoc_bool(return_value, "has_public_key", has_pk ? 1 : 0);
     add_assoc_long(return_value, "protected_files_loaded", WALLPHP_G(files_loaded));

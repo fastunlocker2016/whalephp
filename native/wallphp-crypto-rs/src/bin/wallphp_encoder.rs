@@ -129,6 +129,7 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
     let mut expires_at: i64 = 0;
     let mut strict_runtime = true;
     let mut include_guard = true;
+    let mut strip_comments = false;
     let mut master_key_file: Option<String> = None;
     let mut seed_file: Option<String> = None;
 
@@ -190,6 +191,14 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
                 include_guard = false;
                 i += 1;
             }
+            "--strip-comments" => {
+                strip_comments = true;
+                i += 1;
+            }
+            "--keep-comments" => {
+                strip_comments = false;
+                i += 1;
+            }
             "--master-key-file" => {
                 master_key_file = Some(next()?.clone());
                 i += 2;
@@ -239,6 +248,7 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
         expires_at_unix: expires_at,
         strict_runtime,
         include_php_guard_stub: include_guard,
+        strip_comments,
     };
 
     let sealed_res = seal_php_source(&plaintext, &master_key, &seed, &opts);
@@ -257,7 +267,7 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("unable to write output {}: {}", out_path, e))?;
 
     println!(
-        "{{\"status\":\"ok\",\"format\":\"WPHP01\",\"outputPath\":\"{}\",\"bytes\":{},\"productId\":\"{}\",\"relPath\":\"{}\",\"keyId\":\"{}\",\"publicKeyHex\":\"{}\",\"allowedDomain\":\"{}\",\"expiresAtUnix\":{},\"strictRuntime\":{}}}",
+        "{{\"status\":\"ok\",\"format\":\"WPHP01\",\"outputPath\":\"{}\",\"bytes\":{},\"productId\":\"{}\",\"relPath\":\"{}\",\"keyId\":\"{}\",\"publicKeyHex\":\"{}\",\"allowedDomain\":\"{}\",\"expiresAtUnix\":{},\"strictRuntime\":{},\"commentsStripped\":{}}}",
         json_escape(&out_path),
         sealed.len(),
         json_escape(&product_id),
@@ -266,7 +276,8 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
         hex_encode(&pub_key),
         json_escape(&allowed_domain),
         expires_at,
-        strict_runtime
+        strict_runtime,
+        strip_comments
     );
     Ok(())
 }
@@ -381,7 +392,7 @@ fn main() {
     }
     let res = match args[0].as_str() {
         "version" => {
-            println!("wallphp-encoder 0.1.0 (WPHP01; Rust+OpenSSL3)");
+            println!("wallphp-encoder 0.8.0 (WPHP01; Rust+OpenSSL3)");
             Ok(())
         }
         "keygen" => cmd_keygen(&args[1..]),

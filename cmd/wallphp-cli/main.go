@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +28,7 @@ import (
 	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
 	"github.com/fastunlocker2016/whalephp/internal/scanner"
 	"github.com/fastunlocker2016/whalephp/internal/skills"
+	"github.com/fastunlocker2016/whalephp/internal/version"
 )
 
 const (
@@ -110,11 +110,12 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Commands:")
 	fmt.Fprintln(w, "  inspect            Run bounded read-only scan and write SHA-256 verified JSON/Markdown reports")
 	fmt.Fprintln(w, "  protect            Run isolated protection build (wallphp-native / sealed-envelope) with optional ZIP & live test")
+	fmt.Fprintln(w, "  auto-encrypt       1-click automated multi-file/folder/ZIP import, encryption, live test & ZIP export")
 	fmt.Fprintln(w, "  native-status      Inspect WALLPHP first-party Rust encoder & native PHP Zend extension (wallphp_loader)")
 	fmt.Fprintln(w, "  demo-live-native   Encrypt a PHP app with WALLPHP Native Engine, run live PHP HTTP server & 6-vector checks")
 	fmt.Fprintln(w, "  demo-live-php      Run portable zero-extension PHP encryption, HTTP 200 & 4-vector anti-tamper demo")
 	fmt.Fprintln(w, "  generate-laravel   Scaffold a hardened modular Laravel 13 project into an isolated output directory")
-	fmt.Fprintln(w, "  audit-laravel      Run read-only Laravel Security Guard (LSG-001..LSG-012 + AN-001..AN-006) audit")
+	fmt.Fprintln(w, "  audit-laravel      Run read-only Laravel Security Guard (LSG-001..LSG-012 + AN-001..AN-007) audit")
 	fmt.Fprintln(w, "  demo-live-laravel  Run end-to-end Laravel 13 generation, protection, live CLI/Artisan/HTTP & 4/4 tamper demo")
 	fmt.Fprintln(w, "  bootstrap          Probe local compilers/runtimes (PHP/Composer/Go/Rust/Node) & verify SHA-256 toolchains")
 	fmt.Fprintln(w, "  serve-preview      Serve Svelte SPA + loopback-only live Go RPC bridge (127.0.0.1 / localhost only)")
@@ -1312,21 +1313,27 @@ func cmdVersion(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 
+	build := version.Current()
 	info := struct {
 		Product   string `json:"product"`
 		Version   string `json:"version"`
+		Commit    string `json:"commit"`
+		BuildDate string `json:"build_date"`
 		GoVersion string `json:"go_version"`
 		Platform  string `json:"platform"`
 	}{
 		Product:   "wallphp-cli",
-		Version:   app.AppVersion,
-		GoVersion: runtime.Version(),
-		Platform:  runtime.GOOS + "/" + runtime.GOARCH,
+		Version:   build.Version,
+		Commit:    build.Commit,
+		BuildDate: build.BuildDate,
+		GoVersion: build.GoVersion,
+		Platform:  build.Platform,
 	}
 	if *asJSON {
 		return writeJSON(stdout, stderr, info)
 	}
-	fmt.Fprintf(stdout, "%s %s (%s %s)\n", info.Product, info.Version, info.GoVersion, info.Platform)
+	fmt.Fprintf(stdout, "%s %s (commit %s, built %s, %s %s)\n",
+		info.Product, info.Version, info.Commit, info.BuildDate, info.GoVersion, info.Platform)
 	return exitOK
 }
 

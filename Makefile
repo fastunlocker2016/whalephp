@@ -1,4 +1,10 @@
-.PHONY: fmt vet test race fuzz test-rust build-native build-cli build-api build-desktop-linux build-desktop-windows frontend-test frontend-build check-all
+.PHONY: fmt vet test race fuzz test-rust build-native build-cli build-api build-desktop-linux build-desktop-windows frontend-test frontend-build install-hooks check-all
+
+VERSION    ?= $(shell tr -d '[:space:]' < VERSION 2>/dev/null || echo 0.8.0)
+GIT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
+BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+VERSION_LDFLAGS := -X github.com/fastunlocker2016/whalephp/internal/version.Version=$(VERSION) -X github.com/fastunlocker2016/whalephp/internal/version.Commit=$(GIT_COMMIT) -X github.com/fastunlocker2016/whalephp/internal/version.BuildDate=$(BUILD_DATE)
+HARDEN_FLAGS := -trimpath -buildvcs=false -ldflags="-s -w $(VERSION_LDFLAGS)"
 
 fmt:
 	gofmt -s -w cmd internal
@@ -21,6 +27,9 @@ test-rust:
 build-native:
 	$(MAKE) -C native/wallphp-zend-ext all
 
+install-hooks:
+	./scripts/install-git-hooks.sh
+
 fuzz:
 	go test -fuzz=Fuzz -fuzztime=5s ./internal/scanner
 	go test -fuzz=Fuzz -fuzztime=5s ./internal/aipolicy
@@ -29,8 +38,6 @@ fuzz:
 	go test -fuzz=FuzzAuditLaravelSecurity -fuzztime=5s ./internal/codegen
 	go test -fuzz=FuzzSafeExtractTarGz -fuzztime=5s ./internal/bootstrap
 	go test -fuzz=FuzzParseSHA256FromChecksumText -fuzztime=3s ./internal/bootstrap
-
-HARDEN_FLAGS := -trimpath -buildvcs=false -ldflags="-s -w"
 
 build-cli:
 	go build $(HARDEN_FLAGS) -o bin/wallphp-cli ./cmd/wallphp-cli
@@ -43,7 +50,7 @@ build-desktop-linux: frontend-build
 	@! grep -aFq "Wails applications will not build without the correct build tags" bin/wallphp
 
 build-desktop-windows: frontend-build
-	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -tags desktop,production -o bin/wallphp.exe ./cmd/wallphp
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui $(VERSION_LDFLAGS)" -tags desktop,production -o bin/wallphp.exe ./cmd/wallphp
 	@! grep -aFq "Wails applications will not build without the correct build tags" bin/wallphp.exe
 
 frontend-install:

@@ -1,7 +1,9 @@
 package app
 
-// AppVersion is the current WALLPHP desktop core version.
-const AppVersion = "0.1.0-dev"
+import "github.com/fastunlocker2016/whalephp/internal/version"
+
+// AppVersion is the current WALLPHP desktop core version injected via internal/version.
+var AppVersion = version.Version
 
 // WorkspaceWarning represents an actionable posture or compatibility notice displayed on Overview.
 type WorkspaceWarning struct {

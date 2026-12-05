@@ -1,0 +1,26 @@
+name: Feature Request / Architecture Proposal
+description: Propose a new WALLPHP capability, PHP runtime target, or UX improvement.
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What production workflow or security gap does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: Describe affected packages/boundaries. Note if an ADR under `docs/11-decisions/` is required.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Verification & Acceptance Criteria
+      description: What automated unit, negative, and live runtime tests prove this feature works?
+    validations:
+      required: true

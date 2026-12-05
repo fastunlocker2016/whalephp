@@ -5,7 +5,8 @@ use std::ptr;
 use std::slice;
 
 use crate::format::{
-    has_native_magic, open_php_payload, prepare_after_open_tag_source, OpenContext,
+    has_native_magic, open_php_payload, peek_frame_key_id, prepare_after_open_tag_source,
+    OpenContext,
 };
 use crate::openssl_ffi::cleanse;
 
@@ -15,7 +16,7 @@ pub const WALLPHP_ERR_VERIFY_OR_DECRYPT: c_int = -2;
 pub const WALLPHP_ERR_ALLOC: c_int = -3;
 pub const WALLPHP_ERR_INTERNAL: c_int = -4;
 
-static VERSION_CSTR: &[u8] = b"WALLPHP-Native-Core/0.1.0 (WPHP01; Rust+OpenSSL3)\0";
+static VERSION_CSTR: &[u8] = b"WALLPHP-Native-Core/0.8.0 (WPHP01; Rust+OpenSSL3)\0";
 
 fn write_err(err_buf: *mut c_char, err_buf_len: usize, msg: &str) {
     if err_buf.is_null() || err_buf_len == 0 {
@@ -59,6 +60,42 @@ pub unsafe extern "C" fn wallphp_native_has_magic(buf: *const u8, len: usize) ->
         }
     });
     res.unwrap_or(0)
+}
+
+/// Extract the `key_id` string from a `WPHP01` frame header for multi-key keyring rotation.
+/// Writes a NUL-terminated UTF-8 string into `out_buf` and returns `WALLPHP_OK` on success.
+///
+/// # Safety
+/// `file_bytes` must be valid for `file_len` bytes, and `out_buf` for `out_buf_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn wallphp_native_peek_key_id(
+    file_bytes: *const u8,
+    file_len: usize,
+    out_buf: *mut c_char,
+    out_buf_len: usize,
+) -> c_int {
+    if !out_buf.is_null() && out_buf_len > 0 {
+        *out_buf = 0;
+    }
+    if file_bytes.is_null() || file_len == 0 || out_buf.is_null() || out_buf_len < 2 {
+        return WALLPHP_ERR_INVALID_ARG;
+    }
+    let res = catch_unwind(|| {
+        let data = slice::from_raw_parts(file_bytes, file_len);
+        match peek_frame_key_id(data) {
+            Ok(key_id) => {
+                let bytes = key_id.as_bytes();
+                if bytes.len() >= out_buf_len {
+                    return WALLPHP_ERR_INVALID_ARG;
+                }
+                ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf.cast::<u8>(), bytes.len());
+                *out_buf.add(bytes.len()) = 0;
+                WALLPHP_OK
+            }
+            Err(_) => WALLPHP_ERR_VERIFY_OR_DECRYPT,
+        }
+    });
+    res.unwrap_or(WALLPHP_ERR_INTERNAL)
 }
 
 /// Verify Ed25519 signature, policy metadata (PHP version, expiry, domain, path binding), and

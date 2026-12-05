@@ -4,7 +4,7 @@
 extern zend_module_entry wallphp_loader_module_entry;
 #define phpext_wallphp_loader_ptr &wallphp_loader_module_entry
 
-#define PHP_WALLPHP_LOADER_VERSION "0.1.0"
+#define PHP_WALLPHP_LOADER_VERSION "0.8.0"
 #define PHP_WALLPHP_LOADER_EXTNAME "wallphp_loader"
 
 #ifdef ZTS
@@ -17,6 +17,8 @@ ZEND_BEGIN_MODULE_GLOBALS(wallphp_loader)
     char *key_file;
     char *allowed_host;
     zend_bool strict_runtime;
+    zend_bool disable_core_dumps;
+    zend_bool hide_error_paths;
     zend_long files_loaded;
 ZEND_END_MODULE_GLOBALS(wallphp_loader)
 

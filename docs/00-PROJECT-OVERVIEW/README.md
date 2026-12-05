@@ -1,62 +1,44 @@
-# 00 — Project Overview
+# 00 — WALLPHP Project Overview (`v0.8.0`)
 
 ## Product
 
-WHALE PHP PROTECT is a Windows desktop application for managing PHP projects, orchestrating officially licensed PHP protection engines, validating target runtimes, and administering WHALE customer licenses.
+**WALLPHP** is a 100% first-party, cross-platform (Windows & Ubuntu Linux) desktop application, headless CLI, native PHP encryption engine, and Go Owner API platform for protecting proprietary PHP/Laravel source code, generating hardened Laravel 13 projects, validating target PHP runtimes, enforcing AI opt-out and anti-nulling integrity (`AN-001`–`AN-007`), and administering customer licenses.
+
+> **Architecture Decision ([ADR-0003](../11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)):** WALLPHP ships its own first-party Rust cryptographic core (`wallphp-crypto-rs`, `WPHP01`) and narrow C PHP Zend loader (`wallphp_loader.so` / `config.w32`) with zero third-party PHPcube or ionCube license requirements, plus a portable zero-extension fallback (`WALLPHP-ENV-V1`) for restricted shared hosts.
 
 ## Goals
 
-- Make PHP protection workflows understandable and repeatable.
-- Deliver a polished, modern desktop experience.
-- Integrate official PHPcube and ionCube tools through documented interfaces.
-- Inspect PHP project requirements and target compatibility.
-- Validate protected outputs on clean Linux environments.
-- Provide clear build history, reports, and evidence.
-- Keep WHALE owner licensing separate from vendor encoder licensing.
+- Deliver end-to-end proprietary PHP encryption and runtime loading owned 100% by WALLPHP — from developer workstation to production server.
+- Provide fully automated multi-file/folder/ZIP import and 1-click encryption into isolated workspaces while keeping original source strictly read-only.
+- Prevent source-code and key leaks across git (`.githooks/pre-commit`), CI (`security-scan.yml`), build outputs (`--strip-comments`, `AN-007`), and production PHP servers (`wallphp.disable_core_dumps=1`, multi-key `wallphp.key_file` rotation, anti-debugger/introspection guards).
+- Validate protected outputs live on exact target PHP ABIs (verified in CI on Linux PHP 8.1, 8.2, 8.3, 8.4, and 8.5).
+- Keep WALLPHP Owner API licensing and Merchant-of-Record billing cleanly separated from local desktop workflows (local-first, zero-AI-egress by default).
 
-## Non-goals
+## Non-Goals
 
-- Reimplementing PHPcube or ionCube.
-- Creating a custom PHP runtime or loader.
-- Circumventing vendor licensing or redistribution restrictions.
-- Claiming protected code is impossible to inspect.
-- Claiming support for an untested PHP/encoder/loader combination.
+- Circumventing, decoding, or bypassing third-party commercial encoders or licenses.
+- Promising "100% unbreakable security" against a privileged `root` host administrator inspecting CPU execution.
+- Claiming support for untested PHP ABIs, operating systems, or SAPIs without reproducible evidence.
+- Automatically uploading customer PHP source to cloud services or external AI providers.
 
-## Technology baseline
+## Technology Baseline
 
 | Area | Technology |
 |---|---|
-| Primary language | Go |
-| Windows desktop shell | Wails |
-| UI | Svelte + TypeScript |
-| Owner API | Go |
-| Local database | SQLite |
-| Owner database | MySQL |
-| Optional low-level component | Rust only when justified |
-| Specific interoperability | C or C# only when required |
+| Primary application core & Owner API | Go 1.26+ (modular monolith, authoritative `VERSION` `-ldflags`) |
+| Native PHP cryptographic core (`ADR-0003`) | Rust (`native/wallphp-crypto-rs`, zero external crates, OpenSSL 3 `libcrypto`) |
+| Native PHP Zend loader (`ADR-0003`) | Narrow C Zend extension (`native/wallphp-zend-ext` → `wallphp_loader.so`) |
+| Desktop shell | Wails v2 (Windows WebView2 + NSIS Auto-Installer; Ubuntu WebKit2GTK 4.1) |
+| Desktop UI | Svelte 5 + TypeScript + Vite 8 (presentational only; WCAG 2.1 AA) |
+| Local database | Pure-Go SQLite (`modernc.org/sqlite`, zero CGO) |
+| Owner API database | MySQL 8.x |
 
-The frontend uses TypeScript as the Wails UI layer. Core application behavior, engine orchestration, persistence, and the owner API remain Go-first.
+## Core User Journey
 
-## Core user journey
+1. Drag and drop one or multiple `.php` files, a folder, or a `.zip` archive into **Protection Studio (`Alt+5`)** (or run `wallphp-cli auto-encrypt`).
+2. WALLPHP copies immutable inputs into `~/.wallphp/imports/<batch-id>/`, selects the optimal first-party engine (`WALLPHP Native WPHP01` or `WALLPHP Portable Envelope`), strips developer comments/docblocks, encrypts into `~/.wallphp/encrypted/<batch-id>/`, stores runtime keys in `0600` `~/.wallphp/vault/<batch-id>.env` outside webroot, and generates a SHA-256 verified ZIP in `~/.wallphp/exports/`.
+3. Review live PHP execution proof, Ed25519 `manifest.sig` + `AN-001`–`AN-007` verification, and exact PHP ABI compatibility before deploying to production.
 
-1. Add or open a PHP project.
-2. Review detected PHP and Composer requirements.
-3. Choose a protection engine and target PHP runtime.
-4. See compatibility, prerequisites, and warnings before starting.
-5. Run a dry-run or authorized vendor build.
-6. Review progress, diagnostics, and validation results.
-7. Export the protected package and build report.
+## Definition of Done
 
-## UX principles
-
-- One clear primary action per screen.
-- Consistent navigation and visual hierarchy.
-- Clean typography, generous spacing, restrained color, and purposeful status colors.
-- Useful empty states and actionable error messages.
-- Never hide important compatibility warnings.
-- Keep advanced configuration available without overwhelming the default workflow.
-- Preserve user control over source and output paths.
-
-## Definition of done
-
-A feature is complete only when implementation, tests, UX review, security review where relevant, documentation, and reproducible evidence are present.
+A feature is complete only when implementation, unit/negative/fuzz tests, live runtime verification, security & anti-leak review, documentation updates, and green cross-platform CI evidence are all present.

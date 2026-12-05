@@ -1,42 +1,22 @@
-# 04 — Phase M04: PHP Compatibility Matrix
+# 04 — Phase M04: PHP Compatibility Matrix (`v0.8.0`)
 
-**Status:** Planned  
-**Depends on:** M01, M02 and M03  
-**Goal:** Expand and maintain evidence-based compatibility across PHP 8.0–8.6 and future releases.
+**Status:** Completed for Linux x86_64 PHP 8.1–8.5 (`Verified` in CI); Windows Native DLL & ARM64/PHP 8.6+ tracked under Phase 9  
+**Canonical Matrix:** [`docs/04-platforms/COMPATIBILITY-MATRIX.md`](../04-platforms/COMPATIBILITY-MATRIX.md) | [`docs/07-REFERENCES/ENGINE-COMPATIBILITY.md`](../07-REFERENCES/ENGINE-COMPATIBILITY.md)
 
-## Target versions
+## Verified Compatibility Dimensions
 
-PHP 8.0, 8.1, 8.2, 8.3, 8.4, 8.5 and 8.6 are explicit test targets. PHP 8.7+ is detected as a future target and remains Unknown until validated.
+WALLPHP tracks three independent compatibility axes — never collapsed into a single version flag:
 
-## Compatibility dimensions
+1. **Source compatibility:** Whether the PHP/Laravel project parses cleanly on the target PHP minor version.
+2. **Encoder compatibility:** Whether WALLPHP's first-party Rust `wallphp-encoder` (`WPHP01`) strips comments safely and seals the project with target PHP version constraints (`--min-php` / `--max-php`).
+3. **Runtime loader compatibility:** Whether WALLPHP's ABI-matched native C Zend extension (`wallphp_loader_php8.x.so`) loads, verifies Ed25519 signatures, compiles opcodes in RAM, and passes live CLI + HTTP + OPcache + security checks on that exact PHP minor version, `ZEND_MODULE_API_NO`, architecture, NTS/ZTS, debug mode, and libc.
 
-1. Project/source syntax and runtime compatibility.
-2. Encoder ability to process source syntax and generate for the target.
-3. Matching vendor loader ability to execute the protected output on the exact PHP build and Linux environment.
+## Canonical Status Vocabulary
 
-Do not collapse these into a single version flag.
+- **`Verified`:** Automated WALLPHP CI test passed on the exact OS/arch/PHP ABI with retained logs and checksums.
+- **`Planned`:** Scoped in roadmap (`ADR-0003` / Phase 9); not yet CI-verified on that exact target.
+- **`Blocked`:** Target host prohibits custom Zend extensions (use `WALLPHP Portable Envelope` fallback).
+- **`Unsupported`:** Incompatible ABI (e.g., Linux `.so` on Windows PHP).
+- **`Unknown`:** Target not yet inspected (e.g., remote Web/FPM SAPI not directly probed).
 
-## Required evidence
-
-Record exact PHP version/build, OS and architecture, SAPI, encoder version, loader version, required extensions, vendor source URL, test timestamp and test result.
-
-## State values
-
-- Supported: vendor documentation confirms capability and WHALE runtime tests pass.
-- Vendor-supported, not WHALE-tested: vendor documentation confirms it; WHALE test pending.
-- Experimental: test-only, not production approved.
-- Unsupported: vendor documentation or reproducible tests show it cannot work.
-- Unknown: insufficient evidence.
-
-## Acceptance criteria
-
-- All PHP 8.0–8.6 targets can be selected and reported.
-- EOL targets show clear warnings.
-- PHP 8.7+ is detected but never presumed supported.
-- Matrix tests run in clean Linux images.
-- CI records exact versions and evidence.
-- A new PHP minor version remains Unknown until validated.
-
-## Exit gate
-
-Every Supported cell has current vendor evidence and a passing reproducible protected-runtime test. See [MVP-PLAN.md](MVP-PLAN.md) for the detailed test matrix and definition of done for PHP 8.6.
+See [MVP-PLAN.md](MVP-PLAN.md) for the exact per-version evidence table across PHP 7.4 through PHP 8.6+.

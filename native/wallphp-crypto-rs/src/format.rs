@@ -11,6 +11,7 @@ pub const MAX_FILE_BYTES: usize = MAX_CIPHERTEXT_BYTES + 64 * 1024;
 pub const FLAG_STRICT_RUNTIME: u32 = 1 << 0;
 pub const FLAG_DOMAIN_BOUND: u32 = 1 << 1;
 pub const FLAG_TIME_LIMITED: u32 = 1 << 2;
+pub const FLAG_COMMENTS_STRIPPED: u32 = 1 << 3;
 
 /// Friendly PHP loader guard emitted before the binary WPHP01 payload.
 /// If wallphp_loader is missing on a server, PHP stops cleanly without leaking ciphertext.
@@ -28,6 +29,7 @@ pub struct SealOptions {
     pub expires_at_unix: i64,
     pub strict_runtime: bool,
     pub include_php_guard_stub: bool,
+    pub strip_comments: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +189,293 @@ fn read_utf8_field(buf: &[u8], cursor: &mut usize, max_len: usize) -> Result<Str
     Ok(s)
 }
 
+fn is_php_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b >= 0x80
+}
+
+fn is_php_ident_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
+}
+
+/// Safely strip PHP comments and docblocks (`//`, `#`, `/* ... */`, `/** ... */`) inside
+/// `<?php` / `<?=` regions while preserving HTML outside PHP tags, strings (including complex
+/// double-quoted `{$...}` / `${...}` interpolation), backticks, heredocs/nowdocs, PHP 8
+/// `#[Attribute]` syntax, POSIX `#!/` shebangs, `__halt_compiler();` data, and exact line numbers.
+pub fn strip_php_comments(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len());
+    let n = src.len();
+    let mut i = 0;
+    let mut in_php = false;
+
+    while i < n {
+        if !in_php {
+            if i + 3 <= n && &src[i..i + 3] == b"<?=" {
+                out.extend_from_slice(b"<?=");
+                i += 3;
+                in_php = true;
+                continue;
+            }
+            if i + 5 <= n
+                && src[i..i + 5].eq_ignore_ascii_case(b"<?php")
+                && (i + 5 == n || matches!(src[i + 5], b' ' | b'\t' | b'\r' | b'\n'))
+            {
+                out.extend_from_slice(&src[i..i + 5]);
+                i += 5;
+                in_php = true;
+                continue;
+            }
+            out.push(src[i]);
+            i += 1;
+            continue;
+        }
+
+        if i + 2 <= n && src[i] == b'?' && src[i + 1] == b'>' {
+            out.extend_from_slice(b"?>");
+            i += 2;
+            in_php = false;
+            continue;
+        }
+
+        if src[i] == b'\'' {
+            out.push(b'\'');
+            i += 1;
+            while i < n {
+                let b = src[i];
+                out.push(b);
+                i += 1;
+                if b == b'\\' && i < n {
+                    out.push(src[i]);
+                    i += 1;
+                } else if b == b'\'' {
+                    break;
+                }
+            }
+            continue;
+        }
+
+        if src[i] == b'"' {
+            out.push(b'"');
+            i += 1;
+            let mut brace_depth: usize = 0;
+            while i < n {
+                let b = src[i];
+                if brace_depth == 0 {
+                    if b == b'\\' && i + 1 < n {
+                        out.push(b);
+                        out.push(src[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    if i + 1 < n
+                        && ((b == b'{' && src[i + 1] == b'$') || (b == b'$' && src[i + 1] == b'{'))
+                    {
+                        out.push(b);
+                        out.push(src[i + 1]);
+                        i += 2;
+                        brace_depth = 1;
+                        continue;
+                    }
+                    out.push(b);
+                    i += 1;
+                    if b == b'"' {
+                        break;
+                    }
+                } else {
+                    if b == b'\'' || b == b'"' {
+                        let q = b;
+                        out.push(q);
+                        i += 1;
+                        while i < n {
+                            let c = src[i];
+                            out.push(c);
+                            i += 1;
+                            if c == b'\\' && i < n {
+                                out.push(src[i]);
+                                i += 1;
+                            } else if c == q {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    if b == b'{' {
+                        brace_depth += 1;
+                    } else if b == b'}' {
+                        brace_depth -= 1;
+                    }
+                    out.push(b);
+                    i += 1;
+                }
+            }
+            continue;
+        }
+
+        if src[i] == b'`' {
+            out.push(b'`');
+            i += 1;
+            while i < n {
+                let b = src[i];
+                out.push(b);
+                i += 1;
+                if b == b'\\' && i < n {
+                    out.push(src[i]);
+                    i += 1;
+                } else if b == b'`' {
+                    break;
+                }
+            }
+            continue;
+        }
+
+        if i + 3 < n && &src[i..i + 3] == b"<<<" {
+            let mut j = i + 3;
+            while j < n && (src[j] == b' ' || src[j] == b'\t') {
+                j += 1;
+            }
+            let quote = if j < n && (src[j] == b'\'' || src[j] == b'"') {
+                let q = src[j];
+                j += 1;
+                Some(q)
+            } else {
+                None
+            };
+            let label_start = j;
+            if j < n && is_php_ident_start(src[j]) {
+                j += 1;
+                while j < n && is_php_ident_char(src[j]) {
+                    j += 1;
+                }
+                let label = &src[label_start..j];
+                let quote_ok = match quote {
+                    Some(q) if j < n && src[j] == q => {
+                        j += 1;
+                        true
+                    }
+                    None => true,
+                    _ => false,
+                };
+                if quote_ok {
+                    if j < n && src[j] == b'\r' {
+                        j += 1;
+                    }
+                    if j < n && src[j] == b'\n' {
+                        j += 1;
+                        out.extend_from_slice(&src[i..j]);
+                        i = j;
+                        while i < n {
+                            let line_start = i;
+                            let mut k = i;
+                            while k < n && (src[k] == b' ' || src[k] == b'\t') {
+                                k += 1;
+                            }
+                            if k + label.len() <= n
+                                && &src[k..k + label.len()] == label
+                                && (k + label.len() == n
+                                    || !is_php_ident_char(src[k + label.len()]))
+                            {
+                                let end_label = k + label.len();
+                                out.extend_from_slice(&src[line_start..end_label]);
+                                i = end_label;
+                                break;
+                            }
+                            while i < n && src[i] != b'\n' {
+                                i += 1;
+                            }
+                            if i < n {
+                                i += 1;
+                            }
+                            out.extend_from_slice(&src[line_start..i]);
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+
+        if i + 2 <= n && src[i] == b'/' && src[i + 1] == b'/' {
+            i += 2;
+            while i < n {
+                if src[i] == b'\r' || src[i] == b'\n' {
+                    break;
+                }
+                if i + 1 < n && src[i] == b'?' && src[i + 1] == b'>' {
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+
+        if src[i] == b'#' {
+            if i + 1 < n && (src[i + 1] == b'[' || src[i + 1] == b'!') {
+                out.push(src[i]);
+                out.push(src[i + 1]);
+                i += 2;
+                continue;
+            }
+            i += 1;
+            while i < n {
+                if src[i] == b'\r' || src[i] == b'\n' {
+                    break;
+                }
+                if i + 1 < n && src[i] == b'?' && src[i + 1] == b'>' {
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+
+        if i + 2 <= n && src[i] == b'/' && src[i + 1] == b'*' {
+            out.push(b' ');
+            i += 2;
+            while i < n {
+                if i + 1 < n && src[i] == b'*' && src[i + 1] == b'/' {
+                    i += 2;
+                    break;
+                }
+                if src[i] == b'\n' {
+                    out.push(b'\n');
+                }
+                i += 1;
+            }
+            continue;
+        }
+
+        if i + 15 <= n
+            && src[i..i + 15].eq_ignore_ascii_case(b"__halt_compiler")
+            && (i == 0 || !is_php_ident_char(src[i - 1]))
+            && (i + 15 == n || !is_php_ident_char(src[i + 15]))
+        {
+            let mut j = i + 15;
+            while j < n && matches!(src[j], b' ' | b'\t' | b'\r' | b'\n') {
+                j += 1;
+            }
+            if j + 1 < n && src[j] == b'(' {
+                j += 1;
+                while j < n && matches!(src[j], b' ' | b'\t' | b'\r' | b'\n') {
+                    j += 1;
+                }
+                if j < n && src[j] == b')' {
+                    j += 1;
+                    while j < n && matches!(src[j], b' ' | b'\t' | b'\r' | b'\n') {
+                        j += 1;
+                    }
+                    if j < n && src[j] == b';' {
+                        out.extend_from_slice(&src[i..]);
+                        break;
+                    }
+                }
+            }
+        }
+
+        out.push(src[i]);
+        i += 1;
+    }
+
+    out
+}
+
 /// Seal raw PHP source bytes into a signed, authenticated WALLPHP Native (`WPHP01`) file.
 pub fn seal_php_source(
     plaintext: &[u8],
@@ -228,8 +517,21 @@ pub fn seal_php_source(
     if opts.expires_at_unix > 0 {
         flags |= FLAG_TIME_LIMITED;
     }
+    if opts.strip_comments {
+        flags |= FLAG_COMMENTS_STRIPPED;
+    }
 
-    let mut frame = Vec::with_capacity(plaintext.len() + 256);
+    let mut stripped_buf: Option<Vec<u8>> = if opts.strip_comments {
+        Some(strip_php_comments(plaintext))
+    } else {
+        None
+    };
+    let effective_plaintext: &[u8] = match stripped_buf.as_deref() {
+        Some(s) if !s.is_empty() => s,
+        _ => plaintext,
+    };
+
+    let mut frame = Vec::with_capacity(effective_plaintext.len() + 256);
     frame.extend_from_slice(&FRAME_MAGIC);
     frame.extend_from_slice(&FRAME_VERSION.to_le_bytes());
     frame.extend_from_slice(&flags.to_le_bytes());
@@ -247,8 +549,11 @@ pub fn seal_php_source(
     random_bytes(&mut nonce)?;
 
     let mut file_key = derive_file_key(master_key, &nonce, product_id, &rel_path)?;
-    let enc_res = aes_256_gcm_encrypt(&file_key, &nonce, &frame[..aad_end], plaintext);
+    let enc_res = aes_256_gcm_encrypt(&file_key, &nonce, &frame[..aad_end], effective_plaintext);
     cleanse(&mut file_key);
+    if let Some(ref mut buf) = stripped_buf {
+        cleanse(buf);
+    }
     let (ciphertext, tag) = enc_res?;
 
     let ct_len_u32 = u32::try_from(ciphertext.len()).map_err(|_| "ciphertext length overflow")?;
@@ -371,6 +676,13 @@ pub fn inspect_frame(
         ed25519_verify(pk, parsed.signed_slice, &parsed.signature)?;
     }
     Ok(parsed.meta)
+}
+
+/// Extract the `key_id` string from a WPHP01 frame header without decrypting,
+/// enabling multi-key keyring rotation in `wallphp_loader`.
+pub fn peek_frame_key_id(file_bytes: &[u8]) -> Result<String, String> {
+    let parsed = parse_frame(file_bytes)?;
+    Ok(parsed.meta.key_id)
 }
 
 fn normalize_host(raw: &str) -> String {

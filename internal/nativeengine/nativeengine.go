@@ -384,6 +384,7 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 	allowedDomain := strings.TrimSpace(req.Options["allowed_domain"])
 	expiresAt := strings.TrimSpace(req.Options["expires_at_unix"])
 	strictRuntime := strings.TrimSpace(req.Options["strict_runtime"]) != "false"
+	stripComments := strings.TrimSpace(req.Options["strip_comments"]) != "false"
 
 	encEnv := cleanEnv(map[string]string{
 		"WALLPHP_ENCODER_MASTER_KEY":   masterHex,
@@ -417,6 +418,9 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 		}
 		if !strictRuntime {
 			args = append(args, "--no-strict-runtime")
+		}
+		if stripComments {
+			args = append(args, "--strip-comments")
 		}
 
 		_, stderr, code, runErr := runBounded(ctx, 15*time.Second, "", encEnv, encPath, args...)
@@ -646,7 +650,11 @@ echo json_encode([
 	if err != nil || cliCode != 0 {
 		return res, fmt.Errorf("native CLI execution failed (code=%d): %s %s", cliCode, cliOut, cliErr)
 	}
-	if !strings.Contains(cliOut, `"total_cents":10200`) || !strings.Contains(cliOut, `"uses_userland_eval":false`) || !strings.Contains(cliOut, `"real_file":"SecretPricingEngine.php"`) {
+	if !strings.Contains(cliOut, `"total_cents":10200`) ||
+		!strings.Contains(cliOut, `"uses_userland_eval":false`) ||
+		!strings.Contains(cliOut, `"disable_core_dumps":true`) ||
+		!strings.Contains(cliOut, `"key_rotation_supported":true`) ||
+		!strings.Contains(cliOut, `"real_file":"SecretPricingEngine.php"`) {
 		return res, fmt.Errorf("unexpected native CLI output: %s", cliOut)
 	}
 
