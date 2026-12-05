@@ -110,7 +110,7 @@ func cmdServePreview(args []string, stdout, stderr io.Writer) int {
 		Handler:           newPreviewHandler(desktop, absDist),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      120 * time.Second,
+		WriteTimeout:      240 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -159,7 +159,7 @@ func validateLoopbackAddr(rawAddr string) error {
 }
 
 // newPreviewHandler constructs the hardened HTTP handler serving GET /api/health,
-// POST /api/rpc/<MethodName> for all 22 DesktopApp methods, and static SPA assets from distDir.
+// POST /api/rpc/<MethodName> for all 26 DesktopApp methods, and static SPA assets from distDir.
 func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 	canonicalDist := distDir
 	if abs, err := filepath.Abs(distDir); err == nil {
@@ -178,8 +178,9 @@ func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 			return
 		}
 		writeRPCJSON(w, http.StatusOK, map[string]any{
-			"ok":   true,
-			"mode": "live-rpc",
+			"ok":      true,
+			"mode":    "live-rpc",
+			"methods": 26,
 		})
 	})
 
@@ -298,7 +299,7 @@ func dispatchPreviewRPC(desktop *app.DesktopApp, method string, body []byte) (an
 		res, err := desktop.RunLiveProtectionDemo()
 		return res, http.StatusBadRequest, err
 
-	// Single-DTO struct methods (8)
+	// Single-DTO struct methods (12)
 	case "AddProject":
 		var req app.AddProjectRequest
 		if err := decodeRPCJSON(body, &req); err != nil {
@@ -368,6 +369,50 @@ func dispatchPreviewRPC(desktop *app.DesktopApp, method string, body []byte) (an
 			return nil, http.StatusBadRequest, err
 		}
 		res, err := desktop.RunLivePHPValidation(req)
+		return res, http.StatusBadRequest, err
+
+	case "PlanLaravelGeneration":
+		var req app.LaravelGenerateRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.PlanLaravelGeneration(req)
+		return res, http.StatusBadRequest, err
+
+	case "GenerateLaravelApp":
+		var req app.LaravelGenerateRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.GenerateLaravelApp(req)
+		return res, http.StatusBadRequest, err
+
+	case "AuditLaravelSecurity":
+		var payload struct {
+			app.LaravelSecurityAuditRequest
+			RootPath string `json:"rootPath"`
+			Path     string `json:"path"`
+		}
+		if err := decodeRPCJSON(body, &payload); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		req := payload.LaravelSecurityAuditRequest
+		if strings.TrimSpace(req.TargetPath) == "" {
+			if strings.TrimSpace(payload.RootPath) != "" {
+				req.TargetPath = payload.RootPath
+			} else {
+				req.TargetPath = payload.Path
+			}
+		}
+		res, err := desktop.AuditLaravelSecurity(req)
+		return res, http.StatusBadRequest, err
+
+	case "RunLiveLaravelProtectionDemo":
+		var req app.LiveLaravelDemoRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.RunLiveLaravelProtectionDemo(req)
 		return res, http.StatusBadRequest, err
 
 	// Primitive / multi-argument methods (6)

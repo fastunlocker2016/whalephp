@@ -4,9 +4,23 @@ import type {
   AntiNullingAuditRequest,
   AntiNullingAuditResult,
   BillingStatusResponse,
+  CodeQualityLabel,
   ConsentPreferences,
   InspectionReport,
   JobRecord,
+  LaravelExtensionCheckDTO,
+  LaravelGateStepDTO,
+  LaravelGenerateRequest,
+  LaravelGenerateResponse,
+  LaravelHTTPProbeDTO,
+  LaravelLayerSummaryDTO,
+  LaravelPlanResponse,
+  LaravelPlannedFileDTO,
+  LaravelSecurityAuditRequest,
+  LaravelSecurityAuditResponse,
+  LaravelSecurityFindingDTO,
+  LiveLaravelDemoRequest,
+  LiveLaravelDemoResponse,
   LivePHPValidationRequest,
   LivePHPValidationResult,
   PHPRuntimeResponse,
@@ -1253,4 +1267,846 @@ export function createLiveProtectionDemoResult(): ProtectionExecuteResult {
     licenseFilePath: ''
   });
 }
+
+export const CODE_QUALITY_LADDER: ReadonlyArray<CodeQualityLabel> = [
+  'Planned',
+  'Scaffolded',
+  'Buildable',
+  'Tested',
+  'Security-reviewed',
+  'Deployment-validated'
+];
+
+export const HONEST_QUALITY_NOTICE =
+  'Generated code is a template output, not proof of correctness or 100% production readiness. Quality labels advance only when real Composer, PHP syntax, framework boot, migration, test, security audit, and live execution gates pass on the target platform.';
+
+export const HONEST_PROTECTION_BOUNDARY_NOTICE =
+  'WALLPHP-ENV-V1 provides portable AES-256-GCM confidentiality-at-rest and Ed25519 tamper verification in userland PHP; it cannot stop a privileged host administrator inspecting runtime memory. Native in-RAM Zend bytecode compilation requires a customer-licensed PHPcube or ionCube Encoder 15 installation.';
+
+export const LARAVEL_13_REQUIRED_EXTENSIONS = [
+  'ctype',
+  'curl',
+  'dom',
+  'fileinfo',
+  'filter',
+  'hash',
+  'mbstring',
+  'openssl',
+  'pcre',
+  'pdo',
+  'session',
+  'tokenizer',
+  'xml'
+] as const;
+
+export const LARAVEL_SECURITY_RULES_EVALUATED = [
+  'LSG-001',
+  'LSG-002',
+  'LSG-003',
+  'LSG-004',
+  'LSG-005',
+  'LSG-006',
+  'LSG-007',
+  'LSG-008',
+  'LSG-009',
+  'LSG-010',
+  'LSG-011',
+  'LSG-012',
+  'AN-001',
+  'AN-002',
+  'AN-003',
+  'AN-004',
+  'AN-005',
+  'AN-006'
+] as const;
+
+export function createDefaultLaravelGenerateRequest(): LaravelGenerateRequest {
+  return {
+    appName: 'WALLPHP Commerce Vault',
+    vendorName: 'wallphp',
+    packageSlug: 'commerce-vault',
+    domainEntity: 'LicenseOrder',
+    phpConstraint: '^8.3',
+    laravelConstraint: '^13.0',
+    scaffoldMode: 'blueprint',
+    layerProfile: 'enterprise',
+    includeApi: true,
+    includeAuthPolicies: true,
+    includeQueuesEvents: true,
+    includeAiDirectives: true,
+    includeNginxConfig: true,
+    outputDir: '/home/developer/.wallphp/generated/commerce-vault',
+    registerProject: true
+  };
+}
+
+function toPluralSnakeCase(entity: string): string {
+  const snake = entity
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase();
+  if (snake.endsWith('s')) return snake;
+  if (snake.endsWith('y') && !/[aeiou]y$/.test(snake)) {
+    return `${snake.slice(0, -1)}ies`;
+  }
+  return `${snake}s`;
+}
+
+export function createLaravelPlan(req: LaravelGenerateRequest): LaravelPlanResponse {
+  const vendor = req.vendorName.trim().toLowerCase() || 'wallphp';
+  const slug = req.packageSlug.trim().toLowerCase() || 'commerce-vault';
+  const entity = req.domainEntity.trim() || 'LicenseOrder';
+  const table = toPluralSnakeCase(entity);
+  const includeStandard = req.layerProfile === 'standard' || req.layerProfile === 'enterprise';
+  const includeEnterprise = req.layerProfile === 'enterprise';
+
+  const extensionChecks: LaravelExtensionCheckDTO[] = [
+    ...LARAVEL_13_REQUIRED_EXTENSIONS.map((name) => ({
+      name,
+      required: true,
+      category: 'laravel13',
+      present: true
+    })),
+    { name: 'pdo_sqlite', required: false, category: 'sqlite_tests', present: true },
+    { name: 'sodium', required: false, category: 'wallphp_envelope', present: true }
+  ];
+
+  const plannedFiles: LaravelPlannedFileDTO[] = [
+    {
+      relPath: 'composer.json',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Laravel 13 (^13.0) & PHP (^8.3) dependency manifest with PSR-4 autoloading'
+    },
+    {
+      relPath: 'artisan',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Laravel CLI console entrypoint (kept readable for framework boot)'
+    },
+    {
+      relPath: 'public/index.php',
+      layer: 'Presentation & Entrypoint',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Sole public HTTP front controller (Laravel 13 document root)'
+    },
+    {
+      relPath: 'bootstrap/app.php',
+      layer: 'Routing & Bootstrap',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Laravel 13 slim application configuration (routing, middleware, /up health)'
+    },
+    {
+      relPath: 'bootstrap/providers.php',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Laravel 13 service provider registry'
+    },
+    {
+      relPath: 'config/app.php',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Application config reading env() strictly inside config/ for config:cache safety'
+    },
+    {
+      relPath: 'config/security.php',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Security headers and AI opt-out header configuration'
+    },
+    {
+      relPath: 'routes/web.php',
+      layer: 'Routing & API',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Web routes with CSRF/session boundary'
+    },
+    {
+      relPath: 'routes/console.php',
+      layer: 'Routing & API',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Artisan console command and schedule definitions'
+    },
+    {
+      relPath: 'resources/views/welcome.blade.php',
+      layer: 'Presentation & Entrypoint',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Escaped Blade landing view (zero raw unescaped sinks)'
+    },
+    {
+      relPath: '.env.example',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Placeholder-only environment template (never real secrets or APP_KEY)'
+    },
+    {
+      relPath: 'DEPLOYMENT.md',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Laravel 13 deployment & WALLPHP protection runbook'
+    },
+    {
+      relPath: '.github/workflows/laravel-ci.yml',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'CI pipeline running composer validate, php -l, artisan migrate/cache/test, and composer audit'
+    }
+  ];
+
+  if (req.includeApi) {
+    plannedFiles.push({
+      relPath: 'routes/api.php',
+      layer: 'Routing & API',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Stateless versioned JSON API routes (/api/health, /api/orders/quote, CRUD)'
+    });
+  }
+  if (req.includeNginxConfig) {
+    plannedFiles.push({
+      relPath: 'deploy/nginx.conf',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Hardened Nginx vhost (public/ root, security headers, dotfile deny preserving /.well-known/)'
+    });
+  }
+
+  plannedFiles.push(
+    {
+      relPath: 'app/Http/Middleware/SecurityHeadersMiddleware.php',
+      layer: 'Middleware',
+      protectionDisposition: 'protected',
+      purpose: 'Enforces X-Frame-Options, nosniff, Referrer-Policy, and IETF AIPREF Content-Usage headers'
+    },
+    {
+      relPath: 'app/Http/Controllers/Controller.php',
+      layer: 'Presentation & Entrypoint',
+      protectionDisposition: 'protected',
+      purpose: 'Base abstract controller'
+    },
+    {
+      relPath: 'app/Http/Controllers/Api/HealthController.php',
+      layer: 'Routing & API',
+      protectionDisposition: 'protected',
+      purpose: 'Structured health & runtime posture endpoint'
+    },
+    {
+      relPath: `app/Http/Controllers/Api/${entity}Controller.php`,
+      layer: 'Presentation & Entrypoint',
+      protectionDisposition: 'protected',
+      purpose: 'REST controller delegating to validated FormRequest & protected services'
+    },
+    {
+      relPath: `app/Http/Requests/Store${entity}Request.php`,
+      layer: 'Validation & DTO',
+      protectionDisposition: 'protected',
+      purpose: 'Strict Laravel FormRequest validation rules'
+    },
+    {
+      relPath: `app/Domain/${entity}PolicyEngine.php`,
+      layer: 'Domain Entities & Policies',
+      protectionDisposition: 'protected',
+      purpose: 'Proprietary tier/seat eligibility & policy rules (AES-256-GCM+Ed25519 target)'
+    },
+    {
+      relPath: `app/Services/${entity}PricingService.php`,
+      layer: 'Application Use Cases',
+      protectionDisposition: 'protected',
+      purpose: 'Proprietary pricing calculation & signed quote fingerprint service (encryption target)'
+    },
+    {
+      relPath: 'app/Providers/AppServiceProvider.php',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'protected',
+      purpose: 'IoC container bindings connecting repositories and protected services'
+    },
+    {
+      relPath: `app/Models/${entity}.php`,
+      layer: 'Persistence Adapters',
+      protectionDisposition: 'protected',
+      purpose: 'Eloquent model with explicit $fillable allowlist and typed casts (zero $guarded=[])'
+    },
+    {
+      relPath: `database/migrations/2026_12_05_000001_create_${table}_table.php`,
+      layer: 'Persistence Adapters',
+      protectionDisposition: 'intentionally_readable',
+      purpose: 'Reversible SQLite/MySQL migration (kept readable for artisan migrate)'
+    }
+  );
+
+  if (req.includeAuthPolicies && includeStandard) {
+    plannedFiles.push({
+      relPath: `app/Policies/${entity}Policy.php`,
+      layer: 'Domain Services & Policies',
+      protectionDisposition: 'protected',
+      purpose: 'Authorization policy enforcing tenant ownership and seat caps'
+    });
+  }
+  if (includeEnterprise) {
+    plannedFiles.push(
+      {
+        relPath: `app/Repositories/${entity}RepositoryInterface.php`,
+        layer: 'Repository Interfaces',
+        protectionDisposition: 'protected',
+        purpose: 'Inward repository contract decoupling domain from Eloquent'
+      },
+      {
+        relPath: `app/Repositories/Eloquent${entity}Repository.php`,
+        layer: 'Persistence Adapters',
+        protectionDisposition: 'protected',
+        purpose: 'Parameterized Eloquent persistence adapter implementing repository contract'
+      }
+    );
+  }
+  if (req.includeQueuesEvents && includeStandard) {
+    plannedFiles.push(
+      {
+        relPath: `app/Events/${entity}Quoted.php`,
+        layer: 'Events & Listeners',
+        protectionDisposition: 'protected',
+        purpose: 'Immutable domain event emitted when a quote is verified'
+      },
+      {
+        relPath: `app/Jobs/Audit${entity}Job.php`,
+        layer: 'Jobs & Queues',
+        protectionDisposition: 'protected',
+        purpose: 'Queueable audit job with bounded retry & backoff'
+      }
+    );
+  }
+
+  plannedFiles.push({
+    relPath: `tests/Feature/${entity}ApiTest.php`,
+    layer: 'Cross-Cutting Config & Packaging',
+    protectionDisposition: 'excluded',
+    purpose: 'PHPUnit/Laravel feature tests covering health, quote, persistence, and security headers'
+  });
+  if (req.scaffoldMode === 'blueprint') {
+    plannedFiles.push({
+      relPath: 'tests/smoke_bootstrap.php',
+      layer: 'Cross-Cutting Config & Packaging',
+      protectionDisposition: 'excluded',
+      purpose: 'Offline PSR-4 & SQLite PDO smoke runner for air-gapped environments without vendor/'
+    });
+  }
+  if (req.includeAiDirectives) {
+    plannedFiles.push(
+      {
+        relPath: 'public/robots.txt',
+        layer: 'Cross-Cutting Config & Packaging',
+        protectionDisposition: 'intentionally_readable',
+        purpose: 'Unified IETF AIPREF __usage_ai-training + named AI crawler Disallow directives'
+      },
+      {
+        relPath: 'public/.well-known/ai.txt',
+        layer: 'Cross-Cutting Config & Packaging',
+        protectionDisposition: 'intentionally_readable',
+        purpose: 'Machine-readable AI opt-out declaration (draft-car-ai-txt-wellknown-00)'
+      },
+      {
+        relPath: 'public/.well-known/ai.json',
+        layer: 'Cross-Cutting Config & Packaging',
+        protectionDisposition: 'intentionally_readable',
+        purpose: 'JSON AI usage prohibition metadata'
+      },
+      {
+        relPath: 'public/.well-known/tdmrep.json',
+        layer: 'Cross-Cutting Config & Packaging',
+        protectionDisposition: 'intentionally_readable',
+        purpose: 'W3C TDM Reservation Protocol (EU Directive 2019/790 Art. 4(3))'
+      },
+      {
+        relPath: '.aiignore',
+        layer: 'Cross-Cutting Config & Packaging',
+        protectionDisposition: 'excluded',
+        purpose: 'Repository AI assistant ignore directive'
+      }
+    );
+  }
+
+  const countByLayer: Record<string, number> = {};
+  for (const file of plannedFiles) {
+    countByLayer[file.layer] = (countByLayer[file.layer] ?? 0) + 1;
+  }
+
+  const layers: LaravelLayerSummaryDTO[] = [
+    {
+      number: 1,
+      name: 'Presentation & Entrypoint',
+      included: true,
+      rationale: 'public/index.php front controller, escaped Blade view, and REST controllers',
+      fileCount: countByLayer['Presentation & Entrypoint'] ?? 0
+    },
+    {
+      number: 2,
+      name: 'Routing & API',
+      included: true,
+      rationale: 'Slim Laravel 13 bootstrap/app.php routing plus web, console, and stateless /api routes',
+      fileCount: (countByLayer['Routing & API'] ?? 0) + (countByLayer['Routing & Bootstrap'] ?? 0)
+    },
+    {
+      number: 3,
+      name: 'Middleware',
+      included: true,
+      rationale: 'Mandatory security headers (SAMEORIGIN, nosniff) and IETF AIPREF Content-Usage headers',
+      fileCount: countByLayer['Middleware'] ?? 0
+    },
+    {
+      number: 4,
+      name: 'Validation & DTO',
+      included: true,
+      rationale: 'Strict FormRequest input validation before domain or persistence execution',
+      fileCount: countByLayer['Validation & DTO'] ?? 0
+    },
+    {
+      number: 5,
+      name: 'Application Use Cases',
+      included: true,
+      rationale: 'Proprietary pricing/quoting service decoupled from HTTP transport and safe for encryption',
+      fileCount: countByLayer['Application Use Cases'] ?? 0
+    },
+    {
+      number: 6,
+      name: 'Domain Entities & Policies',
+      included: true,
+      rationale: 'Pure PHP domain policy engine with deterministic calculations and zero framework coupling',
+      fileCount: countByLayer['Domain Entities & Policies'] ?? 0
+    },
+    {
+      number: 7,
+      name: 'Domain Services & Policies',
+      included: req.includeAuthPolicies && includeStandard,
+      rationale: 'Explicit Laravel authorization policy enforcing seat and ownership invariants',
+      fileCount: countByLayer['Domain Services & Policies'] ?? 0
+    },
+    {
+      number: 8,
+      name: 'Repository Interfaces',
+      included: includeEnterprise,
+      rationale:
+        'Enterprise inward-pointing persistence interface (omitted in minimal/standard profiles to avoid empty abstractions)',
+      fileCount: countByLayer['Repository Interfaces'] ?? 0
+    },
+    {
+      number: 9,
+      name: 'Persistence Adapters',
+      included: true,
+      rationale: 'Explicit-$fillable Eloquent model, reversible SQLite/MySQL migration, and optional repository adapter',
+      fileCount: countByLayer['Persistence Adapters'] ?? 0
+    },
+    {
+      number: 10,
+      name: 'External Integrations',
+      included: false,
+      rationale: 'Omitted until a concrete payment/webhook provider is configured (zero empty abstractions)',
+      fileCount: 0
+    },
+    {
+      number: 11,
+      name: 'Events & Listeners',
+      included: req.includeQueuesEvents && includeStandard,
+      rationale: 'Immutable domain event dispatched on validated quote generation',
+      fileCount: countByLayer['Events & Listeners'] ?? 0
+    },
+    {
+      number: 12,
+      name: 'Jobs & Queues',
+      included: req.includeQueuesEvents && includeStandard,
+      rationale: 'Bounded async audit job ready for Laravel queue workers',
+      fileCount: countByLayer['Jobs & Queues'] ?? 0
+    },
+    {
+      number: 13,
+      name: 'Cache, Files & Search',
+      included: false,
+      rationale: 'Uses Laravel 13 default config/route/view cache without extra search infrastructure',
+      fileCount: 0
+    },
+    {
+      number: 14,
+      name: 'Cross-Cutting Config & Packaging',
+      included: true,
+      rationale: 'Composer manifest, config/security.php, AI opt-out static pack, Nginx config, CI workflow, and feature tests',
+      fileCount: countByLayer['Cross-Cutting Config & Packaging'] ?? 0
+    }
+  ];
+
+  const protectedTargetCount = plannedFiles.filter((f) => f.protectionDisposition === 'protected').length;
+  const readableTargetCount = plannedFiles.filter((f) => f.protectionDisposition === 'intentionally_readable').length;
+
+  const warnings: string[] = [];
+  if (req.scaffoldMode === 'blueprint') {
+    warnings.push(
+      'Offline Blueprint mode skips network Composer installation; run `composer install` and native Laravel gates before advancing past Scaffolded.'
+    );
+  }
+  warnings.push(
+    'Web/FPM SAPI: Unknown / not inspected from desktop CLI; confirm target server PHP 8.3–8.5 SAPI before deployment.'
+  );
+
+  return {
+    plannedAt: new Date().toISOString(),
+    composerPackageName: `${vendor}/${slug}`,
+    qualityLabel: 'Planned',
+    phpCliVersion: '8.3.6',
+    phpCompatible: true,
+    composerAvailable: true,
+    composerVersion: 'Composer version 2.8.4 2026-10-15',
+    allLaravel13ExtsOk: true,
+    extensionChecks,
+    layers,
+    plannedFiles,
+    protectedTargetCount,
+    readableTargetCount,
+    warnings,
+    honestQualityNotice: HONEST_QUALITY_NOTICE
+  };
+}
+
+export function createLaravelSecurityAudit(
+  req: LaravelSecurityAuditRequest,
+  options?: { cleanHardened?: boolean; aiDirectivesPresent?: boolean }
+): LaravelSecurityAuditResponse {
+  const targetPath = req.targetPath.trim() || '/home/developer/projects/acme-laravel-commerce';
+  const lower = targetPath.toLowerCase();
+  const honestLimitsNotice =
+    'Laravel Security Guard (LSG-001..LSG-012) and Anti-Nulling (AN-001..AN-006) are static read-only detectors for known anti-patterns. Passing all checks does NOT prove zero vulnerabilities or 100% security; combine with PHPUnit feature tests, dependency audits, and runtime hardening.';
+
+  if (options?.cleanHardened) {
+    const aiPresent = options.aiDirectivesPresent ?? true;
+    const findings: LaravelSecurityFindingDTO[] = aiPresent
+      ? []
+      : [
+          {
+            ruleId: 'LSG-009',
+            severity: 'warning',
+            category: 'headers_ai_directives',
+            relPath: 'public/robots.txt',
+            line: 0,
+            title: 'Static AI opt-out directives not present in public/',
+            detail:
+              'Expected public/robots.txt with __usage_ai-training or public/.well-known/ai.txt declaration for compliant crawler opt-out.',
+            remediation:
+              'Enable Attach Static AI Opt-Out Directives during generation or export the AI Policy pack into public/.'
+          }
+        ];
+    return {
+      auditedAt: new Date().toISOString(),
+      targetPath,
+      passed: true,
+      score: aiPresent ? 100 : 95,
+      filesScanned: 29,
+      errorCount: 0,
+      warningCount: findings.length,
+      rulesEvaluated: [...LARAVEL_SECURITY_RULES_EVALUATED],
+      findings,
+      aiDirectivesPresent: aiPresent,
+      honestLimitsNotice
+    };
+  }
+
+  if (lower.includes('insecure') || lower.includes('vulnerable') || lower.includes('tamper')) {
+    const findings: LaravelSecurityFindingDTO[] = [
+      {
+        ruleId: 'LSG-001',
+        severity: 'error',
+        category: 'debug_exposure',
+        relPath: 'config/app.php',
+        line: 42,
+        title: 'Hardcoded APP_DEBUG / debug => true detected',
+        detail:
+          "config/app.php hardcodes `'debug' => true`, exposing stack traces, environment variables, and Ignition internals.",
+        remediation: "Set `'debug' => (bool) env('APP_DEBUG', false)` in config/app.php and `APP_DEBUG=false` in production."
+      },
+      {
+        ruleId: 'LSG-003',
+        severity: 'error',
+        category: 'mass_assignment',
+        relPath: 'app/Models/LicenseOrder.php',
+        line: 14,
+        title: 'Mass-assignment protection disabled ($guarded = [])',
+        detail: 'Empty `$guarded = []` allows untrusted request fields to overwrite sensitive columns such as role or license tier.',
+        remediation: 'Replace `$guarded = []` with an explicit `$fillable = [...]` allowlist and validate inputs via FormRequest.'
+      },
+      {
+        ruleId: 'LSG-004',
+        severity: 'error',
+        category: 'sql_injection',
+        relPath: 'app/Repositories/OrderLookup.php',
+        line: 27,
+        title: 'Raw SQL string interpolation inside whereRaw()',
+        detail: 'Interpolating PHP variables directly into `whereRaw("sku = \'$sku\'")` introduces SQL injection risk.',
+        remediation: 'Use parameterized bindings: `whereRaw("sku = ?", [$sku])` or Eloquent `where("sku", $sku)`.'
+      },
+      {
+        ruleId: 'LSG-005',
+        severity: 'error',
+        category: 'xss_blade',
+        relPath: 'resources/views/order.blade.php',
+        line: 18,
+        title: 'Unescaped Blade output sink ({!! $customerNote !!})',
+        detail: 'Rendering unescaped variables with `{!! ... !!}` enables stored/reflected XSS attacks.',
+        remediation: 'Use escaped Blade output `{{ $customerNote }}` or sanitize strictly with an allowlist HTML sanitizer.'
+      },
+      {
+        ruleId: 'LSG-007',
+        severity: 'warning',
+        category: 'config_cache',
+        relPath: 'app/Services/BillingClient.php',
+        line: 19,
+        title: 'Direct env() call outside config/ directory',
+        detail: 'Calling `env()` in app/ returns null once `php artisan config:cache` is active in production.',
+        remediation: "Move `env()` reads into `config/services.php` and reference them via `config('services.billing.key')`."
+      },
+      {
+        ruleId: 'LSG-009',
+        severity: 'warning',
+        category: 'headers_ai_directives',
+        relPath: 'public/robots.txt',
+        line: 0,
+        title: 'Missing static AI opt-out directives (robots.txt / .well-known/ai.txt)',
+        detail: 'Public root lacks unified IETF AIPREF `__usage_ai-training` and `/.well-known/ai.txt` opt-out signals.',
+        remediation: 'Attach WALLPHP static AI opt-out directives and SecurityHeadersMiddleware.'
+      }
+    ];
+    return {
+      auditedAt: new Date().toISOString(),
+      targetPath,
+      passed: false,
+      score: 10,
+      filesScanned: 24,
+      errorCount: 4,
+      warningCount: 2,
+      rulesEvaluated: [...LARAVEL_SECURITY_RULES_EVALUATED],
+      findings,
+      aiDirectivesPresent: false,
+      honestLimitsNotice
+    };
+  }
+
+  // Default realistic existing Laravel workspace audit: passes with 0 errors and 1 actionable warning
+  const findings: LaravelSecurityFindingDTO[] = [
+    {
+      ruleId: 'LSG-007',
+      severity: 'warning',
+      category: 'config_cache',
+      relPath: 'app/Services/LegacyWebhookClient.php',
+      line: 31,
+      title: 'Direct env() call outside config/ directory',
+      detail: 'Calling `env()` inside `app/` returns null after `php artisan config:cache` compiles configuration.',
+      remediation: "Read environment variables inside `config/*.php` and access via `config('...')`."
+    }
+  ];
+
+  return {
+    auditedAt: new Date().toISOString(),
+    targetPath,
+    passed: true,
+    score: 95,
+    filesScanned: 34,
+    errorCount: 0,
+    warningCount: 1,
+    rulesEvaluated: [...LARAVEL_SECURITY_RULES_EVALUATED],
+    findings,
+    aiDirectivesPresent: true,
+    honestLimitsNotice
+  };
+}
+
+export function createLaravelGenerateResponse(
+  req: LaravelGenerateRequest,
+  registeredProjectId?: string
+): LaravelGenerateResponse {
+  const plan = createLaravelPlan(req);
+  const outputDir = req.outputDir.trim() || `/home/developer/.wallphp/generated/${req.packageSlug || 'commerce-vault'}`;
+  const filesWritten = plan.plannedFiles.map((f) => f.relPath);
+  const securityAudit = createLaravelSecurityAudit(
+    { targetPath: outputDir },
+    { cleanHardened: true, aiDirectivesPresent: req.includeAiDirectives }
+  );
+  const qualityLabel: CodeQualityLabel = req.scaffoldMode === 'official_composer' ? 'Buildable' : 'Scaffolded';
+
+  return {
+    generatedAt: new Date().toISOString(),
+    outputDir,
+    scaffoldModeUsed: req.scaffoldMode,
+    laravelVersion: req.scaffoldMode === 'official_composer' ? '13.0.4 (laravel/framework ^13.0)' : '^13.0 (Offline Blueprint)',
+    qualityLabel,
+    filesWrittenCount: filesWritten.length,
+    filesWritten,
+    projectTreeSha256: '7a4c91e0b82d5f103e6b4c8a9d2f1e0c5b4a3d2e1f0987654321fedcba987654',
+    aiDirectivesAttached: req.includeAiDirectives,
+    registeredProjectId,
+    securityAudit,
+    plan,
+    warnings: plan.warnings,
+    honestQualityNotice: HONEST_QUALITY_NOTICE
+  };
+}
+
+export function createLiveLaravelDemoResponse(req: LiveLaravelDemoRequest): LiveLaravelDemoResponse {
+  const entity = (req.domainEntity ?? 'LicenseOrder').trim() || 'LicenseOrder';
+  const scaffoldMode = req.scaffoldMode ?? 'blueprint';
+  const runHttpTest = req.runHttpTest ?? true;
+  const vendorInstalled = scaffoldMode === 'official_composer';
+
+  const securityAudit = createLaravelSecurityAudit(
+    { targetPath: '/tmp/wallphp-live-laravel-src' },
+    { cleanHardened: true, aiDirectivesPresent: true }
+  );
+
+  const nativeGateSteps: LaravelGateStepDTO[] = [
+    {
+      name: 'composer_validate',
+      command: 'composer validate --strict --no-interaction',
+      executed: true,
+      passed: true,
+      skipped: false,
+      exitCode: 0,
+      durationMs: 118,
+      summary: 'composer.json is valid for Laravel 13 (^13.0) and PHP (^8.3)',
+      output: './composer.json is valid'
+    },
+    {
+      name: 'php_syntax_lint',
+      command: 'php -l <all generated PHP files>',
+      executed: true,
+      passed: true,
+      skipped: false,
+      exitCode: 0,
+      durationMs: 94,
+      summary: 'All 18 generated PHP files passed PHP 8.3.6 syntax lint with zero errors',
+      output: 'No syntax errors detected across 18 PHP files'
+    },
+    {
+      name: 'laravel_smoke_and_sqlite_test',
+      command: vendorInstalled ? 'php artisan test --no-ansi' : 'php tests/smoke_bootstrap.php',
+      executed: true,
+      passed: true,
+      skipped: false,
+      exitCode: 0,
+      durationMs: vendorInstalled ? 640 : 62,
+      summary: vendorInstalled
+        ? 'Laravel 13 feature tests and SQLite migrations passed'
+        : 'PSR-4 autoload, domain policy, pricing service, and SQLite PDO smoke assertions passed',
+      output: `{"ok":true,"entity":"${entity}","quote_total_cents":24900,"sqlite_rows":1}`
+    },
+    {
+      name: 'laravel_security_guard',
+      command: 'wallphp audit-laravel (LSG-001..LSG-012 + AN-001..AN-006)',
+      executed: true,
+      passed: true,
+      skipped: false,
+      exitCode: 0,
+      durationMs: 14,
+      summary: 'Score 100/100 · 0 errors · 0 warnings · AI directives present',
+      output: 'PASS: 0 errors, 0 warnings across 29 scanned files'
+    }
+  ];
+
+  const protectedBusinessFiles = [
+    `app/Domain/${entity}PolicyEngine.php`,
+    `app/Services/${entity}PricingService.php`,
+    'app/Http/Middleware/SecurityHeadersMiddleware.php',
+    'app/Http/Controllers/Api/HealthController.php',
+    `app/Http/Controllers/Api/${entity}Controller.php`,
+    `app/Http/Requests/Store${entity}Request.php`,
+    `app/Models/${entity}.php`,
+    'app/Providers/AppServiceProvider.php'
+  ];
+
+  const preservedLaravelEntrypoints = [
+    'public/index.php',
+    'artisan',
+    'bootstrap/app.php',
+    'bootstrap/providers.php',
+    'config/app.php',
+    'config/security.php',
+    'routes/web.php',
+    'routes/api.php',
+    'composer.json',
+    'public/robots.txt',
+    'public/.well-known/ai.txt'
+  ];
+
+  const protectedCliSteps: LaravelGateStepDTO[] = [
+    {
+      name: 'protected_stub_syntax',
+      command: 'php -l <protected WALLPHP-ENV-V1 stubs>',
+      executed: true,
+      passed: true,
+      skipped: false,
+      exitCode: 0,
+      durationMs: 48,
+      summary: `All ${protectedBusinessFiles.length} sealed envelope stubs parsed cleanly under PHP 8.3.6`,
+      output: 'No syntax errors detected in protected stubs'
+    },
+    {
+      name: 'protected_cli_execution',
+      command: vendorInstalled ? 'php artisan route:list --json' : 'php public/index.php',
+      executed: true,
+      passed: true,
+      skipped: false,
+      exitCode: 0,
+      durationMs: 56,
+      summary: 'Protected Laravel business services decrypted in RAM and executed cleanly via WALLPHP-ENV-V1',
+      output: `{"status":"ok","entity":"${entity}","protected":true,"quote_cents":24900}`
+    }
+  ];
+
+  const protectedHttpProbes: LaravelHTTPProbeDTO[] = runHttpTest
+    ? [
+        {
+          path: '/api/health',
+          method: 'GET',
+          passed: true,
+          statusCode: 200,
+          bodyPreview: `{"status":"ok","framework":"laravel-13","entity":"${entity}","protected":true}`,
+          securityHeadersOk: true,
+          aiDirectiveHeaders: true,
+          durationMs: 39
+        },
+        {
+          path: '/api/orders/quote',
+          method: 'POST',
+          passed: true,
+          statusCode: 200,
+          bodyPreview: `{"entity":"${entity}","tier":"enterprise","seats":5,"total_cents":24900,"policy_verified":true}`,
+          securityHeadersOk: true,
+          aiDirectiveHeaders: true,
+          durationMs: 47
+        }
+      ]
+    : [];
+
+  const tamperChecks: TamperTestResultDTO[] = createLiveTamperMatrix().slice(0, 4);
+
+  return {
+    validatedAt: new Date().toISOString(),
+    hostOs: 'linux',
+    hostArch: 'amd64',
+    phpVersion: '8.3.6',
+    laravelVersion: vendorInstalled ? '13.0.4 (Laravel 13)' : '^13.0 (Offline Blueprint)',
+    scaffoldMode,
+    vendorInstalled,
+    qualityLabel: runHttpTest ? 'Deployment-validated' : 'Security-reviewed',
+    passed: true,
+    sourceUnchanged: true,
+    zeroPlaintextPass: true,
+    manifestVerified: true,
+    securityAudit,
+    nativeGateSteps,
+    protectedBusinessFiles,
+    preservedLaravelEntrypoints,
+    protectedCliSteps,
+    protectedHttpProbes,
+    tamperChecks,
+    allTamperChecksPassed: tamperChecks.every((t) => t.passed),
+    strictRuntimeRejectedXdebug: true,
+    warnings: [
+      'Web/FPM SAPI: Unknown / not inspected from desktop CLI; loopback php -S validates local CLI/built-in server behavior only.'
+    ],
+    honestQualityNotice: HONEST_QUALITY_NOTICE,
+    honestProtectionBoundary: HONEST_PROTECTION_BOUNDARY_NOTICE
+  };
+}
+
 

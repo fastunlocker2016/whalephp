@@ -17,6 +17,7 @@ fuzz:
 	go test -fuzz=Fuzz -fuzztime=5s ./internal/aipolicy
 	go test -fuzz=Fuzz -fuzztime=5s ./internal/billing
 	go test -fuzz=FuzzSafeArchiveExtract -fuzztime=5s ./internal/archive
+	go test -fuzz=FuzzAuditLaravelSecurity -fuzztime=5s ./internal/codegen
 
 HARDEN_FLAGS := -trimpath -buildvcs=false -ldflags="-s -w"
 

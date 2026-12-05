@@ -8,6 +8,10 @@ import {
   createInitialProjects,
   createInitialVendorPreflight,
   createInitialWarnings,
+  createLaravelGenerateResponse,
+  createLaravelPlan,
+  createLaravelSecurityAudit,
+  createLiveLaravelDemoResponse,
   createLivePHPValidationResult,
   createLiveProtectionDemoResult,
   createPrivacyPolicyResponse,
@@ -26,7 +30,14 @@ import type {
   ConsentPreferences,
   DesktopAppBridge,
   JobRecord,
+  LaravelGenerateRequest,
+  LaravelGenerateResponse,
+  LaravelPlanResponse,
+  LaravelSecurityAuditRequest,
+  LaravelSecurityAuditResponse,
   LicenseVerificationResult,
+  LiveLaravelDemoRequest,
+  LiveLaravelDemoResponse,
   LivePHPValidationRequest,
   LivePHPValidationResult,
   OverviewResponse,
@@ -597,6 +608,81 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
   async RunLiveProtectionDemo(): Promise<ProtectionExecuteResult> {
     return createLiveProtectionDemoResult();
   }
+
+  private validateLaravelRequest(req: LaravelGenerateRequest, requireOutputDir: boolean): void {
+    const appName = req.appName.trim();
+    const vendorName = req.vendorName.trim().toLowerCase();
+    const packageSlug = req.packageSlug.trim().toLowerCase();
+    const domainEntity = req.domainEntity.trim();
+    const outputDir = req.outputDir.trim();
+
+    if (!appName || appName.length > 80 || /[\0\r\n`$]/.test(appName)) {
+      throw new Error('Application name must be 1..80 printable characters without control or shell characters.');
+    }
+    if (!/^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$/.test(vendorName)) {
+      throw new Error('Vendor name must match Composer lowercase slug rules (e.g. wallphp, acme-corp).');
+    }
+    if (!/^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$/.test(packageSlug)) {
+      throw new Error('Package slug must match Composer lowercase slug rules (e.g. commerce-vault).');
+    }
+    if (!/^[A-Z][A-Za-z0-9]{1,39}$/.test(domainEntity)) {
+      throw new Error('Domain entity must be PascalCase alphanumeric (2..40 chars, e.g. LicenseOrder).');
+    }
+    if (outputDir && (outputDir.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(outputDir))) {
+      throw new Error('Unsafe output directory rejected: traversal (..) and NUL bytes are not permitted.');
+    }
+    if (requireOutputDir) {
+      if (!outputDir) {
+        throw new Error('Provide an explicit isolated output directory for the generated Laravel 13 project.');
+      }
+      if (!outputDir.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(outputDir)) {
+        throw new Error('Output directory must be an absolute path outside any existing source tree.');
+      }
+    }
+  }
+
+  async PlanLaravelGeneration(req: LaravelGenerateRequest): Promise<LaravelPlanResponse> {
+    this.validateLaravelRequest(req, false);
+    return createLaravelPlan(req);
+  }
+
+  async GenerateLaravelApp(req: LaravelGenerateRequest): Promise<LaravelGenerateResponse> {
+    this.validateLaravelRequest(req, true);
+    let registeredProjectId: string | undefined;
+    if (req.registerProject) {
+      const normOut = normalizeSlash(req.outputDir.trim());
+      const existing = this.projects.find((p) => normalizeSlash(p.rootPath) === normOut);
+      if (existing) {
+        registeredProjectId = existing.id;
+      } else {
+        const added = await this.AddProject({
+          name: req.packageSlug.trim() || req.appName.trim(),
+          rootPath: normOut
+        });
+        registeredProjectId = added.id;
+      }
+    }
+    return createLaravelGenerateResponse(req, registeredProjectId);
+  }
+
+  async AuditLaravelSecurity(req: LaravelSecurityAuditRequest): Promise<LaravelSecurityAuditResponse> {
+    const targetPath = req.targetPath.trim();
+    if (!targetPath) {
+      throw new Error('Specify a Laravel project directory path to audit.');
+    }
+    if (targetPath.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(targetPath)) {
+      throw new Error('Unsafe target directory rejected: traversal (..) and NUL bytes are not permitted.');
+    }
+    return createLaravelSecurityAudit(req);
+  }
+
+  async RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse> {
+    const entity = req.domainEntity?.trim();
+    if (entity && !/^[A-Z][A-Za-z0-9]{1,39}$/.test(entity)) {
+      throw new Error('Domain entity must be PascalCase alphanumeric (2..40 chars, e.g. LicenseOrder).');
+    }
+    return createLiveLaravelDemoResponse(req ?? {});
+  }
 }
 
 export class HttpRpcDesktopBridge implements DesktopAppBridge {
@@ -729,6 +815,148 @@ export class HttpRpcDesktopBridge implements DesktopAppBridge {
   RunLiveProtectionDemo(): Promise<ProtectionExecuteResult> {
     return this.invoke<ProtectionExecuteResult>('RunLiveProtectionDemo', {});
   }
+
+  PlanLaravelGeneration(req: LaravelGenerateRequest): Promise<LaravelPlanResponse> {
+    return this.invoke<LaravelPlanResponse>('PlanLaravelGeneration', req);
+  }
+
+  GenerateLaravelApp(req: LaravelGenerateRequest): Promise<LaravelGenerateResponse> {
+    return this.invoke<LaravelGenerateResponse>('GenerateLaravelApp', req);
+  }
+
+  AuditLaravelSecurity(req: LaravelSecurityAuditRequest): Promise<LaravelSecurityAuditResponse> {
+    return this.invoke<LaravelSecurityAuditResponse>('AuditLaravelSecurity', req);
+  }
+
+  RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse> {
+    return this.invoke<LiveLaravelDemoResponse>('RunLiveLaravelProtectionDemo', req ?? {});
+  }
+}
+
+export class WailsDesktopBridge implements DesktopAppBridge {
+  private readonly wailsApp: Partial<DesktopAppBridge>;
+  private readonly fallback: DesktopAppBridge;
+
+  constructor(wailsApp: Partial<DesktopAppBridge>, fallback: DesktopAppBridge) {
+    this.wailsApp = wailsApp;
+    this.fallback = fallback;
+  }
+
+  private call<K extends keyof DesktopAppBridge>(
+    method: K,
+    ...args: Parameters<DesktopAppBridge[K]>
+  ): ReturnType<DesktopAppBridge[K]> {
+    const fn = this.wailsApp[method] as ((...a: unknown[]) => Promise<unknown>) | undefined;
+    if (typeof fn === 'function') {
+      return Promise.resolve(fn.apply(this.wailsApp, args)) as ReturnType<DesktopAppBridge[K]>;
+    }
+    const fb = this.fallback[method] as (...a: unknown[]) => Promise<unknown>;
+    return fb.apply(this.fallback, args) as ReturnType<DesktopAppBridge[K]>;
+  }
+
+  GetOverview(): Promise<OverviewResponse> {
+    return this.call('GetOverview');
+  }
+
+  ListProjects(): Promise<ProjectRecord[]> {
+    return this.call('ListProjects');
+  }
+
+  AddProject(req: AddProjectRequest): Promise<ProjectRecord> {
+    return this.call('AddProject', req);
+  }
+
+  RenameProject(id: string, newName: string): Promise<ProjectRecord> {
+    return this.call('RenameProject', id, newName);
+  }
+
+  RemoveProject(id: string): Promise<void> {
+    return this.call('RemoveProject', id);
+  }
+
+  RunInspection(req: RunInspectionRequest): Promise<JobRecord> {
+    return this.call('RunInspection', req);
+  }
+
+  CancelJob(jobId: string): Promise<JobRecord> {
+    return this.call('CancelJob', jobId);
+  }
+
+  ListJobs(): Promise<JobRecord[]> {
+    return this.call('ListJobs');
+  }
+
+  InspectPHPRuntime(binaryPath: string): Promise<PHPRuntimeResponse> {
+    return this.call('InspectPHPRuntime', binaryPath);
+  }
+
+  GenerateAIDirectives(profile: AIDirectiveProfile): Promise<AIDirectiveBundle> {
+    return this.call('GenerateAIDirectives', profile);
+  }
+
+  RunAntiNullingAudit(req: AntiNullingAuditRequest): Promise<AntiNullingAuditResult> {
+    return this.call('RunAntiNullingAudit', req);
+  }
+
+  ListPluginsAndSkills(): Promise<PluginsAndSkillsResponse> {
+    return this.call('ListPluginsAndSkills');
+  }
+
+  TogglePlugin(id: string, enabled: boolean): Promise<PluginItem> {
+    return this.call('TogglePlugin', id, enabled);
+  }
+
+  GetBillingStatus(): Promise<BillingStatusResponse> {
+    return this.call('GetBillingStatus');
+  }
+
+  VerifyLicensePayload(payloadJson: string): Promise<LicenseVerificationResult> {
+    return this.call('VerifyLicensePayload', payloadJson);
+  }
+
+  GetPrivacyPolicy(): Promise<PrivacyPolicyResponse> {
+    return this.call('GetPrivacyPolicy');
+  }
+
+  UpdateConsentPreferences(prefs: ConsentPreferences): Promise<ConsentPreferences> {
+    return this.call('UpdateConsentPreferences', prefs);
+  }
+
+  GetVendorPreflight(): Promise<VendorPreflightResponse> {
+    return this.call('GetVendorPreflight');
+  }
+
+  PlanProtection(req: ProtectionPlanRequest): Promise<ProtectionPlanResult> {
+    return this.call('PlanProtection', req);
+  }
+
+  ExecuteProtection(req: ProtectionExecuteRequest): Promise<ProtectionExecuteResult> {
+    return this.call('ExecuteProtection', req);
+  }
+
+  RunLivePHPValidation(req: LivePHPValidationRequest): Promise<LivePHPValidationResult> {
+    return this.call('RunLivePHPValidation', req);
+  }
+
+  RunLiveProtectionDemo(): Promise<ProtectionExecuteResult> {
+    return this.call('RunLiveProtectionDemo');
+  }
+
+  PlanLaravelGeneration(req: LaravelGenerateRequest): Promise<LaravelPlanResponse> {
+    return this.call('PlanLaravelGeneration', req);
+  }
+
+  GenerateLaravelApp(req: LaravelGenerateRequest): Promise<LaravelGenerateResponse> {
+    return this.call('GenerateLaravelApp', req);
+  }
+
+  AuditLaravelSecurity(req: LaravelSecurityAuditRequest): Promise<LaravelSecurityAuditResponse> {
+    return this.call('AuditLaravelSecurity', req);
+  }
+
+  RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse> {
+    return this.call('RunLiveLaravelProtectionDemo', req);
+  }
 }
 
 export interface WallphpClient {
@@ -746,7 +974,7 @@ export interface CreateDesktopClientOptions {
   rpcBaseUrl?: string;
 }
 
-const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
+export const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
   'GetOverview',
   'ListProjects',
   'AddProject',
@@ -768,7 +996,11 @@ const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
   'PlanProtection',
   'ExecuteProtection',
   'RunLivePHPValidation',
-  'RunLiveProtectionDemo'
+  'RunLiveProtectionDemo',
+  'PlanLaravelGeneration',
+  'GenerateLaravelApp',
+  'AuditLaravelSecurity',
+  'RunLiveLaravelProtectionDemo'
 ];
 
 function buildDelegatedBridge(
@@ -804,16 +1036,7 @@ export function createDesktopClient(
 
   // Priority 1: Native Wails DesktopApp IPC
   if (wailsApp) {
-    const bridge = buildDelegatedBridge(<K extends keyof DesktopAppBridge>(method: K): DesktopAppBridge[K] => {
-      return ((...args: unknown[]) => {
-        const fn = wailsApp[method] as ((...a: unknown[]) => Promise<unknown>) | undefined;
-        if (typeof fn === 'function') {
-          return Promise.resolve(fn.apply(wailsApp, args));
-        }
-        const fb = fallback[method] as (...a: unknown[]) => Promise<unknown>;
-        return fb.apply(fallback, args);
-      }) as DesktopAppBridge[K];
-    });
+    const bridge = new WailsDesktopBridge(wailsApp, fallback);
 
     return {
       mode: 'wails',

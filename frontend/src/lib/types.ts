@@ -2,6 +2,7 @@ export type ViewId =
   | 'overview'
   | 'projects'
   | 'inspect'
+  | 'code-studio'
   | 'protection'
   | 'ai-policy'
   | 'skills'
@@ -475,6 +476,179 @@ export interface ProtectionExecuteResult {
   liveValidation?: LivePHPValidationResult;
 }
 
+export type LaravelScaffoldMode = 'official_composer' | 'blueprint';
+export type LaravelLayerProfile = 'minimal' | 'standard' | 'enterprise';
+export type CodeQualityLabel =
+  | 'Planned'
+  | 'Scaffolded'
+  | 'Buildable'
+  | 'Tested'
+  | 'Security-reviewed'
+  | 'Deployment-validated';
+
+export interface LaravelGenerateRequest {
+  appName: string;
+  vendorName: string;
+  packageSlug: string;
+  domainEntity: string;
+  phpConstraint: string;
+  laravelConstraint: string;
+  scaffoldMode: LaravelScaffoldMode;
+  layerProfile: LaravelLayerProfile;
+  includeApi: boolean;
+  includeAuthPolicies: boolean;
+  includeQueuesEvents: boolean;
+  includeAiDirectives: boolean;
+  includeNginxConfig: boolean;
+  outputDir: string;
+  registerProject: boolean;
+}
+
+export interface LaravelExtensionCheckDTO {
+  name: string;
+  required: boolean;
+  category: string;
+  present: boolean;
+}
+
+export interface LaravelLayerSummaryDTO {
+  number: number;
+  name: string;
+  included: boolean;
+  rationale: string;
+  fileCount: number;
+}
+
+export interface LaravelPlannedFileDTO {
+  relPath: string;
+  layer: string;
+  protectionDisposition: string;
+  purpose: string;
+}
+
+export interface LaravelPlanResponse {
+  plannedAt: string;
+  composerPackageName: string;
+  qualityLabel: CodeQualityLabel;
+  phpCliVersion: string;
+  phpCompatible: boolean;
+  composerAvailable: boolean;
+  composerVersion: string;
+  allLaravel13ExtsOk: boolean;
+  extensionChecks: LaravelExtensionCheckDTO[];
+  layers: LaravelLayerSummaryDTO[];
+  plannedFiles: LaravelPlannedFileDTO[];
+  protectedTargetCount: number;
+  readableTargetCount: number;
+  warnings: string[];
+  honestQualityNotice: string;
+}
+
+export interface LaravelSecurityFindingDTO {
+  ruleId: string;
+  severity: 'error' | 'warning' | 'info';
+  category: string;
+  relPath: string;
+  line: number;
+  title: string;
+  detail: string;
+  remediation: string;
+}
+
+export interface LaravelSecurityAuditRequest {
+  targetPath: string;
+}
+
+export interface LaravelSecurityAuditResponse {
+  auditedAt: string;
+  targetPath: string;
+  passed: boolean;
+  score: number;
+  filesScanned: number;
+  errorCount: number;
+  warningCount: number;
+  rulesEvaluated: string[];
+  findings: LaravelSecurityFindingDTO[];
+  aiDirectivesPresent: boolean;
+  honestLimitsNotice: string;
+}
+
+export interface LaravelGenerateResponse {
+  generatedAt: string;
+  outputDir: string;
+  scaffoldModeUsed: LaravelScaffoldMode;
+  laravelVersion: string;
+  qualityLabel: CodeQualityLabel;
+  filesWrittenCount: number;
+  filesWritten: string[];
+  projectTreeSha256: string;
+  aiDirectivesAttached: boolean;
+  registeredProjectId?: string;
+  securityAudit: LaravelSecurityAuditResponse;
+  plan: LaravelPlanResponse;
+  warnings: string[];
+  honestQualityNotice: string;
+}
+
+export interface LaravelGateStepDTO {
+  name: string;
+  command: string;
+  executed: boolean;
+  passed: boolean;
+  skipped: boolean;
+  exitCode: number;
+  durationMs: number;
+  summary: string;
+  output: string;
+}
+
+export interface LaravelHTTPProbeDTO {
+  path: string;
+  method: string;
+  passed: boolean;
+  statusCode: number;
+  bodyPreview: string;
+  securityHeadersOk: boolean;
+  aiDirectiveHeaders: boolean;
+  durationMs: number;
+  error?: string;
+}
+
+export interface LiveLaravelDemoRequest {
+  appName?: string;
+  domainEntity?: string;
+  scaffoldMode?: LaravelScaffoldMode;
+  layerProfile?: LaravelLayerProfile;
+  runHttpTest?: boolean;
+}
+
+export interface LiveLaravelDemoResponse {
+  validatedAt: string;
+  hostOs: string;
+  hostArch: string;
+  phpVersion: string;
+  laravelVersion: string;
+  scaffoldMode: LaravelScaffoldMode;
+  vendorInstalled: boolean;
+  qualityLabel: CodeQualityLabel;
+  passed: boolean;
+  sourceUnchanged: boolean;
+  zeroPlaintextPass: boolean;
+  manifestVerified: boolean;
+  securityAudit: LaravelSecurityAuditResponse;
+  nativeGateSteps: LaravelGateStepDTO[];
+  protectedBusinessFiles: string[];
+  preservedLaravelEntrypoints: string[];
+  protectedCliSteps: LaravelGateStepDTO[];
+  protectedHttpProbes: LaravelHTTPProbeDTO[];
+  tamperChecks: TamperTestResultDTO[];
+  allTamperChecksPassed: boolean;
+  strictRuntimeRejectedXdebug: boolean;
+  warnings: string[];
+  honestQualityNotice: string;
+  honestProtectionBoundary: string;
+}
+
 export interface DesktopAppBridge {
   GetOverview(): Promise<OverviewResponse>;
   ListProjects(): Promise<ProjectRecord[]>;
@@ -498,6 +672,10 @@ export interface DesktopAppBridge {
   ExecuteProtection(req: ProtectionExecuteRequest): Promise<ProtectionExecuteResult>;
   RunLivePHPValidation(req: LivePHPValidationRequest): Promise<LivePHPValidationResult>;
   RunLiveProtectionDemo(): Promise<ProtectionExecuteResult>;
+  PlanLaravelGeneration(req: LaravelGenerateRequest): Promise<LaravelPlanResponse>;
+  GenerateLaravelApp(req: LaravelGenerateRequest): Promise<LaravelGenerateResponse>;
+  AuditLaravelSecurity(req: LaravelSecurityAuditRequest): Promise<LaravelSecurityAuditResponse>;
+  RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse>;
 }
 
 export type RuntimeMode = 'wails' | 'live-rpc' | 'preview';

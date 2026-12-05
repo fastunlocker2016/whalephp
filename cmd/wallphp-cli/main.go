@@ -36,6 +36,7 @@ const (
 	exitOK                  = 0
 	exitError               = 1
 	exitPolicyBlocked       = 2
+	exitViolation           = exitPolicyBlocked
 )
 
 func main() {
@@ -58,6 +59,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdProtect(rest, stdout, stderr)
 	case "demo-live-php":
 		return cmdDemoLivePHP(rest, stdout, stderr)
+	case "generate-laravel":
+		return cmdGenerateLaravel(rest, stdout, stderr)
+	case "audit-laravel":
+		return cmdAuditLaravel(rest, stdout, stderr)
+	case "demo-live-laravel":
+		return cmdDemoLiveLaravel(rest, stdout, stderr)
 	case "serve-preview":
 		return cmdServePreview(rest, stdout, stderr)
 	case "php-info":
@@ -87,24 +94,27 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "WALLPHP Headless CLI (Local-First Inspection, Protection, AI Policy & Offline Verification)")
+	fmt.Fprintln(w, "WALLPHP Headless CLI (Local-First Inspection, Protection, Laravel Code Studio & Offline Verification)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  wallphp-cli <command> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
-	fmt.Fprintln(w, "  inspect         Run bounded read-only scan and write SHA-256 verified JSON/Markdown reports")
-	fmt.Fprintln(w, "  protect         Run isolated protection build (sealed-envelope / licensed vendor CLI) with optional ZIP & live PHP test")
-	fmt.Fprintln(w, "  demo-live-php   Run live PHP encryption, HTTP 200, zero-plaintext & 4-vector anti-tamper demo")
-	fmt.Fprintln(w, "  serve-preview   Serve Svelte SPA + loopback-only live Go RPC bridge (127.0.0.1 / localhost only)")
-	fmt.Fprintln(w, "  php-info        Inspect an allowlisted PHP CLI binary (Web/FPM SAPI explicitly Unknown)")
-	fmt.Fprintln(w, "  ai-directives   Generate and write multi-standard static AI opt-out directive bundle")
-	fmt.Fprintln(w, "  anti-null       Run static anti-nulling scanner (AN-001..AN-005) & optional Ed25519 manifest check")
-	fmt.Fprintln(w, "  plugins         List built-in verified plugins and deny-by-default capability scopes")
-	fmt.Fprintln(w, "  skills          Validate and list Workspace Agent Skills and WALLPHP Skill Packs")
-	fmt.Fprintln(w, "  privacy         Display formal GDPR & 2026 CCPA/CPRA privacy summary and local-first defaults")
-	fmt.Fprintln(w, "  verify-license  Verify an Ed25519-signed WALLPHP entitlement JSON payload offline")
-	fmt.Fprintln(w, "  version         Print WALLPHP CLI version and runtime info")
+	fmt.Fprintln(w, "  inspect            Run bounded read-only scan and write SHA-256 verified JSON/Markdown reports")
+	fmt.Fprintln(w, "  protect            Run isolated protection build (sealed-envelope / licensed vendor CLI) with optional ZIP & live PHP test")
+	fmt.Fprintln(w, "  demo-live-php      Run live PHP encryption, HTTP 200, zero-plaintext & 4-vector anti-tamper demo")
+	fmt.Fprintln(w, "  generate-laravel   Scaffold a hardened modular Laravel 13 project into an isolated output directory")
+	fmt.Fprintln(w, "  audit-laravel      Run read-only Laravel Security Guard (LSG-001..LSG-012 + AN-001..AN-006) audit")
+	fmt.Fprintln(w, "  demo-live-laravel  Run end-to-end Laravel 13 generation, protection, live CLI/Artisan/HTTP & 4/4 tamper demo")
+	fmt.Fprintln(w, "  serve-preview      Serve Svelte SPA + loopback-only live Go RPC bridge (127.0.0.1 / localhost only)")
+	fmt.Fprintln(w, "  php-info           Inspect an allowlisted PHP CLI binary (Web/FPM SAPI explicitly Unknown)")
+	fmt.Fprintln(w, "  ai-directives      Generate and write multi-standard static AI opt-out directive bundle")
+	fmt.Fprintln(w, "  anti-null          Run static anti-nulling scanner (AN-001..AN-005) & optional Ed25519 manifest check")
+	fmt.Fprintln(w, "  plugins            List built-in verified plugins and deny-by-default capability scopes")
+	fmt.Fprintln(w, "  skills             Validate and list Workspace Agent Skills and WALLPHP Skill Packs")
+	fmt.Fprintln(w, "  privacy            Display formal GDPR & 2026 CCPA/CPRA privacy summary and local-first defaults")
+	fmt.Fprintln(w, "  verify-license     Verify an Ed25519-signed WALLPHP entitlement JSON payload offline")
+	fmt.Fprintln(w, "  version            Print WALLPHP CLI version and runtime info")
 }
 
 func cmdInspect(args []string, stdout, stderr io.Writer) int {
@@ -468,6 +478,333 @@ func printProtectionResult(w io.Writer, heading string, res app.ProtectionExecut
 		}
 	}
 	fmt.Fprintf(w, "\nNotice: %s\n", res.HonestyNotice)
+}
+
+func cmdGenerateLaravel(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("generate-laravel", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	outDir := fs.String("out", "", "Fresh isolated output directory for generated Laravel 13 project (required)")
+	name := fs.String("name", "WALLPHP Commerce Vault", "Application display name")
+	vendor := fs.String("vendor", "wallphp", "Composer vendor slug")
+	slug := fs.String("slug", "commerce-vault", "Composer package slug")
+	entity := fs.String("entity", "LicenseOrder", "PascalCase domain entity name")
+	mode := fs.String("mode", "blueprint", "Scaffold mode: blueprint | official_composer")
+	profile := fs.String("profile", "enterprise", "Layer profile: minimal | standard | enterprise")
+	phpConstraint := fs.String("php-constraint", "^8.3", "Composer PHP version constraint")
+	laravelConstraint := fs.String("laravel-constraint", "^13.0", "Composer Laravel framework version constraint")
+	noAPI := fs.Bool("no-api", false, "Exclude stateless /api routes")
+	noAuthPolicies := fs.Bool("no-auth-policies", false, "Exclude authorization policies")
+	noQueuesEvents := fs.Bool("no-queues-events", false, "Exclude domain events and queue jobs")
+	noAIDirectives := fs.Bool("no-ai-directives", false, "Exclude static AI opt-out directives")
+	noNginxConfig := fs.Bool("no-nginx-config", false, "Exclude hardened Nginx vhost template")
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+	if strings.TrimSpace(*outDir) == "" {
+		fmt.Fprintln(stderr, "error: --out is required")
+		return exitError
+	}
+	if err := rejectTraversalOrNUL(*outDir); err != nil {
+		fmt.Fprintf(stderr, "error: invalid --out: %v\n", err)
+		return exitError
+	}
+
+	desktop, cleanup, err := initEphemeralDesktopApp("wallphp-cli-gen-laravel-*", "")
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return exitError
+	}
+	defer cleanup()
+
+	res, err := desktop.GenerateLaravelApp(app.LaravelGenerateRequest{
+		AppName:             strings.TrimSpace(*name),
+		VendorName:          strings.ToLower(strings.TrimSpace(*vendor)),
+		PackageSlug:         strings.ToLower(strings.TrimSpace(*slug)),
+		DomainEntity:        strings.TrimSpace(*entity),
+		PHPConstraint:       strings.TrimSpace(*phpConstraint),
+		LaravelConstraint:   strings.TrimSpace(*laravelConstraint),
+		ScaffoldMode:        strings.TrimSpace(*mode),
+		LayerProfile:        strings.TrimSpace(*profile),
+		IncludeAPI:          !*noAPI,
+		IncludeAuthPolicies: !*noAuthPolicies,
+		IncludeQueuesEvents: !*noQueuesEvents,
+		IncludeAIDirectives: !*noAIDirectives,
+		IncludeNginxConfig:  !*noNginxConfig,
+		OutputDir:           strings.TrimSpace(*outDir),
+		RegisterProject:     false,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "error: laravel generation failed: %v\n", err)
+		return exitError
+	}
+
+	if *asJSON {
+		if code := writeJSON(stdout, stderr, res); code != exitOK {
+			return code
+		}
+	} else {
+		printLaravelGenerateResult(stdout, res)
+	}
+
+	if !res.SecurityAudit.Passed {
+		return exitViolation
+	}
+	return exitOK
+}
+
+func cmdAuditLaravel(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("audit-laravel", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	targetPath := fs.String("path", "", "Laravel project directory to audit read-only (required)")
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+	if strings.TrimSpace(*targetPath) == "" {
+		fmt.Fprintln(stderr, "error: --path is required")
+		return exitError
+	}
+	if err := rejectTraversalOrNUL(*targetPath); err != nil {
+		fmt.Fprintf(stderr, "error: invalid --path: %v\n", err)
+		return exitError
+	}
+
+	desktop, cleanup, err := initEphemeralDesktopApp("wallphp-cli-audit-laravel-*", "")
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return exitError
+	}
+	defer cleanup()
+
+	res, err := desktop.AuditLaravelSecurity(app.LaravelSecurityAuditRequest{
+		TargetPath: strings.TrimSpace(*targetPath),
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "error: laravel security audit failed: %v\n", err)
+		return exitError
+	}
+
+	if *asJSON {
+		if code := writeJSON(stdout, stderr, res); code != exitOK {
+			return code
+		}
+	} else {
+		printLaravelSecurityAuditResult(stdout, res)
+	}
+
+	if !res.Passed {
+		return exitViolation
+	}
+	return exitOK
+}
+
+func cmdDemoLiveLaravel(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("demo-live-laravel", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	mode := fs.String("mode", "blueprint", "Scaffold mode: blueprint | official_composer")
+	profile := fs.String("profile", "enterprise", "Layer profile: minimal | standard | enterprise")
+	entity := fs.String("entity", "LicenseOrder", "PascalCase domain entity name")
+	name := fs.String("name", "WALLPHP Commerce Vault", "Application display name")
+	noHTTP := fs.Bool("no-http", false, "Skip live loopback php -S HTTP endpoint probes")
+	phpBin := fs.String("php-bin", "", "Optional allowlisted PHP CLI binary path")
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+
+	trimmedPHP := strings.TrimSpace(*phpBin)
+	if trimmedPHP != "" {
+		if err := rejectTraversalOrNUL(trimmedPHP); err != nil {
+			fmt.Fprintf(stderr, "error: invalid --php-bin: %v\n", err)
+			return exitError
+		}
+		if _, err := runtimephp.ValidateBinary(trimmedPHP); err != nil {
+			fmt.Fprintf(stderr, "error: invalid --php-bin: %v\n", err)
+			return exitError
+		}
+	}
+
+	desktop, cleanup, err := initEphemeralDesktopApp("wallphp-cli-demo-laravel-*", trimmedPHP)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return exitError
+	}
+	defer cleanup()
+
+	runHTTP := !*noHTTP
+	res, err := desktop.RunLiveLaravelProtectionDemo(app.LiveLaravelDemoRequest{
+		AppName:      strings.TrimSpace(*name),
+		DomainEntity: strings.TrimSpace(*entity),
+		ScaffoldMode: strings.TrimSpace(*mode),
+		LayerProfile: strings.TrimSpace(*profile),
+		RunHTTPTest:  &runHTTP,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "error: live protected laravel demo failed: %v\n", err)
+		return exitError
+	}
+
+	if *asJSON {
+		if code := writeJSON(stdout, stderr, res); code != exitOK {
+			return code
+		}
+	} else {
+		printLiveLaravelDemoResult(stdout, res)
+	}
+
+	if !res.Passed {
+		return exitViolation
+	}
+	return exitOK
+}
+
+func initEphemeralDesktopApp(tempPrefix, phpBin string) (*app.DesktopApp, func(), error) {
+	tmpDataDir, err := os.MkdirTemp("", tempPrefix)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create temporary workspace: %w", err)
+	}
+	cfg := config.DefaultDesktopConfig(tmpDataDir)
+	if strings.TrimSpace(phpBin) != "" {
+		cfg.DefaultPHPPath = strings.TrimSpace(phpBin)
+	}
+	repoRoot, _ := os.Getwd()
+	desktop, err := app.NewDesktopApp(cfg, repoRoot)
+	if err != nil {
+		_ = os.RemoveAll(tmpDataDir)
+		return nil, nil, fmt.Errorf("initialize WALLPHP core: %w", err)
+	}
+	desktop.Startup(context.Background())
+	cleanup := func() {
+		desktop.Shutdown(context.Background())
+		_ = os.RemoveAll(tmpDataDir)
+	}
+	return desktop, cleanup, nil
+}
+
+func printLaravelGenerateResult(w io.Writer, res app.LaravelGenerateResponse) {
+	fmt.Fprintln(w, "WALLPHP Laravel 13 Generation Complete")
+	fmt.Fprintf(w, "  Output Dir:      %s\n", res.OutputDir)
+	fmt.Fprintf(w, "  Package:         %s (mode=%s)\n", res.Plan.ComposerPackageName, res.ScaffoldModeUsed)
+	fmt.Fprintf(w, "  Laravel Version: %s\n", res.LaravelVersion)
+	fmt.Fprintf(w, "  Quality Label:   %s\n", res.QualityLabel)
+	fmt.Fprintf(w, "  Files Written:   %d (protected_targets=%d, readable_targets=%d)\n",
+		res.FilesWrittenCount, res.Plan.ProtectedTargetCount, res.Plan.ReadableTargetCount)
+	fmt.Fprintf(w, "  Tree SHA-256:    %s\n", res.ProjectTreeSHA256)
+	fmt.Fprintf(w, "  AI Directives:   attached=%t\n", res.AIDirectivesAttached)
+	fmt.Fprintf(w, "  Security Guard:  passed=%t score=%d/100 (errors=%d, warnings=%d)\n",
+		res.SecurityAudit.Passed, res.SecurityAudit.Score, res.SecurityAudit.ErrorCount, res.SecurityAudit.WarningCount)
+	for _, warn := range res.Warnings {
+		fmt.Fprintf(w, "  Warning:         %s\n", warn)
+	}
+	fmt.Fprintf(w, "\nNotice: %s\n", res.HonestQualityNotice)
+}
+
+func printLaravelSecurityAuditResult(w io.Writer, res app.LaravelSecurityAuditResponse) {
+	verdict := "PASS"
+	if !res.Passed {
+		verdict = "BLOCKED"
+	}
+	fmt.Fprintf(w, "WALLPHP Laravel Security Guard Audit: %s\n", verdict)
+	fmt.Fprintf(w, "  Target Path:     %s\n", res.TargetPath)
+	fmt.Fprintf(w, "  Score:           %d/100 (files_scanned=%d, errors=%d, warnings=%d)\n",
+		res.Score, res.FilesScanned, res.ErrorCount, res.WarningCount)
+	fmt.Fprintf(w, "  AI Directives:   present=%t\n", res.AIDirectivesPresent)
+	fmt.Fprintf(w, "  Rules Evaluated: %d (%s)\n", len(res.RulesEvaluated), strings.Join(res.RulesEvaluated, ", "))
+	for _, f := range res.Findings {
+		loc := f.RelPath
+		if f.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", f.RelPath, f.Line)
+		}
+		fmt.Fprintf(w, "  [%s] (%s) %s — %s: %s\n", f.RuleID, f.Severity, loc, f.Title, f.Detail)
+		if strings.TrimSpace(f.Remediation) != "" {
+			fmt.Fprintf(w, "    Remediation: %s\n", f.Remediation)
+		}
+	}
+	fmt.Fprintf(w, "\nNotice: %s\n", res.HonestLimitsNotice)
+}
+
+func printLiveLaravelDemoResult(w io.Writer, res app.LiveLaravelDemoResponse) {
+	verdict := "FAIL"
+	if res.Passed {
+		verdict = "PASS"
+	}
+	fmt.Fprintf(w, "WALLPHP Live Protected Laravel 13 Demo: %s\n", verdict)
+	fmt.Fprintf(w, "  Platform:        %s/%s · PHP %s · Laravel %s\n",
+		res.HostOS, res.HostArch, emptyFallback(res.PHPVersion, "unavailable"), res.LaravelVersion)
+	fmt.Fprintf(w, "  Scaffold Mode:   %s (vendor_installed=%t)\n", res.ScaffoldMode, res.VendorInstalled)
+	fmt.Fprintf(w, "  Quality Label:   %s\n", res.QualityLabel)
+	fmt.Fprintf(w, "  Integrity:       source_unchanged=%t zero_plaintext=%t manifest_verified=%t\n",
+		res.SourceUnchanged, res.ZeroPlaintextPass, res.ManifestVerified)
+	fmt.Fprintf(w, "  Security Guard:  passed=%t score=%d/100 (errors=%d, warnings=%d)\n",
+		res.SecurityAudit.Passed, res.SecurityAudit.Score, res.SecurityAudit.ErrorCount, res.SecurityAudit.WarningCount)
+	fmt.Fprintf(w, "  Protection Map:  %d business files encrypted; %d Laravel entrypoints preserved\n",
+		len(res.ProtectedBusinessFiles), len(res.PreservedLaravelEntrypoints))
+
+	printGateSteps := func(label string, steps []app.LaravelGateStepDTO) {
+		passedCount := 0
+		for _, st := range steps {
+			if st.Passed {
+				passedCount++
+			}
+		}
+		fmt.Fprintf(w, "  %s: %d/%d passed\n", label, passedCount, len(steps))
+		for _, st := range steps {
+			state := "FAIL"
+			if st.Skipped {
+				state = "SKIP"
+			} else if st.Passed {
+				state = "PASS"
+			}
+			fmt.Fprintf(w, "    - [%s] %s (exit=%d, %dms): %s\n", state, st.Name, st.ExitCode, st.DurationMS, st.Summary)
+		}
+	}
+
+	printGateSteps("Native Gates", res.NativeGateSteps)
+	printGateSteps("Protected CLI", res.ProtectedCLISteps)
+
+	httpPassed := 0
+	for _, p := range res.ProtectedHTTPProbes {
+		if p.Passed {
+			httpPassed++
+		}
+	}
+	fmt.Fprintf(w, "  Protected HTTP:  %d/%d passed\n", httpPassed, len(res.ProtectedHTTPProbes))
+	for _, p := range res.ProtectedHTTPProbes {
+		state := "FAIL"
+		if p.Passed {
+			state = "PASS"
+		}
+		fmt.Fprintf(w, "    - [%s] %s %s -> HTTP %d (sec_headers=%t, ai_headers=%t, %dms)\n",
+			state, p.Method, p.Path, p.StatusCode, p.SecurityHeadersOK, p.AIDirectiveHeaders, p.DurationMS)
+	}
+
+	tamperPassed := 0
+	for _, tt := range res.TamperChecks {
+		if tt.Passed {
+			tamperPassed++
+		}
+	}
+	fmt.Fprintf(w, "  Anti-Tamper:     %d/%d passed (all_passed=%t, strict_rejected_xdebug=%t)\n",
+		tamperPassed, len(res.TamperChecks), res.AllTamperChecksPassed, res.StrictRuntimeRejectedXdebug)
+	for _, tt := range res.TamperChecks {
+		state := "FAIL"
+		if tt.Passed {
+			state = "PASS"
+		}
+		fmt.Fprintf(w, "    - [%s] %s (exit=%d): %s\n", state, tt.Name, tt.ExitCode, tt.Summary)
+	}
+	for _, warn := range res.Warnings {
+		fmt.Fprintf(w, "  Warning:         %s\n", warn)
+	}
+	fmt.Fprintf(w, "\nNotice: %s\n", res.HonestQualityNotice)
+	fmt.Fprintf(w, "Boundary: %s\n", res.HonestProtectionBoundary)
 }
 
 func cmdPHPInfo(args []string, stdout, stderr io.Writer) int {

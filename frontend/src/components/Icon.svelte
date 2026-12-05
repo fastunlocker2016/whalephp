@@ -27,7 +27,8 @@
     | 'edit'
     | 'external'
     | 'wifi-off'
-    | 'play';
+    | 'play'
+    | 'code';
 
   interface Props {
     name: IconName;
@@ -152,5 +153,9 @@
     <circle cx="12" cy="19.5" r="0.8" fill="currentColor" />
   {:else if name === 'play'}
     <polygon points="6 4 20 12 6 20 6 4" />
+  {:else if name === 'code'}
+    <polyline points="16 18 22 12 16 6" />
+    <polyline points="8 6 2 12 8 18" />
+    <line x1="14" y1="4" x2="10" y2="20" />
   {/if}
 </svg>

@@ -20,6 +20,7 @@
   import OverviewView from './views/OverviewView.svelte';
   import ProjectsView from './views/ProjectsView.svelte';
   import InspectionView from './views/InspectionView.svelte';
+  import CodeStudioView from './views/CodeStudioView.svelte';
   import ProtectionStudioView from './views/ProtectionStudioView.svelte';
   import AIPolicyView from './views/AIPolicyView.svelte';
   import SkillsPluginsView from './views/SkillsPluginsView.svelte';
@@ -50,12 +51,13 @@
     { id: 'overview', label: 'Overview', shortLabel: 'Overview', group: 'Core', icon: 'overview', shortcut: '1' },
     { id: 'projects', label: 'Projects', shortLabel: 'Projects', group: 'Core', icon: 'folder', shortcut: '2' },
     { id: 'inspect', label: 'Inspection & Dry-Run', shortLabel: 'Inspection', group: 'Core', icon: 'scan', shortcut: '3' },
-    { id: 'protection', label: 'Protection Studio', shortLabel: 'Protection Studio', group: 'Core', icon: 'lock', shortcut: '4' },
-    { id: 'ai-policy', label: 'AI Policy & Anti-Nulling', shortLabel: 'AI Policy', group: 'Governance', icon: 'policy', shortcut: '5' },
-    { id: 'skills', label: 'Skills & Plugins', shortLabel: 'Skills & Plugins', group: 'Governance', icon: 'plugins', shortcut: '6' },
-    { id: 'runtime', label: 'Runtime & Engines', shortLabel: 'Runtime & Engines', group: 'Platform', icon: 'cpu', shortcut: '7' },
-    { id: 'billing', label: 'Billing & Licensing', shortLabel: 'Billing & License', group: 'Platform', icon: 'billing', shortcut: '8' },
-    { id: 'settings', label: 'Privacy & Settings', shortLabel: 'Privacy & Settings', group: 'System', icon: 'settings', shortcut: '9' }
+    { id: 'code-studio', label: 'Code Studio', shortLabel: 'Code Studio', group: 'Core', icon: 'code', shortcut: '4' },
+    { id: 'protection', label: 'Protection Studio', shortLabel: 'Protection Studio', group: 'Core', icon: 'lock', shortcut: '5' },
+    { id: 'ai-policy', label: 'AI Policy & Anti-Nulling', shortLabel: 'AI Policy', group: 'Governance', icon: 'policy', shortcut: '6' },
+    { id: 'skills', label: 'Skills & Plugins', shortLabel: 'Skills & Plugins', group: 'Governance', icon: 'plugins', shortcut: '7' },
+    { id: 'runtime', label: 'Runtime & Engines', shortLabel: 'Runtime & Engines', group: 'Platform', icon: 'cpu', shortcut: '8' },
+    { id: 'billing', label: 'Billing & Licensing', shortLabel: 'Billing & License', group: 'Platform', icon: 'billing', shortcut: '9' },
+    { id: 'settings', label: 'Privacy & Settings', shortLabel: 'Privacy & Settings', group: 'System', icon: 'settings', shortcut: '0' }
   ];
 
   const NAV_GROUPS: Array<NavItem['group']> = ['Core', 'Governance', 'Platform', 'System'];
@@ -120,8 +122,8 @@
   }
 
   function handleGlobalKeydown(event: KeyboardEvent) {
-    if (event.altKey && !event.ctrlKey && !event.metaKey) {
-      const idx = Number(event.key) - 1;
+    if (event.altKey && !event.ctrlKey && !event.metaKey && /^[0-9]$/.test(event.key)) {
+      const idx = event.key === '0' ? 9 : Number(event.key) - 1;
       if (idx >= 0 && idx < NAV_ITEMS.length) {
         event.preventDefault();
         handleNavigate(NAV_ITEMS[idx].id);
@@ -291,6 +293,8 @@
           initialProjectId={inspectProjectId}
           onToast={showToast}
         />
+      {:else if currentView === 'code-studio'}
+        <CodeStudioView bridge={activeClient.bridge} onToast={showToast} />
       {:else if currentView === 'protection'}
         <ProtectionStudioView bridge={activeClient.bridge} onToast={showToast} />
       {:else if currentView === 'ai-policy'}
@@ -331,7 +335,7 @@
     <div class="status-bar-group">
       <span>Local-First · Zero-AI-Egress</span>
       <span class="topbar-meta-hide-sm">·</span>
-      <span class="mono topbar-meta-hide-sm">Alt+1..9 views · Ctrl+B rail</span>
+      <span class="mono topbar-meta-hide-sm">Alt+1..0 views · Ctrl+B rail</span>
     </div>
   </footer>
 </div>

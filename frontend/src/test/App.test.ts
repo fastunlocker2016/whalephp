@@ -13,8 +13,8 @@ function mountApp(initialView?: ViewId) {
   return { ...result, bridge, client };
 }
 
-describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => {
-  it('navigates across all 9 views via nav buttons and Alt+1..Alt+9 with single <h1> and aria-current', async () => {
+describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () => {
+  it('navigates across all 10 views via nav buttons and Alt+1..Alt+9, Alt+0 with single <h1> and aria-current', async () => {
     const user = userEvent.setup();
     mountApp();
 
@@ -22,12 +22,13 @@ describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => 
       { shortcut: '1', navLabel: 'Overview', heading: /^Overview$/ },
       { shortcut: '2', navLabel: 'Projects', heading: /^Projects$/ },
       { shortcut: '3', navLabel: 'Inspection & Dry-Run', heading: /^Inspection & Dry-Run$/ },
-      { shortcut: '4', navLabel: 'Protection Studio', heading: /^Protection Studio$/ },
-      { shortcut: '5', navLabel: 'AI Policy & Anti-Nulling', heading: /^AI Policy & Anti-Nulling$/ },
-      { shortcut: '6', navLabel: 'Skills & Plugins', heading: /^Skills & Plugins$/ },
-      { shortcut: '7', navLabel: 'Runtime & Engines', heading: /^Runtime & Engines$/ },
-      { shortcut: '8', navLabel: 'Billing & Licensing', heading: /^Billing & Licensing$/ },
-      { shortcut: '9', navLabel: 'Privacy & Settings', heading: /^Privacy & Settings$/ }
+      { shortcut: '4', navLabel: 'Code Studio', heading: /^Code Studio$/ },
+      { shortcut: '5', navLabel: 'Protection Studio', heading: /^Protection Studio$/ },
+      { shortcut: '6', navLabel: 'AI Policy & Anti-Nulling', heading: /^AI Policy & Anti-Nulling$/ },
+      { shortcut: '7', navLabel: 'Skills & Plugins', heading: /^Skills & Plugins$/ },
+      { shortcut: '8', navLabel: 'Runtime & Engines', heading: /^Runtime & Engines$/ },
+      { shortcut: '9', navLabel: 'Billing & Licensing', heading: /^Billing & Licensing$/ },
+      { shortcut: '0', navLabel: 'Privacy & Settings', heading: /^Privacy & Settings$/ }
     ];
 
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
@@ -42,18 +43,11 @@ describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => 
       expect(btn).toHaveAttribute('aria-current', 'page');
     }
 
-    // Verify Alt+1..Alt+9 keyboard shortcuts including Alt+4 -> Protection Studio
-    await fireEvent.keyDown(window, { key: '4', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Protection Studio$/);
-
-    await fireEvent.keyDown(window, { key: '7', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Runtime & Engines$/);
-
-    await fireEvent.keyDown(window, { key: '5', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^AI Policy & Anti-Nulling$/);
-
-    await fireEvent.keyDown(window, { key: '9', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Privacy & Settings$/);
+    // Verify all Alt+1..Alt+9 and Alt+0 keyboard shortcuts across all 10 views
+    for (const view of expectedViews) {
+      await fireEvent.keyDown(window, { key: view.shortcut, altKey: true });
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(view.heading);
+    }
 
     await fireEvent.keyDown(window, { key: '1', altKey: true });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Overview$/);
@@ -380,5 +374,123 @@ describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => 
     await waitFor(() => {
       expect(screen.getAllByText('Live Go Core (Local RPC)').length).toBeGreaterThanOrEqual(2);
     });
+  });
+
+  it('runs Code Studio Laravel 13 dry-run planning, generation, and rejects unsafe traversal paths while preserving form inputs', async () => {
+    const user = userEvent.setup();
+    mountApp('code-studio');
+
+    // Single <h1>, honest quality ladder, and honest security boundary banner
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Code Studio$/);
+    expect(screen.getByText(/Honest Progressive Quality Ladder & Security Boundary/i)).toBeInTheDocument();
+    expect(screen.getByText(/WALLPHP-ENV-V1 provides portable AES-256-GCM/i)).toBeInTheDocument();
+    expect(screen.getByText('Planned')).toBeInTheDocument();
+    expect(screen.getByText('Scaffolded')).toBeInTheDocument();
+    expect(screen.getByText('Buildable')).toBeInTheDocument();
+    expect(screen.getByText('Tested')).toBeInTheDocument();
+    expect(screen.getByText('Security-reviewed')).toBeInTheDocument();
+    expect(screen.getByText('Deployment-validated')).toBeInTheDocument();
+
+    // Preview Dry-Run Plan
+    await user.click(screen.getByRole('button', { name: 'Preview Dry-Run Plan' }));
+    await screen.findByText('All 13 Laravel 13 Extensions Ready');
+    expect(screen.getByText('ctype')).toBeInTheDocument();
+    expect(screen.getByText('mbstring')).toBeInTheDocument();
+    expect(screen.getByText('openssl')).toBeInTheDocument();
+    expect(screen.getByText('tokenizer')).toBeInTheDocument();
+    expect(screen.getByText('14-Layer Architecture Rationale')).toBeInTheDocument();
+    expect(screen.getAllByText('Repository Interfaces').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('app/Domain/LicenseOrderPolicyEngine.php')).toBeInTheDocument();
+    expect(screen.getByText('public/index.php')).toBeInTheDocument();
+
+    // Filter planned files table
+    const searchInput = screen.getByPlaceholderText(/Filter path, layer, or purpose/i);
+    await user.type(searchInput, 'PricingService');
+    expect(screen.getByText('app/Services/LicenseOrderPricingService.php')).toBeInTheDocument();
+    expect(screen.queryByText('public/index.php')).not.toBeInTheDocument();
+    await user.clear(searchInput);
+
+    // Generate Laravel 13 Project
+    await user.click(screen.getByRole('button', { name: 'Generate Laravel 13 Project' }));
+    await screen.findByText('Generated Project Output Summary');
+    expect(screen.getByText('AI Directives Attached')).toBeInTheDocument();
+    expect(screen.getByText('Security Guard 100/100')).toBeInTheDocument();
+
+    // Negative path: traversal in output directory fails closed and preserves user input
+    const outInput = screen.getByLabelText('Isolated Output Directory') as HTMLInputElement;
+    await user.clear(outInput);
+    await user.type(outInput, '/tmp/wallphp/../../etc/bad');
+    await user.click(screen.getByRole('button', { name: 'Generate Laravel 13 Project' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/traversal/i);
+    expect(outInput.value).toBe('/tmp/wallphp/../../etc/bad');
+  });
+
+  it('runs Code Studio Laravel Security Guard (LSG-001–LSG-012) audit and Live Protected Laravel Lab end-to-end', async () => {
+    const user = userEvent.setup();
+    mountApp('code-studio');
+
+    // Keyboard tab navigation (ArrowRight) to Security Guard tab
+    const genTab = screen.getByRole('tab', { name: /Laravel 13 Generator & Dry-Run Plan/i });
+    genTab.focus();
+    await fireEvent.keyDown(genTab, { key: 'ArrowRight' });
+    const secTab = screen.getByRole('tab', { name: /Laravel Security Guard/i });
+    expect(secTab).toHaveAttribute('aria-selected', 'true');
+
+    // Run Security Audit on default workspace path
+    await user.click(screen.getByRole('button', { name: 'Run Security Audit' }));
+    await screen.findByText('95 / 100');
+    expect(screen.getByText('AI Directives: Present')).toBeInTheDocument();
+    expect(screen.getAllByText('LSG-007').length).toBeGreaterThanOrEqual(2);
+
+    // Audit an insecure directory path to verify blocking LSG error findings
+    const targetInput = screen.getByLabelText('Target Laravel Project Directory');
+    await user.clear(targetInput);
+    await user.type(targetInput, '/home/developer/projects/insecure-demo');
+    await user.click(screen.getByRole('button', { name: 'Run Security Audit' }));
+    await screen.findByText('10 / 100');
+    expect(screen.getByText('BLOCKED')).toBeInTheDocument();
+    expect(screen.getByText('AI Directives: Missing')).toBeInTheDocument();
+    expect(screen.getByText(/Hardcoded APP_DEBUG/i)).toBeInTheDocument();
+    expect(screen.getByText(/Mass-assignment protection disabled/i)).toBeInTheDocument();
+
+    // Switch to Tab 3: Live Protected Laravel Lab
+    await user.click(screen.getByRole('tab', { name: /Live Protected Laravel Lab/i }));
+    await user.click(
+      screen.getByRole('button', { name: 'Run Live Laravel Generate + Protect + PHP Test' })
+    );
+
+    // Verify progressive quality badge, invariants strip, gates, HTTP 200 probes, files, and 4/4 tamper checks
+    await screen.findByText('Live Validation Evidence Summary');
+    expect(screen.getAllByText('Deployment-validated').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Source Unchanged')).toBeInTheDocument();
+    expect(screen.getByText('Zero Plaintext')).toBeInTheDocument();
+    expect(screen.getByText('Ed25519 Manifest')).toBeInTheDocument();
+    expect(screen.getByText('4/4 Anti-Tamper')).toBeInTheDocument();
+    expect(screen.getByText('Strict Xdebug Rejected')).toBeInTheDocument();
+
+    // Native gates
+    expect(screen.getByText('composer_validate')).toBeInTheDocument();
+    expect(screen.getByText('php_syntax_lint')).toBeInTheDocument();
+    expect(screen.getByText('laravel_security_guard')).toBeInTheDocument();
+
+    // Protected HTTP 200 probes with security + Content-Usage headers
+    expect(screen.getByText('GET /api/health')).toBeInTheDocument();
+    expect(screen.getByText('POST /api/orders/quote')).toBeInTheDocument();
+    expect(screen.getAllByText('HTTP 200 PASS').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('Security Headers OK').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('Content-Usage OK').length).toBeGreaterThanOrEqual(2);
+
+    // Protected business files vs preserved Laravel entrypoints
+    expect(screen.getByText('app/Domain/LicenseOrderPolicyEngine.php')).toBeInTheDocument();
+    expect(screen.getByText('public/index.php')).toBeInTheDocument();
+    expect(screen.getByText('bootstrap/app.php')).toBeInTheDocument();
+
+    // 4-vector fail-closed tamper matrix
+    expect(screen.getByText('tamper_ciphertext_flip')).toBeInTheDocument();
+    expect(screen.getByText('wrong_decryption_key')).toBeInTheDocument();
+    expect(screen.getByText('missing_runtime_key')).toBeInTheDocument();
+    expect(screen.getByText('cross_file_aad_swap')).toBeInTheDocument();
+    expect(screen.getByText('4 / 4 vectors failed closed')).toBeInTheDocument();
   });
 });
