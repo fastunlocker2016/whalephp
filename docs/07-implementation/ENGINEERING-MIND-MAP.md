@@ -35,7 +35,8 @@ flowchart LR
   D3 --> D3A["Static AI Opt-Out Directives (IETF __usage_ai-training · Content-Usage)"]
   D3 --> D3B["Well-Known & IDE Policies (ai.txt · ai.json · tdmrep.json · .aiignore)"]
   D3 --> D3C["Anti-Nulling Integrity (Ed25519 manifest.sig · SHA-256)"]
-  D3 --> D3D["Static Tamper Scanner (Null-Byte · eval/base64 · Fail-Closed)"]
+  D3 --> D3D["Static Tamper & RE-Surface Scan (AN-001..AN-006 · No Source Maps)"]
+  D3 --> D3F["7-Layer Anti-RE Hardening (-trimpath -s -w · Server Keys · Debugger Preflight)"]
   D3 --> D3E["Honest Security Boundary (Raises Cost · Not Admin-Proof)"]
 
   D4 --> D4A["Local-First Default (Zero Auto Upload · Zero AI Egress)"]
@@ -172,15 +173,16 @@ flowchart LR
   - HTTP Response Headers: `Content-Usage: train-ai=n, ai-use=n` (`draft-ietf-aipref-vocab-08` / `draft-ietf-aipref-attach-05`) + `X-Robots-Tag: noai, noimageai, noindex`
   - Well-Known Declarations: `/.well-known/ai.txt` & `/.well-known/ai.json` (`draft-car-ai-txt-wellknown-00`) + `/.well-known/tdmrep.json` (W3C TDM Reservation Protocol, EU Directive 2019/790 Art. 4(3))
   - IDE Ignore Pack: `.aiignore`, `.cursorignore`, `.claudeignore`, `.copilotignore`, `.geminiignore`, `.codeiumignore`
-- **Technical Anti-Nulling & Anti-Tamper Controls**
-  - Ed25519-signed build manifests (`manifest.sig`) + per-file SHA-256 digest audit
-  - Fail-closed verification rejecting unsigned, stripped, extra, or hash-mismatched files
-  - Static non-executing scanner flagging null-byte injection stubs, suspicious `eval`/`base64_decode`/`gzinflate` injection wrappers, and license-check bypass artifacts
-  - Licensed vendor layering: PHPcube V2 (`PHPCUBE\x02` AES-256 + HMAC-SHA256 + Ed25519, in-RAM `phpcube.so`) & ionCube Encoder 15 (compiled bytecode, Dynamic/External Keys)
-  - Zero-AI-egress desktop default
+- **Technical Anti-Nulling, Anti-Tamper & 7-Layer Anti-Reverse-Engineering Controls (`docs/09-research/REVERSE-ENGINEERING-THREATS.md`)**
+  - Layer 1: Server-side crown-jewel isolation (`cmd/wallphp-api` / HSM / offline Ed25519 signing keys; desktop ships public keys only)
+  - Layer 2: Hardened Go & frontend builds (`-trimpath -buildvcs=false -ldflags="-s -w"`, `build.sourcemap: false`, Authenticode & Ed25519 signed updates)
+  - Layer 3: Licensed native bytecode compilation via PHPcube V2 (`PHPCUBE\x02` AES-256 + HMAC-SHA256 + Ed25519, in-RAM `phpcube.so`, `ptrace`/`TracerPid`, `explicit_bzero`) & ionCube Encoder 15 (compiled bytecode, Dynamic/External Keys)
+  - Layer 4: Ed25519-signed build manifests (`manifest.sig`) + per-file SHA-256 fail-closed audit + static scanner (`AN-001`–`AN-006`: NUL bytes, obfuscated `eval`/`base64`, nulled markers, `runkit`/`uopz` hooks, missing AI directives, `.map` source maps & `phpinfo`/`xdebug` debug leaks)
+  - Layer 5: Runtime debugger & introspection preflight in `internal/runtimephp` flagging active `xdebug`, `vld`, `uopz`, `runkit*`, `spx`, `tideways`, `xhprof` modules
+  - Layer 6–7: Isolated build workspaces, zero-AI-egress desktop default, zero source in DB/logs, static AI directives, contractual EULA deterrence & rapid key rotation/revocation
 - **Mandatory Honesty Invariant**
-  - Static directives apply to compliant AI systems; technical protection raises attack cost and detects tampering but cannot stop a privileged host administrator inspecting execution
-  - Zero claims of "100% undetectable by AI" or "impossible to decode"; zero decoding/bypass of third-party encoders
+  - Static directives apply to compliant AI systems; 7-layer technical hardening raises attack cost and detects tampering, while software executing locally on a privileged-admin host cannot be mathematically guaranteed impossible to reverse-engineer
+  - Zero claims of "100% undetectable by AI", "impossible to reverse-engineer", or "impossible to decode"; zero decoding/bypass of third-party encoders
 
 ### 4. Privacy & Regulatory Compliance (`PRIVACY.md`, `docs/05-security/PRIVACY-POLICY.md`)
 - **Local-First Architecture**

@@ -164,13 +164,14 @@ No pull request or release candidate advances without running and recording exac
 
 | Gate Category | Exact Checks / Verification Requirements |
 |---|---|
-| **Go Static & Unit** | `gofmt -l .` (empty), `go vet ./...`, `go test -race -count=1 ./...`, `govulncheck ./...` |
-| **Fuzzing & Negative Tests** | `go test -fuzz=FuzzArchive -fuzztime=30s ./internal/archive`, `go test -fuzz=FuzzScanner -fuzztime=30s ./internal/scanner`, process timeout/cancellation/malformed-output tests |
-| **Frontend Quality & A11y** | `npm ci`, `npm run check` (Svelte/TS typecheck), `npm run lint`, `npm run test`, `npm run build`, WCAG 2.1 AA contrast check, keyboard-only & `prefers-reduced-motion` verification |
+| **Go Static, Hardening & Unit** | `gofmt -l .` (empty), `go vet ./...`, `go test -race -count=1 ./...`, `govulncheck ./...`; release binaries compiled with `-trimpath -buildvcs=false -ldflags="-s -w"` (no DWARF/symbol/host-path leaks) |
+| **Fuzzing & Negative Tests** | `go test -fuzz=FuzzValidateRelativePath -fuzztime=5s ./internal/scanner`, `go test -fuzz=FuzzScanForNullingIndicators -fuzztime=5s ./internal/aipolicy`, `go test -fuzz=FuzzVerifyWebhookSignatures -fuzztime=5s ./internal/billing`, process timeout/cancellation/malformed-output tests |
+| **Anti-RE & Runtime Hygiene** | `build.sourcemap: false` verified in `frontend/vite.config.ts`; `AN-001`–`AN-006` anti-nulling & source-map/debug-exposure checks; `runtimephp` introspection-extension warnings (`xdebug`, `vld`, `uopz`, `runkit*`, `spx`, `tideways`, `xhprof`) |
+| **Frontend Quality & A11y** | `npm ci`, `npm run check` (Svelte/TS typecheck), `npm test`, `npm run build`, WCAG 2.1 AA contrast check, keyboard-only & `prefers-reduced-motion` verification |
 | **Platform Independence** | Separate GitHub Actions runners for Ubuntu 24.04 (`go build -tags webkit2_41`) and Windows x64 (`WebView2`). Never extrapolate one OS result to the other. |
-| **Policy & Config Integrity** | `jq .` / `python3 -m json.tool` validation on all JSON policies and `.agents/environment.json`; YAML frontmatter validation on all `.agents/skills/*/SKILL.md` |
+| **Policy & Config Integrity** | `jq -e .` / `python3 -m json.tool` validation on all JSON policies and `.agents/environment.json`; YAML frontmatter validation on all `.agents/skills/*/SKILL.md` |
 | **Security & Secrets** | Automated secret scan (zero real keys/tokens/vendor binaries), SBOM + dependency license check, fail-closed signature tests, zero shell interpolation audit |
-| **Release Blockers** | Any critical/high CVE, private-key exposure, archive traversal/bomb failure, unauthorized command execution, license verification bypass, unsigned artifact, mismatched PHP extension packaging, or unintended source file mutation blocks release immediately. |
+| **Release Blockers** | Any critical/high CVE, private-key exposure, archive traversal/bomb failure, unauthorized command execution, license verification bypass, unsigned artifact, exposed production source maps/debug symbols, mismatched PHP extension packaging, or unintended source file mutation blocks release immediately. |
 
 ---
 
@@ -186,3 +187,4 @@ No pull request or release candidate advances without running and recording exac
 | **R-06** | **Signing Key Compromise** (Ed25519 private key leaked in desktop binary or repo) | Low | Critical | Private keys live exclusively server-side/HSM/offline; desktop ships public keys only; key IDs (`kid`) support rotation and revocation; secret scanning runs on every commit. |
 | **R-07** | **Overstating AI / Encoding Security Guarantees** (misleading users into treating static directives or obfuscation as unbreakable) | Medium | High | Enforce mandatory honesty callouts in UI (`AI Policy & Anti-Nulling`), docs, and release gates: static directives govern compliant systems; technical protection raises attack cost but cannot stop a privileged host admin. |
 | **R-08** | **Third-Party Plugin Compromise** (unsandboxed native code execution) | Medium | High | Reject Go `.so` plugins permanently; restrict Phase 1–2 to compiled interfaces + Ed25519-signed declarative Skill Packs with deny-by-default scopes; require pure-Go `wazero` Wasm sandbox for future third-party executable plugins. |
+| **R-09** | **Reverse Engineering & Runtime Introspection of Desktop/Protected Software** (symbol/source-map leaks, active PHP debuggers/dumpers, binary tampering) | High | High | Apply the 7-layer defense-in-depth plan (`docs/09-research/REVERSE-ENGINEERING-THREATS.md`): server-side crown-jewel isolation, stripped `-trimpath -buildvcs=false -ldflags="-s -w"` Go builds, `sourcemap: false`, licensed PHPcube V2 / ionCube 15 bytecode encoding, Ed25519 manifest verification + `AN-001`–`AN-006`, and `runtimephp` debugger/introspection module warnings (`xdebug`/`vld`/`uopz`/`runkit*`). |
