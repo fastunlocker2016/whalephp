@@ -234,8 +234,17 @@ func TestDesktopAppAll18MethodsEndToEnd(t *testing.T) {
 	if jobRec.State != "succeeded" || jobRec.Report == nil || !jobRec.Report.DigestVerified {
 		t.Fatalf("unexpected inspection job result: %+v", jobRec)
 	}
-	if !strings.HasPrefix(jobRec.Report.OutputDir, filepath.Join(dataDir, "reports")) {
-		t.Fatalf("expected report written under cfg.ReportsDir, got %s", jobRec.Report.OutputDir)
+	wantReportsDir := filepath.Join(dataDir, "reports")
+	if evalReports, evalErr := filepath.EvalSymlinks(wantReportsDir); evalErr == nil {
+		wantReportsDir = evalReports
+	}
+	gotOutDir := jobRec.Report.OutputDir
+	if evalOut, evalErr := filepath.EvalSymlinks(gotOutDir); evalErr == nil {
+		gotOutDir = evalOut
+	}
+	relOut, relErr := filepath.Rel(wantReportsDir, gotOutDir)
+	if relErr != nil || relOut == ".." || strings.HasPrefix(relOut, ".."+string(filepath.Separator)) || filepath.IsAbs(relOut) {
+		t.Fatalf("expected report written under cfg.ReportsDir (%s), got %s", wantReportsDir, gotOutDir)
 	}
 	if _, err := os.Stat(filepath.Join(jobRec.Report.OutputDir, "report.json")); err != nil {
 		t.Fatalf("report.json missing: %v", err)

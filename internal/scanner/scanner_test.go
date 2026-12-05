@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -300,6 +301,9 @@ func TestScanEnforcesResourceLimits(t *testing.T) {
 	})
 
 	t.Run("Permission error recorded as warning", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX chmod 000 does not revoke owner read access on Windows")
+		}
 		if os.Geteuid() == 0 {
 			t.Skip("chmod 000 does not restrict root")
 		}

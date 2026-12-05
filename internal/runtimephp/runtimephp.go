@@ -298,7 +298,11 @@ func ValidateBinary(phpPath string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: target is not a regular file", ErrInvalidBinary)
 	}
-	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+	if runtime.GOOS == "windows" {
+		if !strings.EqualFold(filepath.Ext(resolvedBase), ".exe") {
+			return "", fmt.Errorf("%w: windows php binary must have .exe extension", ErrInvalidBinary)
+		}
+	} else if info.Mode()&0o111 == 0 {
 		return "", fmt.Errorf("%w: file is not executable", ErrInvalidBinary)
 	}
 
