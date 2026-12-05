@@ -1,0 +1,76 @@
+# WALLPHP Repository AI Context Ignore Policy (.aiignore)
+#
+# Purpose: Instructs compliant AI-assisted IDEs and coding agents not to index,
+# ingest, or transmit sensitive local workspaces, protected build artifacts,
+# signed manifests, cryptographic keys, license payloads, vendor binaries, or
+# customer source files from this repository workspace.
+#
+# Honesty notice: .aiignore is a static policy directive honored by compliant
+# AI tools. It is NOT a filesystem permission control or cryptographic barrier
+# against non-compliant software or privileged local users.
+# See: docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md
+
+# --- Protected Build Outputs & Isolated Workspaces ---
+dist/
+build/artifacts/
+workspaces/
+output/
+*.wallphp
+*.phpcube
+*.encoded.php
+
+# --- Signed Manifests & Integrity Proofs ---
+manifests/
+*.manifest.json
+*.manifest.sig
+*.sig
+*.sha256
+
+# --- Cryptographic Keys, Certificates & Environment Secrets ---
+keys/
+secrets/
+*.pem
+*.key
+*.priv
+*.ed25519
+*.p12
+*.pfx
+*.jks
+.env
+.env.*
+!.env.example
+
+# --- License Files & Entitlement Payloads ---
+licenses/
+*.lic
+*.license
+*.entitlement.json
+*license-key*
+
+# --- Licensed Vendor Encoders, Loaders & Native Binaries ---
+vendor-bin/
+loaders/
+dist/php-runtime/
+phpcube*
+ioncube*
+*.so
+*.dll
+*.dylib
+
+# --- Local Databases, Exports & Private Logs ---
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.dump
+logs/
+*.log
+reports/private/
+
+# --- Customer Source Staging & Uploaded Archives ---
+staging/
+uploads/
+customer-source/
+*.zip
+*.tar.gz
+*.tgz

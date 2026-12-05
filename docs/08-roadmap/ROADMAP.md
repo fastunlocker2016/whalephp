@@ -1,42 +1,44 @@
 # WALLPHP Roadmap
 
-All phases are planned. Dates and compatibility claims follow vendor access and test evidence. Phase status must be updated only from merged code and reproducible CI/test evidence.
+All phases are planned. Dates and compatibility claims follow vendor access and reproducible test evidence. Phase status must be updated only from merged code and independent Ubuntu/Windows CI and test evidence.
 
-## Phase 0 — Product/design approval
-Confirm name/trademark, UX prototype, Go/Wails architecture, data model, threat model, vendor rights and initial Ubuntu/Windows/PHP matrix.
-**Exit:** approved ADRs, UI prototype, vendor capability records and test plan.
+Detailed execution references: [Master Engineering Plan](../07-implementation/ENGINEERING-PLAN.md) | [Engineering Mind Map](../07-implementation/ENGINEERING-MIND-MAP.md) | [ADR-0001](../11-decisions/ADR-0001-platform-boundaries.md) | [ADR-0002](../11-decisions/ADR-0002-payments-plugins-ai-policy.md).
 
-## Phase 1 — Desktop foundation
-Wails shell, modern UI, project registry, safe scanner, SQLite, job state machine, reports, PHP runtime fingerprint and fake adapters.
-Detailed implementation specification: [Phase 1 Implementation Blueprint](07-implementation/PHASE-1-IMPLEMENTATION-BLUEPRINT.md).
-**Exit:** import/inspect project and dry-run without modifying source; separate Ubuntu and Windows CI evidence; scanner, persistence, job and UI acceptance tests pass.
+## Phase 0 — Product, architecture, security & design approval
+Confirm name/trademark, 8-view desktop UX and WCAG 2.1 AA design system ([UI-UX.md](../01-DESIGN/UI-UX.md), [DESIGN-SYSTEM.md](../01-DESIGN/DESIGN-SYSTEM.md)), Go 1.24 / Wails v2 / pure-Go SQLite architecture, SQLite + MySQL schemas ([DATABASE.md](../02-INFRASTRUCTURE/DATABASE.md)), local-first GDPR/CCPA privacy policy ([PRIVACY-POLICY.md](../05-security/PRIVACY-POLICY.md)), AI-policy & anti-nulling spec ([AI-PROTECTION-AND-ANTI-NULLING.md](../05-security/AI-PROTECTION-AND-ANTI-NULLING.md)), provider-agnostic MoR billing architecture ([PAYMENT-AND-BILLING-SYSTEM.md](../01-architecture/PAYMENT-AND-BILLING-SYSTEM.md)), dual-layer Skill & Plugin design ([SKILL-AND-PLUGIN-SYSTEM.md](../01-architecture/SKILL-AND-PLUGIN-SYSTEM.md)), `.agents/environment.json`, workspace Agent Skills, vendor rights, and initial Ubuntu/Windows/PHP matrix.
+**Exit:** approved ADRs, UI/design specs, validated JSON policies and `SKILL.md` frontmatter, vendor capability records, and test plan.
+
+## Phase 1 — Desktop foundation (local-first inspection & dry-run MVP)
+Wails v2 shell (`Go 1.24`, Ubuntu 24.04 `-tags webkit2_41`, Windows `WebView2`), 8-view Svelte 5 / TypeScript UI (Dark Neutral & Crisp Daylight themes), project registry, bounded read-only safe scanner, pure-Go `modernc.org/sqlite`, cancellable job state machine, SHA-256 verified reports, PHP CLI runtime fingerprint (with `Unknown / not inspected` Web/FPM separation), static AI opt-out generator & fail-closed anti-nulling verifier, Tier-1 Ed25519-signed declarative Skill Pack loader, and fake vendor adapters.
+Detailed implementation specifications: [Phase 1 Implementation Blueprint](../07-implementation/PHASE-1-IMPLEMENTATION-BLUEPRINT.md) and [Master Engineering Plan](../07-implementation/ENGINEERING-PLAN.md).
+**Exit:** import/inspect project and dry-run without modifying source; separate Ubuntu and Windows CI evidence; scanner, persistence, AI-policy/anti-nulling, skill verification, job, and keyboard/accessibility UI acceptance tests pass.
 
 ## Phase 2 — Code Studio
-Official Laravel scaffolding, Go/Rust templates, 10–20 logical layer profiles, diff preview, tests, CI and deployment generation.
-**Exit:** generated sample projects pass language-native build/test gates.
+Official Laravel scaffolding, Go/Rust service templates, 10–20 logical layer profiles, diff preview, tests, CI, and deployment generation.
+**Exit:** generated sample projects pass language-native format, static analysis, test, dependency audit, and smoke gates.
 
-## Phase 3 — Protection Studio
-PHPcube and ionCube adapters, single/multiple/folder/ZIP processing, exclusions, dry-run, isolated workspace, manifests and vendor license checks.
-**Exit:** licensed builds pass exact supported runtime tests.
+## Phase 3 — Protection Studio & hardened archives
+Hardened ZIP archive validator/extractor with fuzzing, official licensed PHPcube V2 and ionCube Encoder 15 adapters, single/multiple/folder/ZIP processing, Laravel-safe exclusions, dry-run, isolated workspaces, Ed25519-signed `manifest.sig` + static AI opt-out bundles, vendor license checks, and Phase 3 ADR evaluation for Tier-2 pure-Go `wazero` Wasm plugins.
+**Exit:** source SHA-256 unchanged post-build; licensed builds pass exact supported runtime tests; archive/process negative tests pass.
 
 ## Phase 4 — Runtime and Extension Manager
-PHP ABI/SAPI inspection, loader detection, DLL/SO metadata, vendor package references, cPanel/Hostinger preflight and evidence registry.
-**Exit:** unsupported/mismatched combinations blocked with actionable diagnostics.
+Full PHP ABI/SAPI inspection (`ZEND_MODULE_API_NO`, NTS/ZTS, debug/release, glibc/musl, Windows VC toolset, CLI vs. Web/FPM), loader detection, DLL/SO metadata, vendor package references, read-only cPanel/WHM and Hostinger preflight, and reproducible evidence registry.
+**Exit:** unsupported/mismatched combinations and restricted shared-hosting environments fail `Blocked` with actionable diagnostics; zero unapproved `php.ini` changes.
 
 ## Phase 5 — Validation Lab
-Ubuntu/Windows workers, PHP matrix, Laravel protected-output tests, CLI/FPM parity, archive fuzzing, process failure tests, SBOM and dependency audits.
-**Exit:** reproducible release-candidate evidence.
+Independent Ubuntu (glibc/musl) and Windows x64 workers, exact PHP minor/SAPI matrix, protected Laravel boot/migration/feature tests, CLI/FPM parity, continuous Go fuzzing (`internal/archive`, `internal/scanner`, `internal/antinulling`), process failure chaos tests, SBOM, secret scanning, and dependency audits.
+**Exit:** reproducible release-candidate evidence packet with commit SHA and zero unresolved critical/high vulnerabilities.
 
-## Phase 6 — Owner licensing
-Go API, MySQL, roles, products, license lifecycle, signed entitlements, activations, audit, key rotation and recovery.
-**Exit:** lifecycle and offline/revocation trade-offs tested.
+## Phase 6 — Owner API, MySQL & MoR billing / licensing
+Single modular Go 1.24 Owner API (`cmd/wallphp-api`), MySQL 8.x (`users`, `products`, `plans`, `orders`, `subscriptions`, `payment_events`, `licenses`, `activations`, `audit_logs`, `signing_keys`), provider-agnostic `PaymentProvider` adapters for **Paddle Billing** (primary B2B MoR), **Polar.sh** (secondary Developer MoR), and **Stripe** (enterprise option) — excluding retiring Lemon Squeezy (Nov 2026 / Mar 2027 sunset) — hosted checkout/portals only (PCI-DSS SAQ-A), idempotent webhook ingestion, KMS/HSM Ed25519 entitlement signing, key rotation (`kid`), offline grace policy, and AI opt-out HTTP edge headers (`Content-Usage`, `X-Robots-Tag`).
+**Exit:** webhook signature/replay/idempotency, refund/chargeback revocation, activation concurrency, key rotation, and offline grace tests pass against MySQL.
 
-## Phase 7 — Packaging/deployment
-Windows installer, optional Linux package, signed updates, deployment bundles, cPanel/Hostinger guides, rollback and support runbooks.
-**Exit:** install/upgrade/deploy/recovery tests pass.
+## Phase 7 — Packaging, signed updates & operations
+Signed Windows installer, optional Linux `.deb`/AppImage package, Ed25519-signed update manifests, deployment bundles (without unauthorized vendor loaders), cPanel/Hostinger guides, encrypted MySQL backup/restore drill verification, rollback, and support runbooks.
+**Exit:** install, upgrade, deploy, backup/restore, and recovery tests pass independently on target platforms.
 
-## Phase 8 — Hardening/ecosystem
-Independent security review, fuzzing, penetration test, further vendor adapters, ARM/Linux targets by demand and optional team/CI workflows.
+## Phase 8 — Hardening & ecosystem
+Independent third-party security review and penetration test, extended fuzzing, optional Tier-2 `wazero` Wasm third-party plugins (after dedicated security ADR), further vendor adapters after legal/CLI review, ARM64 Linux targets by demand, Wails v3 / Go 1.26 upgrade evaluation via ADR, and optional team/CI workflows.
 
 ## Priority
-Do not build a proprietary PHP Zend loader in early phases. First prove value through vendor adapters, code generation, compatibility checks, secure packaging and UX. A custom extension requires a separate feasibility study and security review.
+Do not build a proprietary PHP Zend loader in early phases. First prove value through official vendor adapters, code generation, compatibility checks, AI-policy/anti-nulling integrity, secure packaging, and calm desktop UX. A custom PHP Zend extension requires a separate feasibility study, ADR, and security review.

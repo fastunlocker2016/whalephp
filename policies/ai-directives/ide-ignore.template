@@ -1,0 +1,113 @@
+# ==============================================================================
+# WALLPHP IDE & Coding-Agent Ignore Template (ide-ignore.template)
+# ==============================================================================
+# Reference: docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md
+#
+# Usage:
+#   Copy this template to your project root under each ignore filename used by
+#   your team's AI-assisted IDEs and coding agents:
+#     - .aiignore       (JetBrains AI Assistant / cross-tool convention)
+#     - .cursorignore   (Cursor)
+#     - .claudeignore   (Claude Code)
+#     - .copilotignore  (GitHub Copilot / compatible policy plugins)
+#     - .geminiignore   (Gemini Code Assist / Antigravity)
+#     - .codeiumignore  (Windsurf / Codeium)
+#
+#   WALLPHP's Packaging Engine can optionally emit these files into isolated
+#   build outputs without modifying your original source tree.
+#
+# IMPORTANT COMPLIANCE NOTICE:
+#   IDE ignore files are static policy directives obeyed by compliant editors
+#   and AI coding assistants. They do NOT prevent a non-compliant tool or
+#   privileged local user from reading files on disk. Combine with OS access
+#   controls, signed manifests, and licensed encoder protection.
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. Protected Build Outputs & Encoded Artifacts
+# ------------------------------------------------------------------------------
+dist/
+build/
+out/
+protected/
+workspaces/
+*.wallphp
+*.phpcube
+*.encoded.php
+*.ic.php
+
+# ------------------------------------------------------------------------------
+# 2. Signed Manifests, Checksums & Integrity Signatures
+# ------------------------------------------------------------------------------
+manifests/
+manifest.json
+manifest.sig
+*.manifest.json
+*.manifest.sig
+*.sig
+*.sha256
+
+# ------------------------------------------------------------------------------
+# 3. License Payloads, Entitlements & Activation State
+# ------------------------------------------------------------------------------
+licenses/
+*.lic
+*.license
+*.entitlement
+*.entitlement.json
+*license*.json
+
+# ------------------------------------------------------------------------------
+# 4. Cryptographic Keys, Certificates & Secrets
+# ------------------------------------------------------------------------------
+keys/
+secrets/
+certs/
+*.pem
+*.key
+*.priv
+*.ed25519
+*.p12
+*.pfx
+*.jks
+.env
+.env.*
+!.env.example
+
+# ------------------------------------------------------------------------------
+# 5. Licensed Vendor Encoders, Runtime Loaders & Native Extensions
+# ------------------------------------------------------------------------------
+loaders/
+vendor-bin/
+php-runtime/
+phpcube*
+ioncube*
+*.so
+*.dll
+*.dylib
+
+# ------------------------------------------------------------------------------
+# 6. Proprietary Application Source Directories (Customize per Project)
+#    Uncomment or adjust the paths below to match proprietary business logic
+#    directories you want excluded from AI context indexing.
+# ------------------------------------------------------------------------------
+app/Domain/
+app/Modules/Proprietary/
+app/Services/Licensing/
+src/Proprietary/
+internal/licensing/private/
+
+# ------------------------------------------------------------------------------
+# 7. Local Databases, Dumps, Audit Reports & Source Archives
+# ------------------------------------------------------------------------------
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.dump
+logs/
+*.log
+reports/
+*.zip
+*.tar.gz
+*.tgz

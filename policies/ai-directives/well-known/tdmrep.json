@@ -1,0 +1,27 @@
+[
+  {
+    "location": "/api/*",
+    "tdm-reservation": 1,
+    "tdm-policy": "https://example.com/policies/ai-protection"
+  },
+  {
+    "location": "/dist/*",
+    "tdm-reservation": 1,
+    "tdm-policy": "https://example.com/policies/ai-protection"
+  },
+  {
+    "location": "/manifests/*",
+    "tdm-reservation": 1,
+    "tdm-policy": "https://example.com/policies/ai-protection"
+  },
+  {
+    "location": "/protected/*",
+    "tdm-reservation": 1,
+    "tdm-policy": "https://example.com/policies/ai-protection"
+  },
+  {
+    "location": "/*",
+    "tdm-reservation": 1,
+    "tdm-policy": "https://example.com/policies/ai-protection"
+  }
+]
