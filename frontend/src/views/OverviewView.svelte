@@ -64,6 +64,22 @@
       <button
         type="button"
         class="btn btn-secondary"
+        onclick={() => onNavigate('code-studio')}
+      >
+        <Icon name="code" size={14} />
+        <span>Code Studio</span>
+      </button>
+      <button
+        type="button"
+        class="btn btn-secondary"
+        onclick={() => onNavigate('protection')}
+      >
+        <Icon name="lock" size={14} />
+        <span>Protection Studio</span>
+      </button>
+      <button
+        type="button"
+        class="btn btn-secondary"
         onclick={() => onNavigate('inspect')}
       >
         <Icon name="scan" size={14} />

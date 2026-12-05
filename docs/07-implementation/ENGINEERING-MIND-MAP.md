@@ -19,23 +19,23 @@ flowchart LR
   ROOT --> D7["7. UX / UI & Design System"]
   ROOT --> D8["8. Infrastructure, PHP ABI & CI"]
 
-  D1 --> D1A["Code Studio (Laravel, Go, Rust · 10-20 Layers)"]
-  D1 --> D1B["Protection Studio (PHPcube & ionCube 15 Adapters)"]
+  D1 --> D1A["Phase 4 Code Studio (Laravel 13 ^13.0 · LSG-001..LSG-012 · Go · Rust)"]
+  D1 --> D1B["Phase 3 Protection Studio (WALLPHP-ENV-V1 · Hardened ZIP · PHPcube/ionCube CLI)"]
   D1 --> D1C["Runtime & Extension Manager (CLI vs Web/FPM · ABI Axes)"]
-  D1 --> D1D["Validation Lab (Ubuntu & Windows Evidence)"]
+  D1 --> D1D["Validation Lab (Live Protected Laravel · PHP 8.3-8.5 · Ubuntu/Win)"]
   D1 --> D1E["Owner Console (Customers, Licenses, Audits)"]
 
-  D2 --> D2A["Go 1.24 Modular Monolith (cmd/wallphp · internal/*)"]
+  D2 --> D2A["Go 1.24 Modular Monolith (cmd/wallphp · cmd/wallphp-cli 26-RPC · internal/*)"]
   D2 --> D2B["Wails v2 Desktop Shell (Ubuntu webkit2_41 · Win WebView2)"]
-  D2 --> D2C["Svelte 5 + TypeScript + Vite (Presentational UI Only)"]
+  D2 --> D2C["Svelte 5 + TypeScript + Vite (10 Views · Presentational UI Only)"]
   D2 --> D2D["Pure-Go SQLite (modernc.org/sqlite · Zero CGO)"]
-  D2 --> D2E["Safe Scanner & Archive Guard (Root Lock · No Symlinks · Caps)"]
-  D2 --> D2F["Job State Machine (queued/preflight/running/cancel)"]
+  D2 --> D2E["Safe Scanner & Hardened ZIP (internal/scanner · internal/archive)"]
+  D2 --> D2F["Codegen & Protection Core (internal/codegen · internal/protection · Job FSM)"]
 
   D3 --> D3A["Static AI Opt-Out Directives (IETF __usage_ai-training · Content-Usage)"]
   D3 --> D3B["Well-Known & IDE Policies (ai.txt · ai.json · tdmrep.json · .aiignore)"]
   D3 --> D3C["Anti-Nulling Integrity (Ed25519 manifest.sig · SHA-256)"]
-  D3 --> D3D["Static Tamper & RE-Surface Scan (AN-001..AN-006 · No Source Maps)"]
+  D3 --> D3D["Static Tamper & RE-Surface Scan (AN-001..AN-006 · LSG-009/LSG-012)"]
   D3 --> D3F["7-Layer Anti-RE Hardening (-trimpath -s -w · Server Keys · Debugger Preflight)"]
   D3 --> D3E["Honest Security Boundary (Raises Cost · Not Admin-Proof)"]
 
@@ -55,7 +55,7 @@ flowchart LR
   D6 --> D6C["Tier-2 Wasm Sandbox - Planned (Pure-Go wazero · Zero CGO)"]
   D6 --> D6D["Rejected: Go Native .so Plugins (No Windows · Unsandboxed)"]
 
-  D7 --> D7A["8 Desktop Views (Overview through Privacy & Settings)"]
+  D7 --> D7A["10 Desktop Views (Overview through Privacy & Settings · Alt+1..Alt+0)"]
   D7 --> D7B["Dual Neutral Themes (Slate/Charcoal Dark · Crisp Daylight)"]
   D7 --> D7C["Ocean-Teal Accent & Type (#0D9488/#14B8A6 · Inter · JetBrains Mono)"]
   D7 --> D7D["WCAG 2.1 AA & Keyboard-Only (Focus Rings · Reduced Motion · Zero Clichés)"]
@@ -63,7 +63,7 @@ flowchart LR
   D8 --> D8A["Independent OS CI Runners (Ubuntu 24.04 != Windows Evidence)"]
   D8 --> D8B["PHP ABI Matrix (ZEND_MODULE_API_NO · NTS/ZTS · libc)"]
   D8 --> D8C["Hosting Preflight (cPanel/WHM · Hostinger · Fail Blocked)"]
-  D8 --> D8D["Cloud Dev Setup & Gates (.agents/environment.json · SBOM · Fuzz)"]
+  D8 --> D8D["Cloud Dev Setup & Gates (.agents/environment.json · SBOM · 5 Go Security Fuzzers)"]
 ```
 
 ---
@@ -73,23 +73,30 @@ flowchart LR
 ```mermaid
 flowchart TD
   subgraph DESKTOP["Local Desktop Host (Untrusted Source to Isolated Output)"]
-    UI["Svelte 5 UI (Presentational Only)"]
-    CORE["Go 1.24 Application Core"]
+    UI["Svelte 5 UI (10 Views · Presentational Only)"]
+    CLI["CLI & Loopback 26-Method RPC (cmd/wallphp-cli)"]
+    CORE["Go 1.24 Application Core (internal/app)"]
     SQLITE[("Local SQLite (modernc.org/sqlite)")]
-    SCAN["Safe Scanner & Archive Guard"]
-    AIPOL["AI Policy & Anti-Nulling Verifier"]
+    SCAN["Safe Scanner & Hardened ZIP (internal/archive)"]
+    CODEGEN["Laravel 13 Codegen & Security Guard (LSG-001..LSG-012)"]
+    PROT["Protection Pipeline (DefaultLaravelPolicy · WALLPHP-ENV-V1)"]
+    AIPOL["AI Policy & Anti-Nulling Verifier (AN-001..AN-006)"]
     SKILLS["Tier-1 Signed Skill Host / Future wazero"]
     PHP["PHP Runtime Inspector (CLI vs Web/FPM)"]
     VEND["Licensed Vendor Adapters (PHPcube / ionCube)"]
     LIC["Offline/Online Ed25519 License Client"]
 
     UI --> CORE
+    CLI --> CORE
     CORE --> SQLITE
     CORE --> SCAN
+    CORE --> CODEGEN
+    CORE --> PROT
     CORE --> AIPOL
     CORE --> SKILLS
     CORE --> PHP
-    CORE --> VEND
+    PROT --> VEND
+    PROT --> SCAN
     CORE --> LIC
   end
 
@@ -118,7 +125,7 @@ flowchart LR
   ING --> PLAN["Dry-Run Plan & Laravel Exclusions"]
   PLAN --> PRE["PHP ABI & Vendor License Preflight"]
   PRE --> ISO["Fresh Isolated Workspace"]
-  ISO --> ENC["Official PHPcube / ionCube Adapter"]
+  ISO --> ENC["WALLPHP-ENV-V1 or Official PHPcube / ionCube Adapter"]
   ENC --> POL["Attach Static AI Opt-Out Pack"]
   POL --> SIGN["Ed25519 Manifest Sign (manifest.sig)"]
   SIGN --> AN["Anti-Nulling & SHA-256 Fail-Closed Verify"]
@@ -126,44 +133,85 @@ flowchart LR
   TEST --> PKG["Deployment Bundle & Evidence Report"]
 ```
 
+### 3.1 End-to-End Laravel 13 Generate -> Security Guard -> Protect -> Live Verify Sequence
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor DEV as Developer
+  participant CS as Code Studio UI
+  participant GEN as Laravel 13 Generator
+  participant GUARD as Security Guard (LSG-001..LSG-012)
+  participant PROT as Protection Pipeline
+  participant BOX as Isolated Sandbox
+  participant PHP as Live PHP 8.3/8.4/8.5
+
+  DEV->>CS: Configure Laravel 13 spec (^13.0, PHP ^8.3, mode, layer profile)
+  CS->>GEN: PlanLaravelGeneration and GenerateLaravelApp
+  GEN->>GEN: Preflight 13 Laravel extensions and scaffold (official_composer or blueprint)
+  GEN->>BOX: Write fresh isolated Laravel 13 workspace (zero real .env secrets)
+  GEN-->>CS: Return Scaffolded plan and file manifest (never 100% production-ready)
+
+  CS->>GUARD: AuditLaravelSecurity (read-only, symlink-safe)
+  GUARD->>BOX: Evaluate LSG-001..LSG-012 and AN-001..AN-006
+  GUARD-->>CS: Report triaged findings and Security-reviewed gate verdict
+
+  CS->>PROT: ExecuteProtection with DefaultLaravelPolicy() + WALLPHP-ENV-V1
+  PROT->>BOX: Copy readable boot/config/routes/views and exclude vendor, tests, .map
+  PROT->>BOX: Seal app/** with AES-256-GCM + Ed25519, emit public-key-only bootstrap and manifest.sig
+  PROT->>BOX: Verify zero proprietary plaintext in stubs and reopen-verify output ZIP
+
+  PROT->>PHP: Run native syntax/test gates (php -l, artisan test or smoke harness)
+  PHP-->>PROT: Return CLI pass evidence with WALLPHP_ENVELOPE_KEY
+  PROT->>PHP: Start loopback PHP server and probe protected routes
+  PHP-->>PROT: Return HTTP 200 verified response from decrypted business logic
+
+  PROT->>PHP: Execute 4 fail-closed tamper checks (ciphertext flip, wrong key, missing key, AAD swap)
+  PHP-->>PROT: Reject all 4/4 tamper vectors fail-closed (non-zero exit / RuntimeException)
+  PROT-->>CS: Emit SHA-256 verified evidence report (Deployment-validated for tested fingerprint)
+  CS-->>DEV: Present honest quality and protection boundary report
+```
+
 ---
 
 ## 4. Complete Hierarchical Engineering Mind Map
 
 ### 1. Product Pillars (`docs/00-product/PRODUCT-CHARTER.md`)
-- **Code Studio**
-  - Official Laravel installer/Composer skeleton + starter kits (never reimplemented)
-  - Idiomatic Go HTTP service templates (`cmd/`, `internal/`, SQL migrations, tests, `govulncheck`)
-  - Idiomatic Rust service templates (Axum, typed config/errors, `clippy -D warnings`, audit)
-  - 10–20 logical architectural layers (default 14-layer profile, no empty abstractions)
-  - Honest quality progression: `Scaffolded` -> `Buildable` -> `Tested` -> `Security-reviewed` -> `Deployment-validated` -> `Release candidate`
-- **Protection Studio**
-  - Licensed vendor adapters only: official PHPcube CLI & ionCube Encoder 15
-  - Input modes: single file, file list, manifest, directory, hardened ZIP archive
-  - Laravel-safe exclusions (preserve entrypoints, config, migrations, `vendor/`, assets)
-  - Preserves source read-only; writes strictly to fresh isolated output workspace
+- **Code Studio (Phase 4)**
+  - Dual-mode Laravel 13 (`^13.0`, PHP 8.3–8.5) scaffolding: allowlisted official Composer (`official_composer`) and deterministic zero-network offline blueprint (`blueprint`), with 13-extension PHP preflight (`ctype`, `curl`, `dom`, `fileinfo`, `filter`, `hash`, `mbstring`, `openssl`, `pcre`, `pdo`, `session`, `tokenizer`, `xml` plus `pdo_sqlite`/`sodium` for local tests and envelopes)
+  - Read-only **Laravel Security Guard (`LSG-001`–`LSG-012` + `AN-001`–`AN-006`)** auditing debug flags, hardcoded secrets/committed `.env`, mass assignment, raw SQL sinks, unescaped Blade output, dangerous PHP execution/deserialization sinks, `env()` misuse, wildcard CORS/CSRF, security headers/AI opt-out directives, stray `public/` entrypoints, Composer stability/lockfile hygiene, and symlink escapes
+  - Live Protected Laravel Lab executing end-to-end generate -> audit -> `WALLPHP-ENV-V1` seal -> live PHP 8.3/8.4/8.5 `artisan test` + HTTP 200 + 4/4 fail-closed anti-tamper checks inside an isolated sandbox
+  - Idiomatic Go HTTP service templates (`cmd/`, `internal/`, SQL migrations, tests, `govulncheck`) and Rust service templates (Axum, typed config/errors, `clippy -D warnings`, audit)
+  - 10–20 logical architectural layers (`minimal`, `standard`, default 14-layer `enterprise` profile; no empty abstractions)
+  - Honest quality progression: `Planned` -> `Scaffolded` -> `Buildable` -> `Tested` -> `Security-reviewed` -> `Deployment-validated` -> `Release candidate` (never automatically labeled 100% production-ready)
+- **Protection Studio (Phase 3)**
+  - Built-in portable `WALLPHP-ENV-V1` cryptographic envelope (NIST AES-256-GCM + RFC 8032 Ed25519 + path/product AAD + `sodium_memzero()` scrubbing) for confidentiality at rest, tamper verification, and live PHP validation — explicitly separated from native Zend bytecode compilation
+  - Licensed vendor adapters only for native Zend bytecode: official PHPcube CLI & ionCube Encoder 15 (`Vendor-stated` until customer-licensed exact-target test passes)
+  - Input modes: single file, file list, manifest, directory, hardened ZIP archive (`internal/archive`)
+  - Laravel-safe exclusions via `DefaultLaravelPolicy()` (preserve entrypoints, config, migrations, Blade templates, `vendor/`, assets; exclude `.git/`, `tests/`, `*.map`, logs/caches)
+  - Preserves source read-only; writes strictly to fresh isolated output workspace and reopen-verifies output ZIPs
 - **Runtime & Extension Manager**
   - Strict CLI vs Web/FPM SAPI separation (`Unknown / not inspected` when web SAPI unavailable)
   - Full PHP ABI axes: minor version, `ZEND_MODULE_API_NO`, arch, NTS/ZTS, debug/release, glibc/musl, Windows VC toolset
   - Read-only cPanel/WHM and Hostinger preflight; marks restricted shared hosts `Blocked`
 - **Validation Lab**
-  - Tests source before protection and protected artifacts against exact target loader/runtime
+  - Tests source before protection and protected artifacts against exact target loader/runtime (CLI, HTTP 200, and 4/4 fail-closed tamper checks)
   - Independent Ubuntu and Windows evidence records with commit SHA and artifact hashes
 - **Owner Console**
   - Customers, roles, products, plans, license lifecycle, device activations, key rotation, audits
 
 ### 2. Go / Wails / Svelte Desktop Core (`docs/01-architecture/SYSTEM-ARCHITECTURE.md`, `PHASE-1-IMPLEMENTATION-BLUEPRINT.md`)
 - **Runtime & Build**
-  - `Go 1.24` modular monolith (`cmd/wallphp`, inward dependency graph)
+  - `Go 1.24` modular monolith (`cmd/wallphp`, `cmd/wallphp-cli` with loopback-only 26-method HTTP RPC preview server, inward dependency graph across `internal/app`, `internal/scanner`, `internal/archive`, `internal/codegen`, `internal/protection`, `internal/aipolicy`, `internal/runtimephp`, `internal/vendoradapter`, `internal/licensing`, `internal/billing`, `internal/skills`, `internal/plugins`, `internal/report`)
   - `Wails v2` (`v2.17.x`): Ubuntu 24.04 `-tags webkit2_41` (`libgtk-3-dev` + `libwebkit2gtk-4.1-dev`), Windows `WebView2`; `Wails v3` (Go 1.26) tracked separately
-  - `Svelte 5` + `TypeScript` + `Vite` (presentational only; zero security logic in frontend)
+  - `Svelte 5` + `TypeScript` + `Vite` (10 views, presentational only; zero security logic in frontend)
 - **Persistence**
   - Local SQLite via pure-Go `modernc.org/sqlite` (zero CGO)
   - Embedded versioned migrations (`schema_migrations`, `projects`, `scan_profiles`, `jobs`, `job_events`, `reports`, `installed_skills`, `ai_policy_profiles`, `preferences`)
 - **Safety Primitives**
   - Root-confined scanner refusing symlinks and Windows reparse points
   - Resource caps: max files, per-file size, total bytes, directory depth, wall-clock timeout
-  - Hardened archive reader rejecting traversal (`../`), absolute/drive/UNC paths, duplicate/case-fold collisions, bombs, encrypted/nested traps
+  - Hardened archive engine (`internal/archive`) rejecting traversal (`../`), absolute/drive/UNC paths, duplicate/case-fold collisions, bombs, encrypted/nested traps, with reopen verification and `FuzzSafeArchiveExtract`
   - Persistent cancellable job state machine (`queued -> preflight -> running -> succeeded|failed|cancelled`)
   - Deterministic reports verified via SHA-256 digest before marking `succeeded`
 
@@ -176,9 +224,9 @@ flowchart LR
 - **Technical Anti-Nulling, Anti-Tamper & 7-Layer Anti-Reverse-Engineering Controls (`docs/09-research/REVERSE-ENGINEERING-THREATS.md`)**
   - Layer 1: Server-side crown-jewel isolation (`cmd/wallphp-api` / HSM / offline Ed25519 signing keys; desktop ships public keys only)
   - Layer 2: Hardened Go & frontend builds (`-trimpath -buildvcs=false -ldflags="-s -w"`, `build.sourcemap: false`, Authenticode & Ed25519 signed updates)
-  - Layer 3: Licensed native bytecode compilation via PHPcube V2 (`PHPCUBE\x02` AES-256 + HMAC-SHA256 + Ed25519, in-RAM `phpcube.so`, `ptrace`/`TracerPid`, `explicit_bzero`) & ionCube Encoder 15 (compiled bytecode, Dynamic/External Keys)
-  - Layer 4: Ed25519-signed build manifests (`manifest.sig`) + per-file SHA-256 fail-closed audit + static scanner (`AN-001`–`AN-006`: NUL bytes, obfuscated `eval`/`base64`, nulled markers, `runkit`/`uopz` hooks, missing AI directives, `.map` source maps & `phpinfo`/`xdebug` debug leaks)
-  - Layer 5: Runtime debugger & introspection preflight in `internal/runtimephp` flagging active `xdebug`, `vld`, `uopz`, `runkit*`, `spx`, `tideways`, `xhprof` modules
+  - Layer 3: Portable `WALLPHP-ENV-V1` AES-256-GCM + Ed25519 envelopes (confidentiality at rest + anti-tamper) and licensed native bytecode compilation via PHPcube V2 (`PHPCUBE\x02` AES-256 + HMAC-SHA256 + Ed25519, in-RAM `phpcube.so`, `ptrace`/`TracerPid`, `explicit_bzero`) & ionCube Encoder 15 (compiled bytecode, Dynamic/External Keys)
+  - Layer 4: Ed25519-signed build manifests (`manifest.sig`) + per-file SHA-256 fail-closed audit + static scanner (`AN-001`–`AN-006` integrated with Laravel Security Guard `LSG-009`/`LSG-012`: NUL bytes, obfuscated `eval`/`base64`, nulled markers, `runkit`/`uopz` hooks, missing AI directives, `.map` source maps & `phpinfo`/`xdebug` debug leaks)
+  - Layer 5: Runtime debugger & introspection preflight in `internal/runtimephp` and `WALLPHP_STRICT_RUNTIME=1` flagging/blocking active `xdebug`, `vld`, `uopz`, `runkit*`, `spx`, `tideways`, `xhprof` modules
   - Layer 6–7: Isolated build workspaces, zero-AI-egress desktop default, zero source in DB/logs, static AI directives, contractual EULA deterrence & rapid key rotation/revocation
 - **Mandatory Honesty Invariant**
   - Static directives apply to compliant AI systems; 7-layer technical hardening raises attack cost and detects tampering, while software executing locally on a privileged-admin host cannot be mathematically guaranteed impossible to reverse-engineer
@@ -221,12 +269,12 @@ flowchart LR
   - **Tier 2 (Phase 3+ ADR-backed):** Pure-Go `wazero` WebAssembly sandbox (zero CGO, cross-platform Ubuntu/Windows, zero default FS/network access, capability-mediated host calls)
 
 ### 7. UX / UI & Design System (`docs/01-DESIGN/UI-UX.md`, `DESIGN-SYSTEM.md`)
-- **8 Desktop Views:** Overview, Projects, Inspection & Dry-Run, AI Policy & Anti-Nulling, Skills & Plugins, Runtime & Engines, Billing & Licensing, Privacy & Settings
+- **10 Desktop Views (`Alt+1`–`Alt+0`):** Overview, Projects, Inspection & Dry-Run, Code Studio, Protection Studio, AI Policy & Anti-Nulling, Skills & Plugins, Runtime & Engines, Billing & Licensing, Privacy & Settings
 - **Visual System:** Slate/Charcoal Dark Neutral (`#0F1115` / `#161920`) + Crisp Daylight (`#F8FAFC` / `#FFFFFF`), restrained Ocean-Teal accent (`#0D9488` / `#14B8A6` + AA light text `#0F766E`), semantic-only status colors, locally bundled `Inter` + `JetBrains Mono`, 4/8px spacing grid, hairline `1px` borders
 - **Zero Visual Clichés:** No purple-on-dark, no neon glows, no pulsing badges, no gradient headlines, no grid/mesh backgrounds, no over-nested cards
 - **Accessibility & Honesty:** Full keyboard-only operation, `2px` `:focus-visible` rings, verified WCAG 2.1 AA contrast (`>= 4.5:1` text, `>= 3.0:1` UI controls), `prefers-reduced-motion`, 6 operational states, explicit destructive confirmations, canonical status badges (`Verified`, `Vendor-stated`, `Planned`, `Blocked`, `Unsupported`, `Unknown`)
 
 ### 8. Infrastructure, PHP Compatibility & CI (`docs/02-INFRASTRUCTURE/INFRASTRUCTURE.md`, `COMPATIBILITY-MATRIX.md`)
 - **Cloud & Local Developer Setup:** `.agents/environment.json` (idempotent non-interactive Ubuntu 24.04 bootstrap for Go 1.24, Node 22, `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`, `pkg-config`, module/npm prefetch)
-- **CI / Validation Matrix:** Separate Ubuntu 24.04 (`-tags webkit2_41`) and Windows x64 (`WebView2`) workflows; fuzzing, process failure tests, SBOM, `govulncheck`, secret scan, signed release manifests
+- **CI / Validation Matrix & 5 Go Security Fuzzers:** Separate Ubuntu 24.04 (`-tags webkit2_41`) and Windows x64 (`WebView2`) workflows; 5 native Go fuzz targets (`FuzzValidateRelativePath`, `FuzzSafeArchiveExtract`, `FuzzVerifyWebhookSignatures`, `FuzzScanForNullingIndicators`, `FuzzAuditLaravelSecurity`), process failure tests, SBOM, `govulncheck`, secret scan, signed release manifests
 - **Owner API Production Ops:** Single modular Go HTTPS service, MySQL 8.x, TLS, rate limiting, `Content-Usage` & `X-Robots-Tag` headers, HSM/offline signing keys, encrypted backups + restore verification, structured redacted logging

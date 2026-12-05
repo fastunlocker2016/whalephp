@@ -47,10 +47,12 @@ WALLPHP's UI must **never** include:
 │  Overview          │ Concise operational subtitle & scope note                    │
 │  Projects          ├──────────────────────────────────────────────────────────────┤
 │  Inspection        │                                                              │
-│                    │                                                              │
-│ Governance         │                   Primary Working Surface                    │
-│  AI Policy         │         (Tables, preflight checklists, policy editors,       │
-│  Skills & Plugins  │          bounded job progress, or deterministic reports)     │
+│  Code Studio       │                                                              │
+│  Protection Studio │                   Primary Working Surface                    │
+│                    │         (Generators, security audits, engine selector,       │
+│ Governance         │          Laravel-safe planners, or deterministic reports)    │
+│  AI Policy         │                                                              │
+│  Skills & Plugins  │                                                              │
 │                    │                                                              │
 │ Platform           │                                                              │
 │  Runtime & Engines │                                                              │
@@ -62,24 +64,50 @@ WALLPHP's UI must **never** include:
 └────────────────────┴──────────────────────────────────────────────────────────────┘
 ```
 
-### Primary Navigation (8 Views)
+### Primary Navigation (10 Views)
 
-| # | Nav Label | Route | Group | Primary Action |
-|---|---|---|---|---|
-| 1 | **Overview** | `/overview` | Core | `Add Project` |
-| 2 | **Projects** | `/projects` | Core | `Add Project` |
-| 3 | **Inspection & Dry-Run** | `/inspect` | Core | `Run Inspection` |
-| 4 | **AI Policy & Anti-Nulling** | `/ai-policy` | Governance | `Generate Policy Pack` |
-| 5 | **Skills & Plugins** | `/skills` | Governance | `Verify All Skills` |
-| 6 | **Runtime & Engines** | `/runtime` | Platform | `Inspect PHP Runtime` |
-| 7 | **Billing & Licensing** | `/billing` | Platform | `Manage Subscription` (external MoR portal) |
-| 8 | **Privacy & Settings** | `/settings` | System | `Save Settings` |
+| # | Shortcut | Nav Label | Route | Group | Primary Action |
+|---|---|---|---|---|---|
+| 1 | `Alt+1` | **Overview** | `/overview` | Core | `Add Project` |
+| 2 | `Alt+2` | **Projects** | `/projects` | Core | `Add Project` |
+| 3 | `Alt+3` | **Inspection & Dry-Run** | `/inspect` | Core | `Run Inspection` |
+| 4 | `Alt+4` | **Code Studio** | `/code-studio` | Core | `Plan / Generate Laravel 13` |
+| 5 | `Alt+5` | **Protection Studio** | `/protection` | Core | `Plan / Protect Workspace` |
+| 6 | `Alt+6` | **AI Policy & Anti-Nulling** | `/ai-policy` | Governance | `Generate Policy Pack` |
+| 7 | `Alt+7` | **Skills & Plugins** | `/skills` | Governance | `Verify All Skills` |
+| 8 | `Alt+8` | **Runtime & Engines** | `/runtime` | Platform | `Inspect PHP Runtime` |
+| 9 | `Alt+9` | **Billing & Licensing** | `/billing` | Platform | `Manage Subscription` (external MoR portal) |
+| 10 | `Alt+0` | **Privacy & Settings** | `/settings` | System | `Save Settings` |
 
 Navigation labels stay short, stable, and text-visible by default (icons support labels; icons are never the sole cue when expanded, and collapsed icons expose `aria-label` + tooltip).
 
+### 10-View Navigation & Keyboard Shortcut Architecture
+
+```mermaid
+flowchart LR
+  SHELL["WALLPHP Desktop Shell (Ctrl+B Rail · / Search · Esc Close)"] --> CORE["Core Group"]
+  SHELL --> GOV["Governance Group"]
+  SHELL --> PLAT["Platform Group"]
+  SHELL --> SYS["System Group"]
+
+  CORE --> V1["Alt+1: Overview (/overview)"]
+  CORE --> V2["Alt+2: Projects (/projects)"]
+  CORE --> V3["Alt+3: Inspection & Dry-Run (/inspect)"]
+  CORE --> V4["Alt+4: Code Studio (/code-studio)"]
+  CORE --> V5["Alt+5: Protection Studio (/protection)"]
+
+  GOV --> V6["Alt+6: AI Policy & Anti-Nulling (/ai-policy)"]
+  GOV --> V7["Alt+7: Skills & Plugins (/skills)"]
+
+  PLAT --> V8["Alt+8: Runtime & Engines (/runtime)"]
+  PLAT --> V9["Alt+9: Billing & Licensing (/billing)"]
+
+  SYS --> V10["Alt+0: Privacy & Settings (/settings)"]
+```
+
 ---
 
-## 3. Detailed Specifications for All 8 WALLPHP Desktop Views
+## 3. Detailed Specifications for All 10 WALLPHP Desktop Views
 
 ### View 1: Overview (`/overview`)
 **Goal:** Give the engineer an immediate, factual summary of workspace health without vanity dashboards.
@@ -105,7 +133,7 @@ Navigation labels stay short, stable, and text-visible by default (icons support
 - **Project Detail Sub-View (`/projects/:id`):**
   - **Summary Bar:** Source root path, Read-Only Source Lock badge, detected framework/constraints, Composer lockfile presence, last scan UTC timestamp.
   - **File Classification Tab:** Aggregated counts (`Protected Candidates`, `Intentionally Readable`, `Excluded by Profile`, `Warnings/Skipped`) with filterable file table (never loads tens of thousands of rows eagerly; paginated/virtualized with path filter and SHA-256 prefix).
-  - **Protection & Codegen Profiles Tab:** Configured target engine (`PHPcube`, `ionCube`, or `Dry-Run Only`), target PHP runtime, explicit output directory (must be outside source root), Laravel-safe exclusion preview (keeps `public/index.php`, `config/`, `database/migrations/`, `vendor/`, `composer.json` readable by default unless explicitly reviewed).
+  - **Protection & Codegen Profiles Tab:** Configured target engine (`WALLPHP-ENV-V1`, `PHPcube`, `ionCube`, or `Dry-Run Only`), target PHP runtime, explicit output directory (must be outside source root), Laravel-safe exclusion preview (keeps `public/index.php`, `config/`, `database/migrations/`, `vendor/`, `composer.json` readable by default unless explicitly reviewed).
   - **History & Reports Tab:** Chronological list of past inspections, dry-runs, and builds with status badge, report SHA-256 digest, and `Open Report` / `Export JSON` actions.
 - **Destructive Action Guardrail:** `Remove Reference` opens a confirmation dialog explicitly stating: *"Removes `<project-name>` from WALLPHP's local SQLite registry. Your source files at `<path>` will NOT be deleted or modified."*
 
@@ -115,7 +143,7 @@ Navigation labels stay short, stable, and text-visible by default (icons support
 **Goal:** Run bounded, read-only scans and produce deterministic dry-run action plans and SHA-256 verified reports without modifying source files.
 
 - **Guided 3-Step Horizontal Stepper (inline, non-modal):**
-  1. **Select Target & Scan Profile:** Choose registered project (or Phase 3+ single file / manifest / ZIP input when enabled) and select a bounded scan profile showing explicit resource caps:
+  1. **Select Target & Scan Profile:** Choose registered project (or single file / manifest / ZIP input) and select a bounded scan profile showing explicit resource caps:
      - Max file count (default `25,000`)
      - Max per-file bytes (default `10 MiB`)
      - Max aggregate bytes (default `512 MiB`)
@@ -130,7 +158,40 @@ Navigation labels stay short, stable, and text-visible by default (icons support
 
 ---
 
-### View 4: AI Policy & Anti-Nulling (`/ai-policy`)
+### View 4: Code Studio (`/code-studio`)
+**Goal:** Plan and generate official Laravel 13 (`^13.0`, PHP `^8.3` / 8.3–8.5) projects, execute read-only Laravel Security Guard audits (`LSG-001`–`LSG-012`), and run end-to-end live protected Laravel verification without ever auto-labeling output "100% production-ready".
+
+- **Mandatory Honesty Callout & Progressive Quality Ladder:**
+  - Persistent banner stating that generated code is a template output (not proof of correctness or 100% production readiness) and contrasting portable `WALLPHP-ENV-V1` envelopes against native customer-licensed Zend bytecode encoders.
+  - Inline 6-stage verification strip tracking the active Go-computed label (`Planned` -> `Scaffolded` -> `Buildable` -> `Tested` -> `Security-reviewed` -> `Deployment-validated`, with `Release candidate` requiring explicit human sign-off).
+- **Tab 1 — Laravel 13 Generator & Dry-Run Plan:**
+  - Validated specification inputs: App Name, Vendor Name, Package Slug, Domain Entity, PHP (`^8.3`) and Laravel (`^13.0`) constraints, Scaffold Mode (`blueprint` zero-network offline default vs `official_composer` allowlisted `composer create-project`), Layer Profile (`minimal`, `standard`, `enterprise` 14-layer), optional feature toggles (API, Auth Policies, Queues/Events, Static AI Directives, Nginx security headers), explicit fresh output directory, and optional project registration.
+  - Displays the **13-extension Laravel 13 PHP preflight** matrix (`ctype` through `xml`, plus `pdo_sqlite`/`sodium` extras) and a filterable dry-run file plan showing each file's layer, purpose, and proposed protection disposition (`Protected`, `Intentionally Readable`, `Excluded`).
+- **Tab 2 — Laravel Security Guard (`LSG-001`–`LSG-012`):**
+  - Read-only, symlink-safe project directory audit evaluating all 12 `LSG-001`–`LSG-012` Laravel rules and `AN-001`–`AN-006` anti-nulling indicators.
+  - Severity filter (`All`, `Error`, `Warning`, `Info`), rule-by-rule findings table with file path, line number, redacted snippet, remediation step, and explicit disclaimer that static checks cannot prove zero vulnerabilities.
+- **Tab 3 — Live Protected Laravel Lab:**
+  - One-click isolated sandbox run generating a Laravel 13 app, auditing it with Security Guard, protecting proprietary `app/**` code with `DefaultLaravelPolicy()` + `WALLPHP-ENV-V1`, verifying zero proprietary plaintext in sealed stubs, running live PHP CLI tests (`artisan test` / smoke harness) and loopback HTTP 200 checks, and reporting 4/4 fail-closed anti-tamper verdicts.
+
+---
+
+### View 5: Protection Studio (`/protection`)
+**Goal:** Plan Laravel-safe protection dispositions, execute protection into fresh isolated output workspaces (preserving source read-only), and inspect live PHP CLI/HTTP and anti-tamper evidence.
+
+- **Mandatory Honesty Banner:** Explains that `WALLPHP-ENV-V1` provides portable AES-256-GCM confidentiality at rest and Ed25519 tamper verification in userland PHP, whereas native in-RAM Zend bytecode compilation requires a customer-licensed PHPcube or ionCube Encoder 15 installation and ABI-matching loader.
+- **Accessible Engine Selector (Keyboard Arrow-Key Radio Group + Canonical Badges):**
+  - **WALLPHP Sealed Envelope (`WALLPHP-ENV-V1` · AES-256-GCM + Ed25519):** Badged `Verified` for tested live PHP CLI/HTTP targets; zero plaintext at rest with path/product AAD binding.
+  - **PHPcube V2 (Licensed CLI):** Badged `Vendor-stated` until exact customer-licensed target validation passes; delegates via argument arrays to allowlisted PHPcube CLI and requires ABI-matched `phpcube.so`.
+  - **ionCube Encoder 15 (Licensed CLI):** Badged `Vendor-stated` until exact customer-licensed target validation passes; invokes allowlisted Encoder 15 CLI with `--into` isolated output and requires Loader v15.x.
+- **Input & Laravel-Safe Disposition Planner:**
+  - Supports all 5 input modes (`single_file`, `file_list`, `manifest`, `directory`, `zip`), source path, fresh isolated output directory, optional reopen-verified ZIP bundle path, product ID, opt-in `Protect Routes` toggle (off by default under `DefaultLaravelPolicy()`), and optional static AI opt-out pack attachment.
+  - Filterable disposition table (`Protected`, `Intentionally Readable`, `Excluded`, `Generated`, `Runtime Dependency`) with path search, rationale column, and source tree SHA-256 digest.
+- **Live PHP CLI/HTTP & Anti-Tamper Evidence Inspector:**
+  - Displays executed PHP CLI version/fingerprint, CLI smoke status, loopback HTTP 200 status, zero-plaintext stub check, 4-vector fail-closed tamper verdicts (`tamper_ciphertext_flip`, `wrong_decryption_key`, `missing_runtime_key`, `cross_file_aad_swap`), output `manifest.json` + `manifest.sig` digests, and verified ZIP SHA-256.
+
+---
+
+### View 6: AI Policy & Anti-Nulling (`/ai-policy`)
 **Goal:** Configure standardized static AI opt-out directives and run fail-closed anti-nulling / tamper-integrity checks on manifests and build artifacts.
 
 - **Mandatory Honesty Callout (persistent inline info banner, non-dismissible on first visit):**
@@ -149,7 +210,7 @@ Navigation labels stay short, stable, and text-visible by default (icons support
 
 ---
 
-### View 5: Skills & Plugins (`/skills`)
+### View 7: Skills & Plugins (`/skills`)
 **Goal:** Inspect, verify, and manage Workspace Agent Skills (`.agents/skills/`) and WALLPHP Runtime Skill Packs with explicit deny-by-default capability visibility.
 
 - **Sub-Tabs:**
@@ -164,7 +225,7 @@ Navigation labels stay short, stable, and text-visible by default (icons support
 
 ---
 
-### View 6: Runtime & Engines (`/runtime`)
+### View 8: Runtime & Engines (`/runtime`)
 **Goal:** Inspect exact PHP ABI/SAPI fingerprints and licensed vendor encoder readiness without conflating CLI with Web/FPM or assuming compatibility.
 
 - **Section A — PHP Runtime Fingerprints:**
@@ -182,7 +243,7 @@ Navigation labels stay short, stable, and text-visible by default (icons support
 
 ---
 
-### View 7: Billing & Licensing (`/billing`)
+### View 9: Billing & Licensing (`/billing`)
 **Goal:** Provide clear, auditable visibility into WALLPHP licensing and Merchant-of-Record billing while maintaining PCI-DSS SAQ-A separation and zero payment card handling inside the desktop client.
 
 - **License Separation Banner:** Clearly distinguishes three separate licenses so users are never confused:
@@ -200,7 +261,7 @@ Navigation labels stay short, stable, and text-visible by default (icons support
 
 ---
 
-### View 8: Privacy & Settings (`/settings`)
+### View 10: Privacy & Settings (`/settings`)
 **Goal:** Give the user full control over local-first privacy boundaries, paths, appearance, diagnostics, and signed updates.
 
 - **Section 1 — Local-First Privacy Controls:**
@@ -234,7 +295,7 @@ Every view and async operation must implement all six operational states cleanly
 | **Success** | Inline persistent state change on the page plus optional brief auto-dismiss toast (`4s`, `role="status"`). Never hides critical output digests inside ephemeral toasts. |
 | **Warning / Partial** | Semantic amber banner/badge detailing exact skipped files, uninspected web SAPI, or `Vendor-stated` limits without silently claiming full success. |
 | **Blocked / Error** | Semantic red banner/badge (`role="alert"`) stating: (1) which stage failed, (2) known root cause (redacted of secrets/raw stack dumps), and (3) concrete remediation step. Preserves all user form inputs after validation failure. |
-| **Offline** | Persistent subtle `Offline` indicator in top bar. All local views (Projects, Inspection & Dry-Run, AI Policy, Skills verification, Local PHP CLI inspection) remain fully usable. Network-dependent actions (License refresh, MoR portal, update check) disable gracefully with clear explanation. |
+| **Offline** | Persistent subtle `Offline` indicator in top bar. All local views (Projects, Inspection & Dry-Run, Code Studio blueprint/audit, Protection Studio local sealing, AI Policy, Skills verification, Local PHP CLI inspection) remain fully usable. Network-dependent actions (official Composer download, License refresh, MoR portal, update check) disable gracefully with clear explanation. |
 
 ### Destructive Action Confirmation Rules
 A confirmation modal is mandatory ONLY for destructive or irreversible actions (never for routine info):
@@ -250,7 +311,7 @@ Every confirmation modal must name the exact target resource, default focus to `
 
 ## 5. Accessibility & Keyboard-First Requirements
 
-1. **Keyboard-only completion:** Every primary workflow—adding a project, inspecting PHP CLI, running a dry-run, verifying an Ed25519 manifest, toggling a skill, checking license status, and exporting diagnostics—must be completable with zero pointer input.
+1. **Keyboard-only completion:** Every primary workflow—adding a project, inspecting PHP CLI, running a dry-run, planning/generating a Laravel 13 workspace, running Laravel Security Guard, executing protection, verifying an Ed25519 manifest, toggling a skill, checking license status, and exporting diagnostics—must be completable with zero pointer input.
 2. **Skip link & landmarks:** Provide a visually hidden `Skip to main content` link as the first tab stop, plus semantic `<nav>`, `<header>`, `<main>`, and `<aside>` landmarks with unique `aria-label`s.
 3. **Focus visibility:** Every interactive control uses a `2px solid` focus ring offset by `2px` (`:focus-visible`) with `>= 3.0:1` contrast against adjacent surfaces. Focus must never be suppressed with `outline: none` without a replacement ring.
 4. **WCAG 2.1 AA Contrast:** Minimum `4.5:1` for normal text (`< 18pt`), `3.0:1` for large text (`>= 18pt` or `14pt` bold) and UI component borders/icons (SC 1.4.11). Exact verified pairs are defined in [Design System](DESIGN-SYSTEM.md).
@@ -262,7 +323,7 @@ Every confirmation modal must name the exact target resource, default focus to `
 
 | Shortcut | Action |
 |---|---|
-| `Alt+1` .. `Alt+8` | Switch directly between the 8 primary navigation views |
+| `Alt+1` .. `Alt+9`, `Alt+0` | Switch directly between the 10 primary navigation views (`Alt+1` Overview through `Alt+4` Code Studio, `Alt+5` Protection Studio, ..., `Alt+0` Privacy & Settings) |
 | `Ctrl+B` / `Cmd+B` | Toggle compact/expanded left navigation rail |
 | `/` (outside inputs) | Focus current view's search/filter input |
 | `Esc` | Close active inspector drawer, dropdown, or confirmation modal |
@@ -289,7 +350,7 @@ All views rendering runtime, vendor, platform, or roadmap capabilities must use 
 
 Before any UI phase passes review (see `.agents/rules/testing.md`):
 - [ ] First-time user completes Add Project -> PHP CLI Inspect -> Dry-Run Report without consulting external documentation or visiting Settings.
-- [ ] Full keyboard-only walkthrough passes across all 8 views with visible focus indicators and zero focus traps.
+- [ ] Full keyboard-only walkthrough passes across all 10 views with visible focus indicators and zero focus traps.
 - [ ] Automated contrast audit verifies WCAG 2.1 AA across both Dark Neutral and Crisp Daylight themes.
 - [ ] `prefers-reduced-motion` verified: zero animations/transitions when enabled.
 - [ ] All 6 operational states (Empty, Loading, Success, Warning, Blocked/Error, Offline) are tested via component tests.

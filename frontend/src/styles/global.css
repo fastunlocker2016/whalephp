@@ -374,7 +374,9 @@ textarea:focus:not(:focus-visible) {
 
 .view-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
   flex-shrink: 0;
 }
@@ -547,8 +549,15 @@ textarea:focus:not(:focus-visible) {
 }
 
 .btn:disabled {
-  opacity: 0.48;
+  opacity: 0.56;
   cursor: not-allowed;
+}
+
+.btn-primary:disabled {
+  opacity: 1;
+  background: var(--bg-surface-3);
+  color: var(--text-muted);
+  border-color: var(--border-default);
 }
 
 /* Badges (Static, non-pulsing, glyph + label + tint) */
@@ -1491,6 +1500,7 @@ textarea:focus:not(:focus-visible) {
 
   .view-actions {
     flex-wrap: wrap;
+    justify-content: flex-start;
   }
 
   .topbar-meta-hide-sm {

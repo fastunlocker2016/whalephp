@@ -174,15 +174,28 @@ func validateEnvelopeIdentifier(field, val string, maxLen int) (string, error) {
 	return trimmed, nil
 }
 
-// PreparePHPPlaintext strips an optional UTF-8 BOM, a single leading `<?php` open tag,
-// and an optional single trailing `?>` close tag so PHP 8.3 evaluates `declare(strict_types=1);`,
-// `namespace ...;`, `use ...;`, classes, functions, and `return ...;` cleanly.
+// PreparePHPPlaintext strips an optional UTF-8 BOM, an optional leading POSIX shebang line
+// (`#!...\n` or `#!...\r\n`), a single leading `<?php` open tag, and an optional single
+// trailing `?>` close tag so PHP 8.3 evaluates `declare(strict_types=1);`, `namespace ...;`,
+// `use ...;`, classes, functions, and `return ...;` cleanly.
 func PreparePHPPlaintext(source []byte) []byte {
-	src := make([]byte, len(source))
-	copy(src, source)
+	buf := make([]byte, len(source))
+	copy(buf, source)
+	defer clear(buf)
 
 	// Strip UTF-8 BOM if present.
-	src = bytes.TrimPrefix(src, []byte{0xEF, 0xBB, 0xBF})
+	src := bytes.TrimPrefix(buf, []byte{0xEF, 0xBB, 0xBF})
+
+	// Strip an optional leading POSIX shebang line (`#!` up to and including `\n` / `\r\n`)
+	// before checking for `<?php` so CLI scripts execute without leaking shebang bytes or
+	// breaking `declare(strict_types=1);`.
+	if bytes.HasPrefix(src, []byte("#!")) {
+		if nlIdx := bytes.IndexByte(src, '\n'); nlIdx >= 0 {
+			src = src[nlIdx+1:]
+		} else {
+			src = nil
+		}
+	}
 
 	// Inspect leading whitespace followed by `<?php`.
 	trimmedLeft := bytes.TrimLeft(src, " \t\r\n")
@@ -198,7 +211,6 @@ func PreparePHPPlaintext(source []byte) []byte {
 			body = stripSingleTrailingPHPCloseTag(body)
 			out := make([]byte, len(body))
 			copy(out, body)
-			clear(src)
 			return out
 		}
 	}
@@ -207,7 +219,6 @@ func PreparePHPPlaintext(source []byte) []byte {
 	out := make([]byte, 0, len(src)+2)
 	out = append(out, '?', '>')
 	out = append(out, src...)
-	clear(src)
 	return out
 }
 

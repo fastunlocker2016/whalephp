@@ -31,10 +31,38 @@
   let submitting = $state(false);
   let cancelling = $state(false);
   let error = $state<string | null>(null);
+  type ReportTab = 'json' | 'markdown';
+
+  const REPORT_TABS: ReadonlyArray<{ id: ReportTab; label: string }> = [
+    { id: 'json', label: 'report.json' },
+    { id: 'markdown', label: 'report.md' }
+  ];
+
   let activeJob = $state<JobRecord | null>(null);
-  let reportTab = $state<'json' | 'markdown'>('json');
+  let reportTab = $state<ReportTab>('json');
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+  function handleReportTabKeydown(event: KeyboardEvent, idx: number) {
+    let nextIdx = idx;
+    if (event.key === 'ArrowRight') {
+      nextIdx = (idx + 1) % REPORT_TABS.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIdx = (idx - 1 + REPORT_TABS.length) % REPORT_TABS.length;
+    } else if (event.key === 'Home') {
+      nextIdx = 0;
+    } else if (event.key === 'End') {
+      nextIdx = REPORT_TABS.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    reportTab = REPORT_TABS[nextIdx].id;
+    const target = document.getElementById(`inspect-report-tab-${REPORT_TABS[nextIdx].id}`);
+    if (target instanceof HTMLElement) {
+      target.focus();
+    }
+  }
 
   function stopPolling() {
     if (pollTimer) {
@@ -357,26 +385,28 @@
 
         <div>
           <div class="tablist" role="tablist" aria-label="Report output format">
-            <button
-              type="button"
-              role="tab"
-              class="tab-btn"
-              aria-selected={reportTab === 'json'}
-              onclick={() => (reportTab = 'json')}
-            >
-              report.json
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="tab-btn"
-              aria-selected={reportTab === 'markdown'}
-              onclick={() => (reportTab = 'markdown')}
-            >
-              report.md
-            </button>
+            {#each REPORT_TABS as tab, idx (tab.id)}
+              <button
+                id={`inspect-report-tab-${tab.id}`}
+                type="button"
+                role="tab"
+                class="tab-btn"
+                aria-selected={reportTab === tab.id}
+                aria-controls={`inspect-report-panel-${tab.id}`}
+                tabindex={reportTab === tab.id ? 0 : -1}
+                onclick={() => (reportTab = tab.id)}
+                onkeydown={(ev) => handleReportTabKeydown(ev, idx)}
+              >
+                {tab.label}
+              </button>
+            {/each}
           </div>
-          <div style="margin-top: 12px;">
+          <div
+            id={`inspect-report-panel-${reportTab}`}
+            role="tabpanel"
+            aria-labelledby={`inspect-report-tab-${reportTab}`}
+            style="margin-top: 12px;"
+          >
             {#if reportTab === 'json'}
               <CodePreview
                 filename="report.json"

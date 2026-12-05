@@ -276,8 +276,36 @@ func (p ProtectionPolicy) isProtectableExtension(relPath string) bool {
 
 func normalizePattern(raw string) string {
 	s := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
-	s = strings.TrimPrefix(s, "./")
-	s = strings.TrimPrefix(s, "/")
+	if s == "" {
+		return ""
+	}
+
+	// Collapse consecutive slashes in a single O(N) pass so redundant separators
+	// like "app//Services/*.php" normalize deterministically.
+	if strings.Contains(s, "//") {
+		var b strings.Builder
+		b.Grow(len(s))
+		prevSlash := false
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c == '/' {
+				if prevSlash {
+					continue
+				}
+				prevSlash = true
+			} else {
+				prevSlash = false
+			}
+			b.WriteByte(c)
+		}
+		s = b.String()
+	}
+
+	for strings.HasPrefix(s, "./") || strings.HasPrefix(s, "/") {
+		s = strings.TrimPrefix(s, "./")
+		s = strings.TrimPrefix(s, "/")
+	}
+	s = strings.TrimRight(s, "/")
 	return s
 }
 
