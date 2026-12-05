@@ -451,6 +451,12 @@ func (w *walkState) checkContext() error {
 		}
 		return err
 	}
+	if deadline, ok := w.ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		if w.callerCtx.Err() == nil {
+			w.markLimit("timeout", "", fmt.Sprintf("scan exceeded timeout (%s)", w.limits.Timeout))
+		}
+		return context.DeadlineExceeded
+	}
 	return nil
 }
 
