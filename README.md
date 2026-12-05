@@ -6,7 +6,7 @@
 
 WALLPHP is the proposed evolution of WHALE PHP PROTECT into a multi-language application generation, PHP protection orchestration, licensing, and deployment-validation platform.
 
-> **Status:** This is an architecture blueprint. It is not yet a production encoder, proprietary runtime loader, or guarantee of production-ready generated applications.
+> **Status:** This repository currently contains the architecture and implementation specifications. It is not yet a production encoder, proprietary runtime loader, or guarantee of production-ready generated applications.
 
 ## Product pillars
 
@@ -31,10 +31,6 @@ Code generation and source protection are separate pipelines. Generated Laravel,
 | Owner database | MySQL |
 | PHP protection | Official PHPcube / ionCube adapters |
 | Native PHP ABI work | C/C++ or Rust with narrow C ABI, only if justified |
-| Windows app | .exe |
-| Windows PHP extension | .dll |
-| Linux app | ELF executable |
-| Linux PHP extension | .so |
 
 Go executables are not PHP Zend extensions. A real PHP extension must match the exact PHP ABI, OS, architecture, thread-safety mode, compiler/runtime and libc combination.
 
@@ -50,6 +46,7 @@ Go executables are not PHP Zend extensions. A real PHP extension must match the 
 - [Compatibility matrix](docs/04-platforms/COMPATIBILITY-MATRIX.md)
 - [Threat model](docs/05-security/THREAT-MODEL.md)
 - [Test strategy](docs/06-testing/TEST-STRATEGY.md)
+- [Phase 1 implementation blueprint](docs/07-implementation/PHASE-1-IMPLEMENTATION-BLUEPRINT.md)
 - [Roadmap](docs/08-roadmap/ROADMAP.md)
 - [Antigravity instructions](AGENTS.md)
 
@@ -62,4 +59,6 @@ Go executables are not PHP Zend extensions. A real PHP extension must match the 
 - Never label generated code production-ready until it passes required gates.
 - Never store signing private keys in desktop clients or public repositories.
 
-This is a design-first plan. Implementation starts after name, architecture, UX, vendor rights, threat model and compatibility targets are reviewed.
+## Current delivery status
+
+The Phase 1 implementation blueprint is documented, but the desktop application, scanner, database and UI are not yet implemented. Roadmap items remain planned until code is merged and CI/test evidence exists.
