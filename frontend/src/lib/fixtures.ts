@@ -7,17 +7,28 @@ import type {
   ConsentPreferences,
   InspectionReport,
   JobRecord,
+  LivePHPValidationRequest,
+  LivePHPValidationResult,
   PHPRuntimeResponse,
   PluginsAndSkillsResponse,
   PrivacyPolicyResponse,
   ProjectRecord,
+  ProtectionExecuteRequest,
+  ProtectionExecuteResult,
+  ProtectionFilePlanDTO,
+  ProtectionPlanRequest,
+  ProtectionPlanResult,
   ScanProfile,
+  TamperTestResultDTO,
   VendorPreflightResponse,
   WorkspaceWarning
 } from './types';
 
 export const HONEST_LIMITS_NOTICE =
   'Static AI directives (robots.txt, /.well-known/ai.txt, ai.json, tdmrep.json, HTTP headers, IDE ignore packs) govern compliant AI crawlers, platforms, and coding agents. Technical integrity checks (Ed25519 manifests, SHA-256 verification) and licensed vendor encoders raise attack cost and detect tampering, but cannot physically stop a non-compliant actor or privileged host administrator with full control over execution hardware.';
+
+export const SEALED_ENVELOPE_HONESTY_NOTICE =
+  'WALLPHP-ENV-V1 uses NIST AES-256-GCM authenticated encryption (confidentiality at rest) and RFC 8032 Ed25519 signatures with canonical path/product AAD binding (anti-tamper and anti-nulling verification), enabling live PHP 8.3 execution testing. It does NOT provide native in-RAM Zend bytecode compilation bypassing PHP userland hooks; native Zend bytecode compilation requires an official customer-licensed PHPcube or ionCube Encoder 15 installation and exact ABI-matching runtime loader. Technical protection raises attack cost and detects tampering, but cannot stop a privileged host administrator controlling the OS, PHP runtime, or memory from inspecting execution. WALLPHP never promises 100% security or 100% compatibility.';
 
 export const NAMED_AI_CRAWLERS = [
   'GPTBot',
@@ -964,3 +975,282 @@ export function createPrivacyPolicyResponse(prefs: ConsentPreferences): PrivacyP
     preferences: { ...prefs }
   };
 }
+
+export function createLiveTamperMatrix(): TamperTestResultDTO[] {
+  return [
+    {
+      name: 'tamper_ciphertext_flip',
+      passed: true,
+      exitCode: 255,
+      errorOutput: 'WALLPHP envelope integrity error: Ed25519 envelope signature verification failed',
+      summary: '1-byte ciphertext flip rejected before AES-256-GCM decryption (Ed25519 signature check failed closed).'
+    },
+    {
+      name: 'wrong_decryption_key',
+      passed: true,
+      exitCode: 255,
+      errorOutput: 'WALLPHP envelope integrity error: AES-256-GCM decryption failed',
+      summary: 'Mismatched 32-byte AES-256 runtime key rejected by AEAD GCM authentication tag verification.'
+    },
+    {
+      name: 'missing_runtime_key',
+      passed: true,
+      exitCode: 255,
+      errorOutput: 'WALLPHP envelope integrity error: WALLPHP_ENVELOPE_KEY environment variable is missing',
+      summary: 'Unset WALLPHP_ENVELOPE_KEY fails closed with zero plaintext execution.'
+    },
+    {
+      name: 'cross_file_aad_swap',
+      passed: true,
+      exitCode: 255,
+      errorOutput: 'WALLPHP envelope integrity error: Envelope AAD path/product binding verification failed',
+      summary: 'Valid envelope transplanted from File A into File B rejected via canonical relative-path AAD mismatch.'
+    },
+    {
+      name: 'whole_file_copy_swap',
+      passed: true,
+      exitCode: 255,
+      errorOutput: 'WALLPHP envelope integrity error: Envelope AAD path/product binding verification failed',
+      summary: 'Whole-file copy substitution across sibling paths rejected via runtime __FILE__ path AAD check.'
+    }
+  ];
+}
+
+export function createProtectionPlan(req: ProtectionPlanRequest): ProtectionPlanResult {
+  const sourcePath = req.sourcePath.trim() || '/home/developer/projects/acme-laravel-commerce';
+  const productId = req.productId.trim() || 'wallphp-app';
+  const files: ProtectionFilePlanDTO[] =
+    req.inputMode === 'single_file'
+      ? [
+          {
+            relPath: sourcePath.split(/[\\/]/).pop() || 'PricingEngine.php',
+            disposition: 'protected',
+            sizeBytes: 4280,
+            sha256: '7c2e91f0a4b19d2038f541c6b7e90a1234567890abcdef1234567890abcdef12',
+            reason: 'Single-file protection target selected for envelope or licensed CLI encoding'
+          }
+        ]
+      : [
+          {
+            relPath: 'app/Domain/LicensePolicy.php',
+            disposition: 'protected',
+            sizeBytes: 2140,
+            sha256: '3a81d4c90e227b1048f6c2e39a40182b71d5c6e4f8a2b3c4d5e6f708192a3b4c',
+            reason: 'First-party proprietary PHP domain logic under app/**'
+          },
+          {
+            relPath: 'app/Services/PricingEngine.php',
+            disposition: 'protected',
+            sizeBytes: 3690,
+            sha256: '7c2e91f0a4b19d2038f541c6b7e90a1234567890abcdef1234567890abcdef12',
+            reason: 'First-party proprietary PHP service under app/**'
+          },
+          {
+            relPath: 'routes/web.php',
+            disposition: req.protectRoutes ? 'protected' : 'intentionally_readable',
+            sizeBytes: 1180,
+            sha256: '91b4c2e0f7a8193d5462b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8',
+            reason: req.protectRoutes
+              ? 'Protected because protectRoutes policy option is enabled'
+              : 'Kept readable by Laravel-safe default policy (routes/**)'
+          },
+          {
+            relPath: 'public/index.php',
+            disposition: 'intentionally_readable',
+            sizeBytes: 1712,
+            sha256: 'b510fe22c91a44d7e80f3c2b1a9d8e7f605142332415069788796a5b4c3d2e1f',
+            reason: 'Framework HTTP/CLI entrypoint kept readable by Laravel-safe default policy'
+          },
+          {
+            relPath: 'config/app.php',
+            disposition: 'intentionally_readable',
+            sizeBytes: 940,
+            sha256: '88d21a4b7c0e59f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70819',
+            reason: 'Deployment configuration kept readable for environment overrides'
+          },
+          {
+            relPath: 'composer.json',
+            disposition: 'intentionally_readable',
+            sizeBytes: 612,
+            sha256: '41e9a8b7c6d5e4f302192837465564738291a0b1c2d3e4f5061728394a5b6c7d',
+            reason: 'Composer package metadata kept readable'
+          },
+          {
+            relPath: 'vendor/autoload.php',
+            disposition: 'excluded',
+            sizeBytes: 1520,
+            sha256: '52f0b9c8d7e6f504132231405968778695a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0',
+            reason: 'Third-party vendor/** directory excluded by default'
+          },
+          {
+            relPath: 'tests/PricingTest.php',
+            disposition: 'excluded',
+            sizeBytes: 1890,
+            sha256: '63a1c0d9e8f706152433425160798897a6b5c4d3e2f10a9b8c7d6e5f4a3b2c1d',
+            reason: 'Test suite tests/** excluded from release artifact'
+          }
+        ];
+
+  const protectedCount = files.filter((f) => f.disposition === 'protected').length;
+  const readableCount = files.filter((f) => f.disposition === 'intentionally_readable').length;
+  const excludedCount = files.filter((f) => f.disposition === 'excluded').length;
+
+  const warnings = [
+    'Web/FPM SAPI: Unknown / not inspected from desktop CLI; confirm target hosting PHP API and loader before deployment.'
+  ];
+  if (req.engine === 'phpcube') {
+    warnings.push(
+      'PHPcube V2 requires an official customer-licensed CLI binary/script and exact ABI-matching phpcube.so on the target host (Vendor-stated).'
+    );
+  } else if (req.engine === 'ioncube') {
+    warnings.push(
+      'ionCube Encoder 15 requires an official commercial encoder CLI and matching ionCube Loader v15.x on the target host (Vendor-stated).'
+    );
+  }
+
+  return {
+    sourcePath,
+    inputMode: req.inputMode,
+    engine: req.engine,
+    productId,
+    sourceTreeDigestSha256: '3e81bc44d019f7a61280c5b9e442f0186a7b3d29c4e15f80a2d9c6b411e0a5d2',
+    protectedCount,
+    readableCount,
+    excludedCount,
+    files,
+    warnings,
+    honestyNotice: SEALED_ENVELOPE_HONESTY_NOTICE
+  };
+}
+
+export function createLivePHPValidationResult(req: LivePHPValidationRequest): LivePHPValidationResult {
+  const product = req.productId.trim() || 'wallphp-live-demo';
+  const payload = JSON.stringify({
+    product,
+    total_cents: 19800,
+    tier: 'enterprise',
+    verified: true
+  });
+  return {
+    executed: true,
+    skippedReason: '',
+    hostOs: 'linux',
+    hostArch: 'amd64',
+    phpVersion: '8.3.6',
+    threadSafety: 'NTS',
+    webSapiStatus: 'Unknown',
+    zeroPlaintextPass: true,
+    cliSuccess: true,
+    cliExitCode: 0,
+    cliOutput: payload,
+    cliDurationMs: 42,
+    httpTested: req.runHttpTest,
+    httpSuccess: req.runHttpTest,
+    httpStatus: req.runHttpTest ? 200 : 0,
+    httpOutput: req.runHttpTest ? payload : '',
+    httpDurationMs: req.runHttpTest ? 54 : 0,
+    tamperTests: createLiveTamperMatrix(),
+    allPassed: true
+  };
+}
+
+export function createProtectionExecuteResult(req: ProtectionExecuteRequest): ProtectionExecuteResult {
+  const plan = createProtectionPlan({
+    sourcePath: req.sourcePath,
+    inputMode: req.inputMode,
+    engine: req.engine,
+    productId: req.productId,
+    protectRoutes: req.protectRoutes
+  });
+
+  const extraFiles: ProtectionFilePlanDTO[] = [
+    {
+      relPath: 'wallphp_runtime_bootstrap.php',
+      disposition: 'runtime_dependency',
+      sizeBytes: 5840,
+      sha256: 'c4e2910a8b7d6f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6',
+      reason: 'Generated WALLPHP-ENV-V1 Ed25519 + AES-256-GCM runtime verifier (embeds public key only)'
+    }
+  ];
+
+  if (req.attachAiDirectives) {
+    extraFiles.push(
+      {
+        relPath: 'robots.txt',
+        disposition: 'generated',
+        sizeBytes: 980,
+        sha256: 'e14b90c2a7d10987654321fedcba0987654321fedcba0987654321fedcba0987',
+        reason: 'Static AI opt-out directive (IETF __usage_ai-training + 15 crawlers)'
+      },
+      {
+        relPath: '.well-known/ai.txt',
+        disposition: 'generated',
+        sizeBytes: 312,
+        sha256: '5c81fa20e4b91234567890abcdef1234567890abcdef1234567890abcdef1234',
+        reason: 'Static AI opt-out declaration (draft-car-ai-txt-wellknown-00)'
+      },
+      {
+        relPath: '.aiignore',
+        disposition: 'generated',
+        sizeBytes: 540,
+        sha256: '4f18ac93d0e6abcdef0123456789abcdef0123456789abcdef0123456789abcd',
+        reason: 'Static IDE and coding-agent ignore pack'
+      }
+    );
+  }
+
+  const allFiles = [...plan.files, ...extraFiles];
+  const hasZip = Boolean(req.zipOutputPath.trim());
+  const liveValidation = req.runLiveTest
+    ? createLivePHPValidationResult({
+        outputDir: req.outputDir,
+        entryRelPath: req.liveEntryRelPath || 'public/index.php',
+        phpBinaryPath: req.phpBinaryPath || '/usr/bin/php',
+        runHttpTest: req.runHttpTest,
+        productId: plan.productId
+      })
+    : undefined;
+
+  return {
+    engine: req.engine,
+    productId: plan.productId,
+    outputDir: req.outputDir.trim() || '/home/developer/.wallphp/builds/acme-protected',
+    zipOutputPath: req.zipOutputPath.trim(),
+    zipVerified: hasZip,
+    zipSha256: hasZip ? 'a7c1f908b2e3d4c5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9' : '',
+    sourceUnchanged: true,
+    sourceTreeDigestSha256: plan.sourceTreeDigestSha256,
+    protectedCount: plan.protectedCount,
+    readableCount: plan.readableCount,
+    excludedCount: plan.excludedCount,
+    generatedCount: extraFiles.length,
+    manifestVerified: true,
+    manifestKeyId: 'wallphp-ephemeral-ed25519',
+    antiNullErrorCount: 0,
+    aiDirectivesAttached: req.attachAiDirectives,
+    files: allFiles,
+    warnings: plan.warnings,
+    honestyNotice: SEALED_ENVELOPE_HONESTY_NOTICE,
+    liveValidation
+  };
+}
+
+export function createLiveProtectionDemoResult(): ProtectionExecuteResult {
+  return createProtectionExecuteResult({
+    sourcePath: '/tmp/wallphp-live-demo-src',
+    outputDir: '/tmp/wallphp-live-demo-out',
+    zipOutputPath: '/tmp/wallphp-live-demo.zip',
+    inputMode: 'directory',
+    engine: 'sealed-envelope',
+    productId: 'wallphp-live-demo',
+    protectRoutes: false,
+    attachAiDirectives: true,
+    runLiveTest: true,
+    liveEntryRelPath: 'public/index.php',
+    runHttpTest: true,
+    phpBinaryPath: '/usr/bin/php',
+    encoderBinaryPath: '',
+    licenseFilePath: ''
+  });
+}
+

@@ -47,11 +47,12 @@ jobs:
       - name: Run Go tests with race detector
         run: go test -race -count=1 ./...
 
-      - name: Run security fuzz smoke tests (scanner, aipolicy, billing)
+      - name: Run security fuzz smoke tests (scanner, aipolicy, billing, archive)
         run: |
           go test -fuzz=FuzzValidateRelativePath -fuzztime=5s ./internal/scanner
           go test -fuzz=FuzzScanForNullingIndicators -fuzztime=5s ./internal/aipolicy
           go test -fuzz=FuzzVerifyWebhookSignatures -fuzztime=5s ./internal/billing
+          go test -fuzz=FuzzSafeArchiveExtract -fuzztime=5s ./internal/archive
 
       - name: Build hardened wallphp-cli and wallphp-api (Ubuntu)
         run: |

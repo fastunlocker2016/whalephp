@@ -16,6 +16,7 @@ fuzz:
 	go test -fuzz=Fuzz -fuzztime=5s ./internal/scanner
 	go test -fuzz=Fuzz -fuzztime=5s ./internal/aipolicy
 	go test -fuzz=Fuzz -fuzztime=5s ./internal/billing
+	go test -fuzz=FuzzSafeArchiveExtract -fuzztime=5s ./internal/archive
 
 HARDEN_FLAGS := -trimpath -buildvcs=false -ldflags="-s -w"
 

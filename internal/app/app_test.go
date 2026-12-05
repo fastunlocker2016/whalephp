@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fastunlocker2016/whalephp/internal/aipolicy"
+	"github.com/fastunlocker2016/whalephp/internal/archive"
 	"github.com/fastunlocker2016/whalephp/internal/clock"
 	"github.com/fastunlocker2016/whalephp/internal/config"
 	"github.com/fastunlocker2016/whalephp/internal/jobs"
@@ -674,4 +676,505 @@ func TestDesktopAppSecurityInvariantsAndJSONContract(t *testing.T) {
 			t.Fatalf("OverviewResponse JSON missing expected camelCase key %q", k)
 		}
 	}
+}
+
+func hostHasPHPWithCrypto(t *testing.T) bool {
+	t.Helper()
+	phpPath, err := exec.LookPath("php")
+	if err != nil {
+		return false
+	}
+	out, err := exec.Command(phpPath, "-m").Output()
+	if err != nil {
+		return false
+	}
+	lower := strings.ToLower(string(out))
+	return strings.Contains(lower, "openssl") && strings.Contains(lower, "sodium")
+}
+
+func createRunnableLaravelFixture(t *testing.T) (string, map[string]string) {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"composer.json": `{"name":"acme/live-app","require":{"php":"^8.3","laravel/framework":"^11.0"}}`,
+		"config/app.php": `<?php
+return ['name' => 'Acme Live', 'rate' => 15];
+`,
+		"vendor/autoload.php": "<?php\n// excluded vendor stub\n",
+		"app/Domain/PolicyGate.php": `<?php
+namespace Acme\Domain;
+final class PolicyGate {
+    public const SECRET_GATE_TOKEN = 'ACME_SECRET_GATE_POLICY_TOKEN';
+    public function allow(int $seats): bool { return $seats > 0 && $seats <= 10; }
+}
+`,
+		"app/Services/QuoteCalc.php": `<?php
+namespace Acme\Services;
+final class QuoteCalc {
+    public const SECRET_CALC_TOKEN = 'ACME_SECRET_CALC_FORMULA_TOKEN';
+    public function total(int $units, int $rate): int { return $units * $rate; }
+}
+`,
+		"public/index.php": `<?php
+if (file_exists(__DIR__ . '/../vendor/autoload.php')) {
+    require_once __DIR__ . '/../vendor/autoload.php';
+}
+$cfg = require __DIR__ . '/../config/app.php';
+require_once __DIR__ . '/../app/Domain/PolicyGate.php';
+require_once __DIR__ . '/../app/Services/QuoteCalc.php';
+$gate = new \Acme\Domain\PolicyGate();
+$calc = new \Acme\Services\QuoteCalc();
+echo json_encode([
+    'app' => $cfg['name'],
+    'allowed' => $gate->allow(4),
+    'total' => $calc->total(4, (int) $cfg['rate']),
+]);
+`,
+	}
+	hashes := make(map[string]string, len(files))
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+		sum := sha256.Sum256([]byte(content))
+		hashes[rel] = hex.EncodeToString(sum[:])
+	}
+	return dir, hashes
+}
+
+func TestDesktopAppPlanProtectionAndExecuteEndToEnd(t *testing.T) {
+	desktop, dataDir := newTestDesktopApp(t)
+	srcDir, origHashes := createRunnableLaravelFixture(t)
+
+	// 1. Negative PlanProtection checks
+	if _, err := desktop.PlanProtection(ProtectionPlanRequest{SourcePath: ""}); err == nil {
+		t.Fatalf("expected error on empty sourcePath")
+	}
+	if _, err := desktop.PlanProtection(ProtectionPlanRequest{SourcePath: filepath.Join(srcDir, "..", "escape")}); err == nil {
+		t.Fatalf("expected error on traversal sourcePath")
+	}
+	if _, err := desktop.PlanProtection(ProtectionPlanRequest{SourcePath: srcDir, InputMode: "ftp"}); err == nil {
+		t.Fatalf("expected error on unsupported inputMode")
+	}
+	if _, err := desktop.PlanProtection(ProtectionPlanRequest{SourcePath: srcDir, Engine: "custom-xor"}); err == nil {
+		t.Fatalf("expected error on unsupported engine")
+	}
+
+	// 2. Valid read-only PlanProtection
+	plan, err := desktop.PlanProtection(ProtectionPlanRequest{
+		SourcePath:    srcDir,
+		InputMode:     "directory",
+		Engine:        "sealed-envelope",
+		ProductID:     "acme-live-app",
+		ProtectRoutes: false,
+	})
+	if err != nil {
+		t.Fatalf("PlanProtection: %v", err)
+	}
+	if plan.ProtectedCount != 2 || plan.ReadableCount < 3 || plan.ExcludedCount < 1 {
+		t.Fatalf("unexpected plan counts: protected=%d readable=%d excluded=%d", plan.ProtectedCount, plan.ReadableCount, plan.ExcludedCount)
+	}
+	if plan.SourceTreeDigestSHA256 == "" || plan.HonestyNotice == "" {
+		t.Fatalf("expected digest and honesty notice in plan: %+v", plan)
+	}
+	if plan.Files == nil || plan.Warnings == nil {
+		t.Fatalf("expected non-nil slices in ProtectionPlanResult")
+	}
+	planRaw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatalf("marshal plan: %v", err)
+	}
+	if strings.Contains(string(planRaw), `"files":null`) || strings.Contains(string(planRaw), `"warnings":null`) {
+		t.Fatalf("ProtectionPlanResult marshaled null slice: %s", string(planRaw))
+	}
+	assertFilesUnchanged(t, srcDir, origHashes)
+
+	// 3. Negative ExecuteProtection checks
+	if _, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
+		SourcePath: srcDir,
+		OutputDir:  filepath.Join(srcDir, "nested-out"),
+		Engine:     "sealed-envelope",
+		ProductID:  "acme-live-app",
+	}); err == nil {
+		t.Fatalf("expected ExecuteProtection to reject overlapping OutputDir inside SourcePath")
+	}
+	if _, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
+		SourcePath:    srcDir,
+		OutputDir:     filepath.Join(dataDir, "bad-php-out"),
+		Engine:        "sealed-envelope",
+		ProductID:     "acme-live-app",
+		RunLiveTest:   true,
+		PHPBinaryPath: "php; whoami",
+	}); err == nil {
+		t.Fatalf("expected ExecuteProtection to reject shell metacharacters in PHPBinaryPath")
+	}
+	if _, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
+		SourcePath: srcDir,
+		OutputDir:  filepath.Join(dataDir, "vendor-missing"),
+		Engine:     "phpcube",
+		ProductID:  "acme-live-app",
+	}); err == nil {
+		t.Fatalf("expected ExecuteProtection for phpcube without licensed binary to fail closed")
+	}
+
+	// 4. Valid ExecuteProtection with sealed-envelope + AI directives + verified ZIP + live PHP validation
+	outDir := filepath.Join(dataDir, "protected-out")
+	zipPath := filepath.Join(dataDir, "protected-out.zip")
+	hasPHP := hostHasPHPWithCrypto(t)
+
+	execRes, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
+		SourcePath:         srcDir,
+		OutputDir:          outDir,
+		ZipOutputPath:      zipPath,
+		InputMode:          "directory",
+		Engine:             "sealed-envelope",
+		ProductID:          "acme-live-app",
+		ProtectRoutes:      false,
+		AttachAIDirectives: true,
+		RunLiveTest:        hasPHP,
+		LiveEntryRelPath:   "public/index.php",
+		RunHTTPTest:        hasPHP,
+		PHPBinaryPath:      "php",
+	})
+	if err != nil {
+		t.Fatalf("ExecuteProtection: %v", err)
+	}
+	if !execRes.SourceUnchanged || !execRes.ManifestVerified || !execRes.ZipVerified || execRes.ZipSHA256 == "" {
+		t.Fatalf("unexpected ExecuteProtection verification flags: %+v", execRes)
+	}
+	if execRes.ProtectedCount != 2 || execRes.AntiNullErrorCount != 0 || !execRes.AIDirectivesAttached || execRes.GeneratedCount < 2 {
+		t.Fatalf("unexpected ExecuteProtection counts: %+v", execRes)
+	}
+	if execRes.Files == nil || execRes.Warnings == nil {
+		t.Fatalf("expected non-nil slices in ProtectionExecuteResult")
+	}
+	assertFilesUnchanged(t, srcDir, origHashes)
+
+	// Confirm zero plaintext secret tokens in protected files on disk
+	sealedGate, err := os.ReadFile(filepath.Join(outDir, "app", "Domain", "PolicyGate.php"))
+	if err != nil {
+		t.Fatalf("read sealed PolicyGate.php: %v", err)
+	}
+	if strings.Contains(string(sealedGate), "ACME_SECRET_GATE_POLICY_TOKEN") {
+		t.Fatalf("plaintext business logic leaked into sealed PolicyGate.php")
+	}
+
+	// Confirm marshaled JSON contains expected camelCase keys and zero null slices
+	execRaw, err := json.Marshal(execRes)
+	if err != nil {
+		t.Fatalf("marshal ProtectionExecuteResult: %v", err)
+	}
+	if strings.Contains(string(execRaw), `"files":null`) || strings.Contains(string(execRaw), `"warnings":null`) || strings.Contains(string(execRaw), `"tamperTests":null`) {
+		t.Fatalf("ProtectionExecuteResult marshaled null slice: %s", string(execRaw))
+	}
+
+	// Confirm live PHP validation results if host PHP with openssl+sodium is present
+	if hasPHP {
+		if execRes.LiveValidation == nil || !execRes.LiveValidation.Executed || !execRes.LiveValidation.AllPassed {
+			t.Fatalf("expected live PHP validation to execute and pass, got: %+v", execRes.LiveValidation)
+		}
+		if !execRes.LiveValidation.CLISuccess || !execRes.LiveValidation.HTTPSuccess || execRes.LiveValidation.HTTPStatus != 200 {
+			t.Fatalf("expected CLI and HTTP 200 success: %+v", execRes.LiveValidation)
+		}
+		if execRes.LiveValidation.WebSAPIStatus != "Unknown" {
+			t.Fatalf("WebSAPIStatus must remain Unknown, got %q", execRes.LiveValidation.WebSAPIStatus)
+		}
+		if len(execRes.LiveValidation.TamperTests) != 4 {
+			t.Fatalf("expected 4 tamper tests, got %d", len(execRes.LiveValidation.TamperTests))
+		}
+		for _, tt := range execRes.LiveValidation.TamperTests {
+			if !tt.Passed {
+				t.Fatalf("tamper test %q failed: %+v", tt.Name, tt)
+			}
+		}
+
+		// 5. RunLivePHPValidation against cached outputDir in same session
+		reval, err := desktop.RunLivePHPValidation(LivePHPValidationRequest{
+			OutputDir:     outDir,
+			EntryRelPath:  "public/index.php",
+			PHPBinaryPath: "php",
+			RunHTTPTest:   true,
+			ProductID:     "acme-live-app",
+		})
+		if err != nil {
+			t.Fatalf("RunLivePHPValidation cached: %v", err)
+		}
+		if !reval.Executed || !reval.AllPassed || len(reval.TamperTests) != 4 {
+			t.Fatalf("expected cached RunLivePHPValidation to pass, got %+v", reval)
+		}
+	}
+
+	// 6. RunLivePHPValidation against an uncached directory MUST return actionable Executed=false without fabricating pass!
+	uncachedDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(uncachedDir, "index.php"), []byte("<?php echo 'x';\n"), 0o644); err != nil {
+		t.Fatalf("write uncached index.php: %v", err)
+	}
+	uncachedRes, err := desktop.RunLivePHPValidation(LivePHPValidationRequest{
+		OutputDir:     uncachedDir,
+		EntryRelPath:  "index.php",
+		PHPBinaryPath: "php",
+		RunHTTPTest:   false,
+	})
+	if err != nil {
+		t.Fatalf("RunLivePHPValidation uncached returned unexpected error: %v", err)
+	}
+	if uncachedRes.Executed || uncachedRes.AllPassed || uncachedRes.SkippedReason == "" || uncachedRes.TamperTests == nil {
+		t.Fatalf("expected honest Executed=false skipped result for uncached dir, got %+v", uncachedRes)
+	}
+}
+
+func TestDesktopAppExecuteProtectionZIPToZIP(t *testing.T) {
+	desktop, dataDir := newTestDesktopApp(t)
+	srcDir, _ := createRunnableLaravelFixture(t)
+
+	// Build a real verified input ZIP archive
+	inputZIP := filepath.Join(dataDir, "source-input.zip")
+	pkgRes, err := archive.CreateAndVerifyZIP(context.Background(), srcDir, inputZIP, archive.DefaultLimits())
+	if err != nil || !pkgRes.Verified {
+		t.Fatalf("CreateAndVerifyZIP input: res=%+v err=%v", pkgRes, err)
+	}
+
+	// PlanProtection in zip mode
+	zipPlan, err := desktop.PlanProtection(ProtectionPlanRequest{
+		SourcePath: inputZIP,
+		InputMode:  "zip",
+		Engine:     "sealed-envelope",
+		ProductID:  "acme-zip-product",
+	})
+	if err != nil {
+		t.Fatalf("PlanProtection zip: %v", err)
+	}
+	if zipPlan.ProtectedCount != 2 || zipPlan.InputMode != "zip" {
+		t.Fatalf("unexpected zip plan: %+v", zipPlan)
+	}
+
+	// ExecuteProtection ZIP -> isolated dir + verified ZIP output
+	outDir := filepath.Join(dataDir, "zip-out-dir")
+	outputZIP := filepath.Join(dataDir, "protected-output.zip")
+	hasPHP := hostHasPHPWithCrypto(t)
+
+	res, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
+		SourcePath:         inputZIP,
+		OutputDir:          outDir,
+		ZipOutputPath:      outputZIP,
+		InputMode:          "zip",
+		Engine:             "sealed-envelope",
+		ProductID:          "acme-zip-product",
+		AttachAIDirectives: true,
+		RunLiveTest:        hasPHP,
+		LiveEntryRelPath:   "public/index.php",
+		RunHTTPTest:        hasPHP,
+		PHPBinaryPath:      "php",
+	})
+	if err != nil {
+		t.Fatalf("ExecuteProtection zip->zip: %v", err)
+	}
+	if !res.SourceUnchanged || !res.ZipVerified || res.ZipSHA256 == "" || !res.ManifestVerified || res.AntiNullErrorCount != 0 {
+		t.Fatalf("unexpected zip->zip execute result: %+v", res)
+	}
+
+	// Verify input ZIP was byte-for-byte untouched
+	rawInputAfter, err := os.ReadFile(inputZIP)
+	if err != nil {
+		t.Fatalf("read input zip after build: %v", err)
+	}
+	sumAfter := sha256.Sum256(rawInputAfter)
+	if hex.EncodeToString(sumAfter[:]) != pkgRes.ArchiveSHA256 {
+		t.Fatalf("input ZIP mutated during protection build")
+	}
+
+	// Safely extract the output ZIP and confirm protected artifacts & AI directives exist
+	verifyExtractDir := filepath.Join(dataDir, "verify-extract")
+	extRes, err := archive.SafeExtract(context.Background(), outputZIP, verifyExtractDir, archive.DefaultLimits())
+	if err != nil {
+		t.Fatalf("SafeExtract output ZIP: %v", err)
+	}
+	foundBootstrap := false
+	foundRobots := false
+	for _, f := range extRes.Files {
+		if f.RelPath == "wallphp_runtime_bootstrap.php" {
+			foundBootstrap = true
+		}
+		if f.RelPath == "robots.txt" {
+			foundRobots = true
+		}
+	}
+	if !foundBootstrap || !foundRobots {
+		t.Fatalf("output ZIP missing expected artifacts (bootstrap=%t robots=%t)", foundBootstrap, foundRobots)
+	}
+
+	if hasPHP && (res.LiveValidation == nil || !res.LiveValidation.Executed || !res.LiveValidation.AllPassed) {
+		t.Fatalf("expected zip->zip live PHP validation to pass, got: %+v", res.LiveValidation)
+	}
+}
+
+func TestDesktopAppRunLiveProtectionDemo(t *testing.T) {
+	desktop, _ := newTestDesktopApp(t)
+
+	res, err := desktop.RunLiveProtectionDemo()
+	if err != nil {
+		t.Fatalf("RunLiveProtectionDemo: %v", err)
+	}
+	if res.Engine != "sealed-envelope" || res.ProductID != "wallphp-live-demo" {
+		t.Fatalf("unexpected demo metadata: engine=%s product=%s", res.Engine, res.ProductID)
+	}
+	if !res.SourceUnchanged || !res.ManifestVerified || !res.ZipVerified || res.ZipSHA256 == "" {
+		t.Fatalf("unexpected demo integrity flags: %+v", res)
+	}
+	if res.ProtectedCount != 2 || res.ExcludedCount < 1 || res.AntiNullErrorCount != 0 || !res.AIDirectivesAttached {
+		t.Fatalf("unexpected demo counts: protected=%d readable=%d excluded=%d generated=%d antiNull=%d",
+			res.ProtectedCount, res.ReadableCount, res.ExcludedCount, res.GeneratedCount, res.AntiNullErrorCount)
+	}
+	if res.HonestyNotice == "" || res.Files == nil || res.Warnings == nil {
+		t.Fatalf("demo missing honesty notice or non-nil slices")
+	}
+
+	// Verify temporary demo workspace was cleaned up on return
+	if _, statErr := os.Stat(res.OutputDir); !os.IsNotExist(statErr) {
+		t.Fatalf("expected demo temp outputDir %q to be cleaned up, statErr=%v", res.OutputDir, statErr)
+	}
+	if _, statErr := os.Stat(res.ZipOutputPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected demo temp zip %q to be cleaned up, statErr=%v", res.ZipOutputPath, statErr)
+	}
+
+	if hostHasPHPWithCrypto(t) {
+		if res.LiveValidation == nil || !res.LiveValidation.Executed || !res.LiveValidation.AllPassed {
+			t.Fatalf("expected live demo PHP validation to pass completely, got: %+v", res.LiveValidation)
+		}
+		if !res.LiveValidation.ZeroPlaintextPass || !res.LiveValidation.CLISuccess || res.LiveValidation.CLIExitCode != 0 {
+			t.Fatalf("expected CLI and zero-plaintext pass: %+v", res.LiveValidation)
+		}
+		if !res.LiveValidation.HTTPTested || !res.LiveValidation.HTTPSuccess || res.LiveValidation.HTTPStatus != 200 {
+			t.Fatalf("expected live HTTP 200 pass: %+v", res.LiveValidation)
+		}
+		if res.LiveValidation.WebSAPIStatus != "Unknown" {
+			t.Fatalf("expected WebSAPIStatus=Unknown, got %q", res.LiveValidation.WebSAPIStatus)
+		}
+		if !strings.Contains(res.LiveValidation.CLIOutput, `"invoice_cents":11880`) {
+			t.Fatalf("expected computed invoice JSON in CLIOutput, got: %s", res.LiveValidation.CLIOutput)
+		}
+		if !strings.Contains(res.LiveValidation.HTTPOutput, `"invoice_cents":11880`) {
+			t.Fatalf("expected computed invoice JSON in HTTPOutput, got: %s", res.LiveValidation.HTTPOutput)
+		}
+		if len(res.LiveValidation.TamperTests) != 4 {
+			t.Fatalf("expected 4 anti-tamper tests, got %d", len(res.LiveValidation.TamperTests))
+		}
+		for _, tt := range res.LiveValidation.TamperTests {
+			if !tt.Passed || tt.ExitCode == 0 {
+				t.Fatalf("expected tamper test %q to pass fail-closed, got %+v", tt.Name, tt)
+			}
+		}
+	}
+}
+
+type stubVendorEncoder struct {
+	name   string
+	called bool
+}
+
+func (s *stubVendorEncoder) Name() string { return s.name }
+
+func (s *stubVendorEncoder) DetectInstallation(_ context.Context) (vendoradapter.InstallationInfo, error) {
+	return vendoradapter.InstallationInfo{Vendor: s.name, Status: vendoradapter.StatusVendorStated}, nil
+}
+
+func (s *stubVendorEncoder) GetCapabilities() vendoradapter.Capabilities {
+	return vendoradapter.Capabilities{Vendor: s.name, Product: s.name}
+}
+
+func (s *stubVendorEncoder) Preflight(_ context.Context, target vendoradapter.TargetEnvironment) (vendoradapter.PreflightReport, error) {
+	return vendoradapter.PreflightReport{Vendor: s.name, ReadOnly: true, OverallStatus: vendoradapter.StatusVendorStated, Target: target}, nil
+}
+
+func (s *stubVendorEncoder) BuildArguments(_ vendoradapter.EncodeRequest) (string, []string, string, error) {
+	return s.name, []string{}, s.name, nil
+}
+
+func (s *stubVendorEncoder) Encode(_ context.Context, req vendoradapter.EncodeRequest) (vendoradapter.EncodeResult, error) {
+	s.called = true
+	for _, rel := range req.ProtectedRelPaths {
+		dst := filepath.Join(req.OutputDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return vendoradapter.EncodeResult{}, err
+		}
+		if err := os.WriteFile(dst, []byte("<?php // vendor-encoded stub\n"), 0o644); err != nil {
+			return vendoradapter.EncodeResult{}, err
+		}
+	}
+	return vendoradapter.EncodeResult{
+		Engine:         s.name,
+		CommandSummary: s.name + " --version 2.0",
+		OutputDir:      req.OutputDir,
+		ProtectedCount: len(req.ProtectedRelPaths),
+		Status:         vendoradapter.StatusVendorStated,
+	}, nil
+}
+
+func TestDesktopAppSingleFileAndVendorBridge(t *testing.T) {
+	stubCube := &stubVendorEncoder{name: "phpcube"}
+	stubIon := &stubVendorEncoder{name: "ioncube"}
+	desktop, dataDir := newTestDesktopApp(t, WithVendorAdapters(stubCube, stubIon))
+
+	// 1. single_file mode PlanProtection + ExecuteProtection
+	singleSrcDir := t.TempDir()
+	singleFile := filepath.Join(singleSrcDir, "Service.php")
+	if err := os.WriteFile(singleFile, []byte("<?php\nreturn 'single-ok';\n"), 0o644); err != nil {
+		t.Fatalf("write single file: %v", err)
+	}
+	plan, err := desktop.PlanProtection(ProtectionPlanRequest{
+		SourcePath: singleFile,
+		InputMode:  "single_file",
+		Engine:     "sealed-envelope",
+		ProductID:  "single-prod",
+	})
+	if err != nil || plan.ProtectedCount != 1 || plan.InputMode != "single_file" {
+		t.Fatalf("PlanProtection single_file failed: plan=%+v err=%v", plan, err)
+	}
+
+	singleOut := filepath.Join(dataDir, "single-out")
+	execRes, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
+		SourcePath: singleFile,
+		OutputDir:  singleOut,
+		InputMode:  "single_file",
+		Engine:     "sealed-envelope",
+		ProductID:  "single-prod",
+	})
+	if err != nil || !execRes.SourceUnchanged || !execRes.ManifestVerified || execRes.ProtectedCount != 1 {
+		t.Fatalf("ExecuteProtection single_file failed: res=%+v err=%v", execRes, err)
+	}
+
+	// Verify SQLite DB does NOT contain raw AES key or Ed25519 private key strings
+	sqliteBytes, err := os.ReadFile(desktop.cfg.SQLitePath)
+	if err != nil {
+		t.Fatalf("read sqlite file: %v", err)
+	}
+	if strings.Contains(string(sqliteBytes), "WALLPHP_ENVELOPE_KEY") || strings.Contains(string(sqliteBytes), "BEGIN PRIVATE KEY") {
+		t.Fatalf("secret key material leaked into local SQLite database")
+	}
+
+	// 2. Vendor adapter bridge wiring via stubVendorEncoder (phpcube)
+	srcDir, origHashes := createRunnableLaravelFixture(t)
+	vendorOut := filepath.Join(dataDir, "vendor-bridge-out")
+	vendorRes, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
+		SourcePath:  srcDir,
+		OutputDir:   vendorOut,
+		InputMode:   "directory",
+		Engine:      "phpcube",
+		ProductID:   "vendor-test",
+		RunLiveTest: true,
+	})
+	if err != nil {
+		t.Fatalf("ExecuteProtection vendor bridge: %v", err)
+	}
+	if !stubCube.called || !vendorRes.SourceUnchanged || !vendorRes.ManifestVerified || vendorRes.ProtectedCount != 2 {
+		t.Fatalf("unexpected vendor bridge result: called=%t res=%+v", stubCube.called, vendorRes)
+	}
+	if vendorRes.LiveValidation == nil || vendorRes.LiveValidation.Executed || vendorRes.LiveValidation.AllPassed || vendorRes.LiveValidation.SkippedReason == "" {
+		t.Fatalf("expected honest skipped live validation for vendor engine, got: %+v", vendorRes.LiveValidation)
+	}
+	assertFilesUnchanged(t, srcDir, origHashes)
 }

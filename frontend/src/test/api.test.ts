@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createDesktopClient, detectRuntimeMode, PreviewDesktopBridge } from '../lib/api';
+import {
+  createDesktopClient,
+  detectRuntimeMode,
+  HttpRpcDesktopBridge,
+  PreviewDesktopBridge,
+  shouldAttemptRpcProbe
+} from '../lib/api';
 import { DEFAULT_SCAN_PROFILE, NAMED_AI_CRAWLERS } from '../lib/fixtures';
 
 describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
@@ -184,5 +190,269 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     });
     expect(saved.telemetryEnabled).toBe(false);
     expect(saved.offlineMode).toBe(true);
+  });
+
+  it('skips live RPC probe by default in Vitest test mode and validates protection methods in PreviewDesktopBridge', async () => {
+    expect(shouldAttemptRpcProbe()).toBe(false);
+    activeBridge = new PreviewDesktopBridge();
+
+    await expect(
+      activeBridge.PlanProtection({
+        sourcePath: '/home/dev/../../etc',
+        inputMode: 'directory',
+        engine: 'sealed-envelope',
+        productId: 'demo',
+        protectRoutes: false
+      })
+    ).rejects.toThrow(/traversal/i);
+
+    const plan = await activeBridge.PlanProtection({
+      sourcePath: '/home/dev/acme-app',
+      inputMode: 'directory',
+      engine: 'sealed-envelope',
+      productId: 'acme-pro',
+      protectRoutes: false
+    });
+    expect(plan.protectedCount).toBeGreaterThan(0);
+    expect(plan.honestyNotice).toMatch(/AES-256-GCM/i);
+
+    await expect(
+      activeBridge.ExecuteProtection({
+        sourcePath: '/home/dev/acme-app',
+        outputDir: '/home/dev/acme-app/protected-inside',
+        zipOutputPath: '',
+        inputMode: 'directory',
+        engine: 'sealed-envelope',
+        productId: 'acme-pro',
+        protectRoutes: false,
+        attachAiDirectives: true,
+        runLiveTest: true,
+        liveEntryRelPath: 'public/index.php',
+        runHttpTest: true,
+        phpBinaryPath: '/usr/bin/php',
+        encoderBinaryPath: '',
+        licenseFilePath: ''
+      })
+    ).rejects.toThrow(/outside the source tree/i);
+
+    await expect(
+      activeBridge.ExecuteProtection({
+        sourcePath: '/home/dev/acme-app',
+        outputDir: '/home/dev/out-acme',
+        zipOutputPath: '',
+        inputMode: 'directory',
+        engine: 'ioncube',
+        productId: 'acme-pro',
+        protectRoutes: false,
+        attachAiDirectives: false,
+        runLiveTest: false,
+        liveEntryRelPath: 'public/index.php',
+        runHttpTest: false,
+        phpBinaryPath: '/usr/bin/php',
+        encoderBinaryPath: '',
+        licenseFilePath: ''
+      })
+    ).rejects.toThrow(/ionCube Encoder 15/i);
+
+    const demo = await activeBridge.RunLiveProtectionDemo();
+    expect(demo.sourceUnchanged).toBe(true);
+    expect(demo.manifestVerified).toBe(true);
+    expect(demo.antiNullErrorCount).toBe(0);
+    expect(demo.liveValidation?.allPassed).toBe(true);
+    expect(demo.liveValidation?.tamperTests).toHaveLength(5);
+  });
+
+  it('probes GET /api/health once, upgrades mode to live-rpc, and dispatches POST /api/rpc/<MethodName> with exact JSON payloads', async () => {
+    const calls: Array<{ url: string; method: string; body: string | null }> = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? init.body : null;
+      calls.push({ url, method, body });
+
+      if (url === '/api/health' && method === 'GET') {
+        return new Response(JSON.stringify({ ok: true, mode: 'live-rpc' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (url === '/api/rpc/RunLiveProtectionDemo') {
+        return new Response(
+          JSON.stringify({
+            engine: 'sealed-envelope',
+            productId: 'live-go-demo',
+            outputDir: '/tmp/live-out',
+            zipOutputPath: '/tmp/live.zip',
+            zipVerified: true,
+            zipSha256: 'abc123',
+            sourceUnchanged: true,
+            sourceTreeDigestSha256: 'def456',
+            protectedCount: 2,
+            readableCount: 3,
+            excludedCount: 2,
+            generatedCount: 4,
+            manifestVerified: true,
+            manifestKeyId: 'wallphp-live',
+            antiNullErrorCount: 0,
+            aiDirectivesAttached: true,
+            files: [],
+            warnings: [],
+            honestyNotice: 'Live Go notice'
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url === '/api/rpc/RenameProject') {
+        return new Response(
+          JSON.stringify({
+            id: 'proj-1',
+            name: 'renamed-live',
+            rootPath: '/tmp/proj',
+            stack: 'PHP',
+            phpConstraint: '^8.3',
+            composerLockPresent: true,
+            readOnlyLocked: true,
+            lastScanAt: null,
+            lastScanDigest: null,
+            lastScanStatus: 'Unknown',
+            fileCount: 1,
+            totalBytes: 100
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url === '/api/rpc/TogglePlugin') {
+        return new Response(
+          JSON.stringify({
+            id: 'core.scanner.readonly',
+            name: 'Safe Scanner',
+            version: '0.1.0',
+            kind: 'built-in-plugin',
+            description: 'desc',
+            trustLevel: 'Built-in',
+            sha256Prefix: 'abc',
+            keyId: 'builtin',
+            capabilities: ['fs:read'],
+            enabled: false,
+            canToggle: true
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url === '/api/rpc/InspectPHPRuntime') {
+        return new Response(JSON.stringify({ error: 'allowlisted binary not found' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (url === '/api/rpc/RemoveProject') {
+        return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ error: 'unexpected endpoint' }), { status: 404 });
+    });
+
+    const modeEvents: Array<{ mode: string; label: string }> = [];
+    const client = createDesktopClient(undefined, {
+      enableRpcProbe: true,
+      fetchImpl: mockFetch as unknown as typeof fetch
+    });
+    const unsub = client.onModeChange?.((mode, label) => modeEvents.push({ mode, label }));
+
+    const resolvedMode = await client.ready;
+    expect(resolvedMode).toBe('live-rpc');
+    expect(client.mode).toBe('live-rpc');
+    expect(client.modeLabel).toBe('Live Go Core (Local RPC)');
+    expect(modeEvents.some((e) => e.mode === 'live-rpc' && e.label === 'Live Go Core (Local RPC)')).toBe(true);
+
+    // Zero-arg RPC call
+    const demo = await client.bridge.RunLiveProtectionDemo();
+    expect(demo.productId).toBe('live-go-demo');
+
+    // Multi-arg RPC calls
+    const renamed = await client.bridge.RenameProject('proj-1', 'renamed-live');
+    expect(renamed.name).toBe('renamed-live');
+    const toggled = await client.bridge.TogglePlugin('core.scanner.readonly', false);
+    expect(toggled.enabled).toBe(false);
+
+    // Single-arg void RPC call
+    await expect(client.bridge.RemoveProject('proj-1')).resolves.toBeUndefined();
+
+    // Error propagation from JSON {"error": "..."}
+    await expect(client.bridge.InspectPHPRuntime('/bad/php')).rejects.toThrow('allowlisted binary not found');
+
+    // GET /api/health probed strictly once
+    const healthCalls = calls.filter((c) => c.url === '/api/health');
+    expect(healthCalls).toHaveLength(1);
+
+    expect(calls.find((c) => c.url === '/api/rpc/RunLiveProtectionDemo')?.body).toBe('{}');
+    expect(JSON.parse(calls.find((c) => c.url === '/api/rpc/RenameProject')!.body!)).toEqual({
+      id: 'proj-1',
+      newName: 'renamed-live'
+    });
+    expect(JSON.parse(calls.find((c) => c.url === '/api/rpc/TogglePlugin')!.body!)).toEqual({
+      id: 'core.scanner.readonly',
+      enabled: false
+    });
+    expect(JSON.parse(calls.find((c) => c.url === '/api/rpc/RemoveProject')!.body!)).toEqual({
+      id: 'proj-1'
+    });
+    expect(JSON.parse(calls.find((c) => c.url === '/api/rpc/InspectPHPRuntime')!.body!)).toEqual({
+      binaryPath: '/bad/php'
+    });
+
+    unsub?.();
+    client.dispose();
+  });
+
+  it('falls back cleanly to Preview Mode when GET /api/health fails and sends exact DTO payloads in HttpRpcDesktopBridge', async () => {
+    const failingFetch = vi.fn(async () => new Response('Not Found', { status: 404 }));
+    const fallbackClient = createDesktopClient(undefined, {
+      enableRpcProbe: true,
+      fetchImpl: failingFetch as unknown as typeof fetch
+    });
+
+    expect(await fallbackClient.ready).toBe('preview');
+    expect(fallbackClient.mode).toBe('preview');
+    expect(fallbackClient.modeLabel).toBe('Preview Mode (Local Fixtures)');
+    const demo = await fallbackClient.bridge.RunLiveProtectionDemo();
+    expect(demo.productId).toBe('wallphp-live-demo');
+    fallbackClient.dispose();
+
+    // Direct HttpRpcDesktopBridge DTO dispatch check for PlanProtection
+    const captureFetch = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => {
+      return new Response(
+        JSON.stringify({
+          sourcePath: '/src',
+          inputMode: 'directory',
+          engine: 'sealed-envelope',
+          productId: 'prod-x',
+          sourceTreeDigestSha256: 'abc',
+          protectedCount: 1,
+          readableCount: 1,
+          excludedCount: 0,
+          files: [],
+          warnings: [],
+          honestyNotice: 'notice'
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+    const rpc = new HttpRpcDesktopBridge(captureFetch as unknown as typeof fetch, 'http://127.0.0.1:4173');
+    const req = {
+      sourcePath: '/src',
+      inputMode: 'directory' as const,
+      engine: 'sealed-envelope' as const,
+      productId: 'prod-x',
+      protectRoutes: true
+    };
+    const plan = await rpc.PlanProtection(req);
+    expect(plan.productId).toBe('prod-x');
+    expect(captureFetch).toHaveBeenCalledWith(
+      'http://127.0.0.1:4173/api/rpc/PlanProtection',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify(req)
+      })
+    );
   });
 });

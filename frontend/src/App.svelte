@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { createDesktopClient, type WallphpClient } from './lib/api';
-  import type { ViewId } from './lib/types';
+  import type { RuntimeMode, ViewId } from './lib/types';
   import {
     applyDensity,
     applyMotion,
@@ -20,6 +20,7 @@
   import OverviewView from './views/OverviewView.svelte';
   import ProjectsView from './views/ProjectsView.svelte';
   import InspectionView from './views/InspectionView.svelte';
+  import ProtectionStudioView from './views/ProtectionStudioView.svelte';
   import AIPolicyView from './views/AIPolicyView.svelte';
   import SkillsPluginsView from './views/SkillsPluginsView.svelte';
   import RuntimeEnginesView from './views/RuntimeEnginesView.svelte';
@@ -49,16 +50,19 @@
     { id: 'overview', label: 'Overview', shortLabel: 'Overview', group: 'Core', icon: 'overview', shortcut: '1' },
     { id: 'projects', label: 'Projects', shortLabel: 'Projects', group: 'Core', icon: 'folder', shortcut: '2' },
     { id: 'inspect', label: 'Inspection & Dry-Run', shortLabel: 'Inspection', group: 'Core', icon: 'scan', shortcut: '3' },
-    { id: 'ai-policy', label: 'AI Policy & Anti-Nulling', shortLabel: 'AI Policy', group: 'Governance', icon: 'policy', shortcut: '4' },
-    { id: 'skills', label: 'Skills & Plugins', shortLabel: 'Skills & Plugins', group: 'Governance', icon: 'plugins', shortcut: '5' },
-    { id: 'runtime', label: 'Runtime & Engines', shortLabel: 'Runtime & Engines', group: 'Platform', icon: 'cpu', shortcut: '6' },
-    { id: 'billing', label: 'Billing & Licensing', shortLabel: 'Billing & License', group: 'Platform', icon: 'billing', shortcut: '7' },
-    { id: 'settings', label: 'Privacy & Settings', shortLabel: 'Privacy & Settings', group: 'System', icon: 'settings', shortcut: '8' }
+    { id: 'protection', label: 'Protection Studio', shortLabel: 'Protection Studio', group: 'Core', icon: 'lock', shortcut: '4' },
+    { id: 'ai-policy', label: 'AI Policy & Anti-Nulling', shortLabel: 'AI Policy', group: 'Governance', icon: 'policy', shortcut: '5' },
+    { id: 'skills', label: 'Skills & Plugins', shortLabel: 'Skills & Plugins', group: 'Governance', icon: 'plugins', shortcut: '6' },
+    { id: 'runtime', label: 'Runtime & Engines', shortLabel: 'Runtime & Engines', group: 'Platform', icon: 'cpu', shortcut: '7' },
+    { id: 'billing', label: 'Billing & Licensing', shortLabel: 'Billing & License', group: 'Platform', icon: 'billing', shortcut: '8' },
+    { id: 'settings', label: 'Privacy & Settings', shortLabel: 'Privacy & Settings', group: 'System', icon: 'settings', shortcut: '9' }
   ];
 
   const NAV_GROUPS: Array<NavItem['group']> = ['Core', 'Governance', 'Platform', 'System'];
 
   let currentView = $state<ViewId>((() => initialView)());
+  let runtimeMode = $state<RuntimeMode>(activeClient.mode);
+  let runtimeModeLabel = $state<string>(activeClient.modeLabel);
   let projectsOpenAdd = $state(false);
   let inspectProjectId = $state<string | null>(null);
   let offlineMode = $state(false);
@@ -148,8 +152,13 @@
     resolvedTheme = applyTheme(themePref);
     applyDensity(densityPref);
     applyMotion(motionPref);
+    const unsubMode = activeClient.onModeChange?.((nextMode, nextLabel) => {
+      runtimeMode = nextMode;
+      runtimeModeLabel = nextLabel;
+    });
     window.addEventListener('keydown', handleGlobalKeydown);
     return () => {
+      unsubMode?.();
       window.removeEventListener('keydown', handleGlobalKeydown);
     };
   });
@@ -205,12 +214,14 @@
 
     <div class="topbar-right">
       <span
-        class={`topbar-chip ${activeClient.mode === 'wails' ? 'success' : 'warning'}`}
-        title={activeClient.mode === 'wails'
+        class={`topbar-chip ${runtimeMode === 'wails' || runtimeMode === 'live-rpc' ? 'success' : 'warning'}`}
+        title={runtimeMode === 'wails'
           ? 'Connected to Wails Go DesktopApp runtime'
-          : 'Running standalone outside Wails using deterministic local fixtures'}
+          : runtimeMode === 'live-rpc'
+            ? 'Connected to local WALLPHP Go core over loopback HTTP RPC (/api/rpc)'
+            : 'Running standalone outside Wails using deterministic local fixtures'}
       >
-        <span>{activeClient.modeLabel}</span>
+        <span>{runtimeModeLabel}</span>
       </span>
 
       <button
@@ -280,6 +291,8 @@
           initialProjectId={inspectProjectId}
           onToast={showToast}
         />
+      {:else if currentView === 'protection'}
+        <ProtectionStudioView bridge={activeClient.bridge} onToast={showToast} />
       {:else if currentView === 'ai-policy'}
         <AIPolicyView bridge={activeClient.bridge} onToast={showToast} />
       {:else if currentView === 'skills'}
@@ -313,12 +326,12 @@
     <div class="status-bar-group">
       <span class="mono">WALLPHP v0.1.0-dev</span>
       <span>·</span>
-      <span>{activeClient.modeLabel}</span>
+      <span>{runtimeModeLabel}</span>
     </div>
     <div class="status-bar-group">
       <span>Local-First · Zero-AI-Egress</span>
       <span class="topbar-meta-hide-sm">·</span>
-      <span class="mono topbar-meta-hide-sm">Alt+1..8 views · Ctrl+B rail</span>
+      <span class="mono topbar-meta-hide-sm">Alt+1..9 views · Ctrl+B rail</span>
     </div>
   </footer>
 </div>

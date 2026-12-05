@@ -54,6 +54,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch sub {
 	case "inspect":
 		return cmdInspect(rest, stdout, stderr)
+	case "protect":
+		return cmdProtect(rest, stdout, stderr)
+	case "demo-live-php":
+		return cmdDemoLivePHP(rest, stdout, stderr)
+	case "serve-preview":
+		return cmdServePreview(rest, stdout, stderr)
 	case "php-info":
 		return cmdPHPInfo(rest, stdout, stderr)
 	case "ai-directives":
@@ -81,13 +87,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "WALLPHP Headless CLI (Local-First Inspection, AI Policy & Offline Verification)")
+	fmt.Fprintln(w, "WALLPHP Headless CLI (Local-First Inspection, Protection, AI Policy & Offline Verification)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  wallphp-cli <command> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
 	fmt.Fprintln(w, "  inspect         Run bounded read-only scan and write SHA-256 verified JSON/Markdown reports")
+	fmt.Fprintln(w, "  protect         Run isolated protection build (sealed-envelope / licensed vendor CLI) with optional ZIP & live PHP test")
+	fmt.Fprintln(w, "  demo-live-php   Run live PHP encryption, HTTP 200, zero-plaintext & 4-vector anti-tamper demo")
+	fmt.Fprintln(w, "  serve-preview   Serve Svelte SPA + loopback-only live Go RPC bridge (127.0.0.1 / localhost only)")
 	fmt.Fprintln(w, "  php-info        Inspect an allowlisted PHP CLI binary (Web/FPM SAPI explicitly Unknown)")
 	fmt.Fprintln(w, "  ai-directives   Generate and write multi-standard static AI opt-out directive bundle")
 	fmt.Fprintln(w, "  anti-null       Run static anti-nulling scanner (AN-001..AN-005) & optional Ed25519 manifest check")
@@ -268,6 +277,197 @@ func cmdInspect(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "  MD Report:      %s (sha256=%s, verified=true)\n", summary.MarkdownReportPath, summary.MarkdownSHA256)
 	fmt.Fprintf(stdout, "  Web/FPM SAPI:   %s\n", summary.WebSAPIStatus)
 	return exitOK
+}
+
+func cmdProtect(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("protect", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	src := fs.String("src", "", "Source directory, single PHP file, or .zip archive (required)")
+	outDir := fs.String("out", "", "Fresh isolated output directory outside --src (required)")
+	zipOut := fs.String("zip-out", "", "Optional verified output .zip archive path")
+	engine := fs.String("engine", "sealed-envelope", "Protection engine: sealed-envelope | phpcube | ioncube")
+	mode := fs.String("mode", "directory", "Input mode: directory | single_file | zip")
+	product := fs.String("product", "wallphp-app", "Product identifier bound into AAD and signed manifest")
+	protectRoutes := fs.Bool("protect-routes", false, "Protect routes/** PHP files instead of keeping Laravel routes readable")
+	attachAI := fs.Bool("attach-ai-directives", false, "Attach WALLPHP static AI opt-out directive pack")
+	liveTest := fs.Bool("live-test", false, "Run live PHP CLI (+ optional HTTP) and 4-vector anti-tamper validation")
+	entry := fs.String("entry", "", "Relative entry PHP path for --live-test (auto-detected if omitted)")
+	httpTest := fs.Bool("http-test", false, "Include local loopback php -S HTTP validation during --live-test")
+	phpBin := fs.String("php-bin", "php", "Allowlisted PHP CLI binary path")
+	encoderBin := fs.String("encoder-bin", "", "Optional customer-licensed PHPcube or ionCube CLI binary path")
+	licenseFile := fs.String("license-file", "", "Optional customer-licensed vendor license file path")
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+	if strings.TrimSpace(*src) == "" || strings.TrimSpace(*outDir) == "" {
+		fmt.Fprintln(stderr, "error: --src and --out are required")
+		return exitError
+	}
+	if err := rejectTraversalOrNUL(*src); err != nil {
+		fmt.Fprintf(stderr, "error: invalid --src: %v\n", err)
+		return exitError
+	}
+	if err := rejectTraversalOrNUL(*outDir); err != nil {
+		fmt.Fprintf(stderr, "error: invalid --out: %v\n", err)
+		return exitError
+	}
+	if strings.TrimSpace(*zipOut) != "" {
+		if err := rejectTraversalOrNUL(*zipOut); err != nil {
+			fmt.Fprintf(stderr, "error: invalid --zip-out: %v\n", err)
+			return exitError
+		}
+	}
+
+	tmpDataDir, err := os.MkdirTemp("", "wallphp-cli-protect-*")
+	if err != nil {
+		fmt.Fprintf(stderr, "error: create temporary workspace: %v\n", err)
+		return exitError
+	}
+	defer func() { _ = os.RemoveAll(tmpDataDir) }()
+
+	cfg := config.DefaultDesktopConfig(tmpDataDir)
+	if strings.TrimSpace(*phpBin) != "" {
+		cfg.DefaultPHPPath = strings.TrimSpace(*phpBin)
+	}
+	repoRoot, _ := os.Getwd()
+	desktop, err := app.NewDesktopApp(cfg, repoRoot)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: initialize WALLPHP core: %v\n", err)
+		return exitError
+	}
+	desktop.Startup(context.Background())
+	defer desktop.Shutdown(context.Background())
+
+	res, err := desktop.ExecuteProtection(app.ProtectionExecuteRequest{
+		SourcePath:         strings.TrimSpace(*src),
+		OutputDir:          strings.TrimSpace(*outDir),
+		ZipOutputPath:      strings.TrimSpace(*zipOut),
+		InputMode:          strings.TrimSpace(*mode),
+		Engine:             strings.TrimSpace(*engine),
+		ProductID:          strings.TrimSpace(*product),
+		ProtectRoutes:      *protectRoutes,
+		AttachAIDirectives: *attachAI,
+		RunLiveTest:        *liveTest,
+		LiveEntryRelPath:   strings.TrimSpace(*entry),
+		RunHTTPTest:        *httpTest,
+		PHPBinaryPath:      strings.TrimSpace(*phpBin),
+		EncoderBinaryPath:  strings.TrimSpace(*encoderBin),
+		LicenseFilePath:    strings.TrimSpace(*licenseFile),
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "error: protection build failed: %v\n", err)
+		return exitError
+	}
+
+	if *asJSON {
+		if code := writeJSON(stdout, stderr, res); code != exitOK {
+			return code
+		}
+	} else {
+		printProtectionResult(stdout, "WALLPHP Protection Build Complete", res)
+	}
+
+	if *liveTest && (res.LiveValidation == nil || !res.LiveValidation.AllPassed) {
+		return exitPolicyBlocked
+	}
+	return exitOK
+}
+
+func cmdDemoLivePHP(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("demo-live-php", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	phpBin := fs.String("php-bin", "php", "Allowlisted PHP CLI binary path")
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+	if strings.TrimSpace(*phpBin) != "" {
+		if err := rejectTraversalOrNUL(*phpBin); err != nil {
+			fmt.Fprintf(stderr, "error: invalid --php-bin: %v\n", err)
+			return exitError
+		}
+	}
+
+	tmpDataDir, err := os.MkdirTemp("", "wallphp-cli-demo-*")
+	if err != nil {
+		fmt.Fprintf(stderr, "error: create temporary workspace: %v\n", err)
+		return exitError
+	}
+	defer func() { _ = os.RemoveAll(tmpDataDir) }()
+
+	cfg := config.DefaultDesktopConfig(tmpDataDir)
+	if strings.TrimSpace(*phpBin) != "" {
+		cfg.DefaultPHPPath = strings.TrimSpace(*phpBin)
+	}
+	repoRoot, _ := os.Getwd()
+	desktop, err := app.NewDesktopApp(cfg, repoRoot)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: initialize WALLPHP core: %v\n", err)
+		return exitError
+	}
+	desktop.Startup(context.Background())
+	defer desktop.Shutdown(context.Background())
+
+	res, err := desktop.RunLiveProtectionDemo()
+	if err != nil {
+		fmt.Fprintf(stderr, "error: live PHP encryption demo failed: %v\n", err)
+		return exitError
+	}
+
+	if *asJSON {
+		if code := writeJSON(stdout, stderr, res); code != exitOK {
+			return code
+		}
+	} else {
+		printProtectionResult(stdout, "WALLPHP Live PHP Encryption Demo Complete", res)
+	}
+
+	if res.LiveValidation == nil || !res.LiveValidation.AllPassed {
+		return exitPolicyBlocked
+	}
+	return exitOK
+}
+
+func printProtectionResult(w io.Writer, heading string, res app.ProtectionExecuteResult) {
+	fmt.Fprintf(w, "%s\n", heading)
+	fmt.Fprintf(w, "  Engine:           %s (product=%s)\n", res.Engine, res.ProductID)
+	fmt.Fprintf(w, "  Output Dir:       %s\n", res.OutputDir)
+	if res.ZipOutputPath != "" {
+		fmt.Fprintf(w, "  Verified ZIP:     %s (verified=%t sha256=%s)\n", res.ZipOutputPath, res.ZipVerified, res.ZipSHA256)
+	}
+	fmt.Fprintf(w, "  Source Unchanged: %t (tree_sha256=%s)\n", res.SourceUnchanged, res.SourceTreeDigestSHA256)
+	fmt.Fprintf(w, "  File Counts:      protected=%d readable=%d excluded=%d generated=%d\n",
+		res.ProtectedCount, res.ReadableCount, res.ExcludedCount, res.GeneratedCount)
+	fmt.Fprintf(w, "  Signed Manifest:  verified=%t key_id=%s anti_null_errors=%d ai_directives=%t\n",
+		res.ManifestVerified, res.ManifestKeyID, res.AntiNullErrorCount, res.AIDirectivesAttached)
+	if lv := res.LiveValidation; lv != nil {
+		if !lv.Executed {
+			fmt.Fprintf(w, "  Live Validation:  SKIPPED (%s)\n", lv.SkippedReason)
+		} else {
+			fmt.Fprintf(w, "  Live Validation:  all_passed=%t php=%s (%s) host=%s/%s web_sapi=%s\n",
+				lv.AllPassed, lv.PHPVersion, lv.ThreadSafety, lv.HostOS, lv.HostArch, lv.WebSAPIStatus)
+			fmt.Fprintf(w, "  Zero Plaintext:   %t\n", lv.ZeroPlaintextPass)
+			fmt.Fprintf(w, "  Live CLI:         passed=%t exit=%d duration_ms=%d output=%s\n",
+				lv.CLISuccess, lv.CLIExitCode, lv.CLIDurationMS, lv.CLIOutput)
+			if lv.HTTPTested {
+				fmt.Fprintf(w, "  Live HTTP:        passed=%t status=%d duration_ms=%d output=%s\n",
+					lv.HTTPSuccess, lv.HTTPStatus, lv.HTTPDurationMS, lv.HTTPOutput)
+			}
+			for _, tt := range lv.TamperTests {
+				state := "FAIL"
+				if tt.Passed {
+					state = "PASS"
+				}
+				fmt.Fprintf(w, "  Anti-Tamper [%s]: %s (exit=%d) %s\n", tt.Name, state, tt.ExitCode, tt.Summary)
+			}
+		}
+	}
+	fmt.Fprintf(w, "\nNotice: %s\n", res.HonestyNotice)
 }
 
 func cmdPHPInfo(args []string, stdout, stderr io.Writer) int {
