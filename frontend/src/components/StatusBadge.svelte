@@ -1,0 +1,54 @@
+<script lang="ts">
+  import Icon, { type IconName } from './Icon.svelte';
+
+  interface Props {
+    status: string;
+    label?: string;
+  }
+
+  let { status, label }: Props = $props();
+
+  const meta = $derived.by((): { tone: string; icon: IconName; dashed: boolean } => {
+    switch (status) {
+      case 'Verified':
+      case 'succeeded':
+      case 'Active':
+      case 'Built-in':
+      case 'Ed25519 Verified':
+      case 'PASS':
+      case 'Ready':
+        return { tone: 'badge-success', icon: 'check', dashed: false };
+      case 'Vendor-stated':
+      case 'Offline Grace':
+      case 'cancelled':
+      case 'Detected — Unverified':
+        return { tone: 'badge-warning', icon: 'warning', dashed: false };
+      case 'Blocked':
+      case 'failed':
+      case 'Revoked':
+      case 'Deprecated':
+      case 'Unverified — Blocked':
+      case 'TAMPERED / UNSIGNED — BLOCKED':
+        return { tone: 'badge-error', icon: 'error', dashed: false };
+      case 'running':
+      case 'preflight':
+      case 'queued':
+        return { tone: 'badge-info', icon: 'info', dashed: false };
+      case 'Unsupported':
+        return { tone: 'badge-neutral', icon: 'slash', dashed: true };
+      case 'Planned':
+        return { tone: 'badge-neutral', icon: 'calendar', dashed: false };
+      case 'Unknown':
+      case 'Not Detected':
+      default:
+        return { tone: 'badge-neutral', icon: 'unknown', dashed: false };
+    }
+  });
+
+  const displayText = $derived(label ?? status);
+</script>
+
+<span class={`badge ${meta.tone}${meta.dashed ? ' badge-dashed' : ''}`}>
+  <Icon name={meta.icon} size={12} />
+  <span>{displayText}</span>
+</span>

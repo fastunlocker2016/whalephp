@@ -1,0 +1,20 @@
+# Enforce LF line endings across all text, skill, policy, and source files
+# so cryptographic SHA-256 hashes (e.g. skills/*/skill.manifest.json) remain
+# byte-for-byte deterministic across Linux, macOS, and Windows checkouts.
+* text=auto eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.go text eol=lf
+*.ts text eol=lf
+*.js text eol=lf
+*.svelte text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.txt text eol=lf
+*.sh text eol=lf
+skills/** text eol=lf
+policies/** text eol=lf
+.agents/** text eol=lf

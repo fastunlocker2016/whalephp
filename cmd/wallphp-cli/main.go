@@ -1,0 +1,847 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/fastunlocker2016/whalephp/internal/aipolicy"
+	"github.com/fastunlocker2016/whalephp/internal/app"
+	"github.com/fastunlocker2016/whalephp/internal/clock"
+	"github.com/fastunlocker2016/whalephp/internal/config"
+	"github.com/fastunlocker2016/whalephp/internal/licensing"
+	"github.com/fastunlocker2016/whalephp/internal/plugins"
+	"github.com/fastunlocker2016/whalephp/internal/privacy"
+	"github.com/fastunlocker2016/whalephp/internal/project"
+	"github.com/fastunlocker2016/whalephp/internal/report"
+	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
+	"github.com/fastunlocker2016/whalephp/internal/scanner"
+	"github.com/fastunlocker2016/whalephp/internal/skills"
+)
+
+const (
+	maxCLIReadBytes   int64 = 2 * 1024 * 1024
+	exitOK                  = 0
+	exitError               = 1
+	exitPolicyBlocked       = 2
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printUsage(stderr)
+		return exitError
+	}
+
+	sub := strings.TrimSpace(args[0])
+	rest := args[1:]
+
+	switch sub {
+	case "inspect":
+		return cmdInspect(rest, stdout, stderr)
+	case "php-info":
+		return cmdPHPInfo(rest, stdout, stderr)
+	case "ai-directives":
+		return cmdAIDirectives(rest, stdout, stderr)
+	case "anti-null":
+		return cmdAntiNull(rest, stdout, stderr)
+	case "plugins":
+		return cmdPlugins(rest, stdout, stderr)
+	case "skills":
+		return cmdSkills(rest, stdout, stderr)
+	case "privacy":
+		return cmdPrivacy(rest, stdout, stderr)
+	case "verify-license":
+		return cmdVerifyLicense(rest, stdout, stderr)
+	case "version", "-v", "--version":
+		return cmdVersion(rest, stdout, stderr)
+	case "help", "-h", "--help":
+		printUsage(stdout)
+		return exitOK
+	default:
+		fmt.Fprintf(stderr, "unknown subcommand %q\n\n", sub)
+		printUsage(stderr)
+		return exitError
+	}
+}
+
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, "WALLPHP Headless CLI (Local-First Inspection, AI Policy & Offline Verification)")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "Usage:")
+	fmt.Fprintln(w, "  wallphp-cli <command> [flags]")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "Commands:")
+	fmt.Fprintln(w, "  inspect         Run bounded read-only scan and write SHA-256 verified JSON/Markdown reports")
+	fmt.Fprintln(w, "  php-info        Inspect an allowlisted PHP CLI binary (Web/FPM SAPI explicitly Unknown)")
+	fmt.Fprintln(w, "  ai-directives   Generate and write multi-standard static AI opt-out directive bundle")
+	fmt.Fprintln(w, "  anti-null       Run static anti-nulling scanner (AN-001..AN-005) & optional Ed25519 manifest check")
+	fmt.Fprintln(w, "  plugins         List built-in verified plugins and deny-by-default capability scopes")
+	fmt.Fprintln(w, "  skills          Validate and list Workspace Agent Skills and WALLPHP Skill Packs")
+	fmt.Fprintln(w, "  privacy         Display formal GDPR & 2026 CCPA/CPRA privacy summary and local-first defaults")
+	fmt.Fprintln(w, "  verify-license  Verify an Ed25519-signed WALLPHP entitlement JSON payload offline")
+	fmt.Fprintln(w, "  version         Print WALLPHP CLI version and runtime info")
+}
+
+func cmdInspect(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	defaults := config.DefaultScanLimits()
+	rootDir := fs.String("root", "", "Project source directory to inspect read-only (required)")
+	outDir := fs.String("out", "", "Isolated output directory outside --root for report.json and report.md (required)")
+	asJSON := fs.Bool("json", false, "Emit structured JSON summary to stdout")
+	maxFiles := fs.Int("max-files", defaults.MaxFiles, "Maximum number of files to inventory")
+	maxDepth := fs.Int("max-depth", defaults.MaxDepth, "Maximum directory traversal depth")
+	timeout := fs.Duration("timeout", defaults.Timeout, "Maximum wall-clock scan duration")
+	phpBin := fs.String("php-bin", "", "Optional allowlisted PHP CLI binary path to include in report")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+	if strings.TrimSpace(*rootDir) == "" || strings.TrimSpace(*outDir) == "" {
+		fmt.Fprintln(stderr, "error: --root and --out are required")
+		return exitError
+	}
+	if err := rejectTraversalOrNUL(*rootDir); err != nil {
+		fmt.Fprintf(stderr, "error: invalid --root: %v\n", err)
+		return exitError
+	}
+	if err := rejectTraversalOrNUL(*outDir); err != nil {
+		fmt.Fprintf(stderr, "error: invalid --out: %v\n", err)
+		return exitError
+	}
+
+	limits := defaults
+	limits.MaxFiles = *maxFiles
+	limits.MaxDepth = *maxDepth
+	limits.Timeout = *timeout
+	limits.FollowSymlinks = false
+	if err := limits.Validate(); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return exitError
+	}
+
+	clk := clock.SystemClock{}
+	ctx := context.Background()
+
+	stack, err := project.DetectStack(*rootDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: inspect project stack: %v\n", err)
+		return exitError
+	}
+
+	sc := scanner.New(clk)
+	scanRes, err := sc.Scan(ctx, *rootDir, limits)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: bounded scan failed: %v\n", err)
+		return exitError
+	}
+
+	var rtFP *runtimephp.RuntimeFingerprint
+	if strings.TrimSpace(*phpBin) != "" {
+		fp, rtErr := runtimephp.NewInspector(runtimephp.WithClock(clk)).Inspect(ctx, *phpBin)
+		if rtErr != nil {
+			fmt.Fprintf(stderr, "error: php runtime inspection failed: %v\n", rtErr)
+			return exitError
+		}
+		rtFP = &fp
+	}
+
+	ids := clock.CryptoIDGenerator{}
+	projID, err := ids.NewID("proj")
+	if err != nil {
+		fmt.Fprintf(stderr, "error: generate project id: %v\n", err)
+		return exitError
+	}
+	reportID, err := ids.NewID("rpt")
+	if err != nil {
+		fmt.Fprintf(stderr, "error: generate report id: %v\n", err)
+		return exitError
+	}
+
+	now := clk.Now().UTC()
+	proj := project.Project{
+		ID:            projID,
+		Name:          filepath.Base(scanRes.RootPath),
+		RootPath:      scanRes.RootPath,
+		DetectedStack: stack.Framework,
+		PHPConstraint: stack.PHPConstraint,
+		Stack:         stack,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+
+	builtRep, err := report.BuildReport(report.BuildInput{
+		ReportID: reportID,
+		Project:  proj,
+		Scan:     scanRes,
+		Runtime:  rtFP,
+		Clock:    clk,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "error: build report: %v\n", err)
+		return exitError
+	}
+
+	writer := report.NewWriter()
+	writeRes, err := writer.WriteArtifacts(*outDir, builtRep)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: write report artifacts: %v\n", err)
+		return exitError
+	}
+
+	if err := report.VerifyReportDigest(writeRes.JSONArtifact.Path, writeRes.JSONArtifact.SHA256); err != nil {
+		fmt.Fprintf(stderr, "error: report.json SHA-256 verification failed: %v\n", err)
+		return exitError
+	}
+	if err := report.VerifyReportDigest(writeRes.MarkdownArtifact.Path, writeRes.MarkdownArtifact.SHA256); err != nil {
+		fmt.Fprintf(stderr, "error: report.md SHA-256 verification failed: %v\n", err)
+		return exitError
+	}
+
+	summary := struct {
+		ReportID           string   `json:"report_id"`
+		Mode               string   `json:"mode"`
+		SourceMutated      bool     `json:"source_mutated"`
+		SourceRoot         string   `json:"source_root"`
+		DetectedStack      string   `json:"detected_stack"`
+		PHPConstraint      string   `json:"php_constraint,omitempty"`
+		OutputDir          string   `json:"output_dir"`
+		JSONReportPath     string   `json:"json_report_path"`
+		JSONSHA256         string   `json:"json_sha256"`
+		MarkdownReportPath string   `json:"markdown_report_path"`
+		MarkdownSHA256     string   `json:"markdown_sha256"`
+		DigestVerified     bool     `json:"digest_verified"`
+		FilesScanned       int      `json:"files_scanned"`
+		TotalBytes         int64    `json:"total_bytes"`
+		ExcludedCount      int      `json:"excluded_count"`
+		SourceTreeSHA256   string   `json:"source_tree_sha256"`
+		WebSAPIStatus      string   `json:"web_sapi_status"`
+		Warnings           []string `json:"warnings"`
+	}{
+		ReportID:           builtRep.ReportID,
+		Mode:               builtRep.Mode,
+		SourceMutated:      false,
+		SourceRoot:         scanRes.RootPath,
+		DetectedStack:      stack.Framework,
+		PHPConstraint:      stack.PHPConstraint,
+		OutputDir:          writeRes.OutputDir,
+		JSONReportPath:     writeRes.JSONArtifact.Path,
+		JSONSHA256:         writeRes.JSONArtifact.SHA256,
+		MarkdownReportPath: writeRes.MarkdownArtifact.Path,
+		MarkdownSHA256:     writeRes.MarkdownArtifact.SHA256,
+		DigestVerified:     true,
+		FilesScanned:       scanRes.FileCount,
+		TotalBytes:         scanRes.TotalBytes,
+		ExcludedCount:      scanRes.ExcludedCount,
+		SourceTreeSHA256:   scanRes.TreeDigestSHA256,
+		WebSAPIStatus:      runtimephp.WebSAPIUnknownStatus,
+		Warnings:           builtRep.Warnings,
+	}
+
+	if *asJSON {
+		return writeJSON(stdout, stderr, summary)
+	}
+
+	fmt.Fprintf(stdout, "WALLPHP Read-Only Inspection Complete (%s)\n", summary.ReportID)
+	fmt.Fprintf(stdout, "  Source Root:    %s (read-only; mutated=false)\n", summary.SourceRoot)
+	fmt.Fprintf(stdout, "  Detected Stack: %s (PHP constraint: %s)\n", summary.DetectedStack, emptyFallback(summary.PHPConstraint, "unspecified"))
+	fmt.Fprintf(stdout, "  Files Scanned:  %d (%d bytes, %d excluded)\n", summary.FilesScanned, summary.TotalBytes, summary.ExcludedCount)
+	fmt.Fprintf(stdout, "  Tree SHA-256:   %s\n", summary.SourceTreeSHA256)
+	fmt.Fprintf(stdout, "  JSON Report:    %s (sha256=%s, verified=true)\n", summary.JSONReportPath, summary.JSONSHA256)
+	fmt.Fprintf(stdout, "  MD Report:      %s (sha256=%s, verified=true)\n", summary.MarkdownReportPath, summary.MarkdownSHA256)
+	fmt.Fprintf(stdout, "  Web/FPM SAPI:   %s\n", summary.WebSAPIStatus)
+	return exitOK
+}
+
+func cmdPHPInfo(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("php-info", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	binPath := fs.String("bin", "php", "Allowlisted PHP CLI executable path or name")
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+
+	fp, err := runtimephp.NewInspector().Inspect(context.Background(), *binPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: php runtime inspection failed: %v\n", err)
+		return exitError
+	}
+
+	if *asJSON {
+		return writeJSON(stdout, stderr, fp)
+	}
+
+	fmt.Fprintln(stdout, "WALLPHP PHP Runtime Fingerprint (Read-Only)")
+	fmt.Fprintf(stdout, "  CLI Executable:  %s\n", fp.CLI.ExecutablePath)
+	fmt.Fprintf(stdout, "  CLI Version:     %s (major.minor=%s, version_id=%d)\n", fp.CLI.Version, fp.CLI.MajorMinor, fp.CLI.VersionID)
+	fmt.Fprintf(stdout, "  CLI SAPI:        %s\n", fp.CLI.SAPI)
+	fmt.Fprintf(stdout, "  Architecture:    %s (host=%s/%s)\n", fp.CLI.Architecture, fp.HostOS, fp.HostArch)
+	fmt.Fprintf(stdout, "  Thread Safety:   %s\n", fp.CLI.ThreadSafety)
+	fmt.Fprintf(stdout, "  Debug Mode:      %s\n", fp.CLI.DebugMode)
+	fmt.Fprintf(stdout, "  Loaded php.ini:  %s\n", fp.CLI.LoadedIniFile)
+	fmt.Fprintf(stdout, "  Scanned INI Dir: %s\n", fp.CLI.ScannedIniDir)
+	fmt.Fprintf(stdout, "  Loaded Modules:  %d\n", len(fp.CLI.LoadedModules))
+	fmt.Fprintf(stdout, "  Web/FPM SAPI:    %s (%s)\n", fp.WebSAPI.Status, fp.WebSAPI.Note)
+	return exitOK
+}
+
+func cmdAIDirectives(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("ai-directives", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	outDir := fs.String("out", "", "Isolated output directory for static AI directive bundle (required)")
+	siteName := fs.String("site-name", "WALLPHP Application", "Application or site name")
+	siteURL := fs.String("site-url", "https://example.com", "Public site URL used to derive default policy URL and contact")
+	policyURL := fs.String("policy-url", "", "Explicit policy URL (optional; derived from --site-url if omitted)")
+	contact := fs.String("contact", "", "Contact email (optional; derived from --site-url host if omitted)")
+	disallowAll := fs.Bool("disallow-all", false, "Disallow all paths for User-agent: * in robots.txt")
+	asJSON := fs.Bool("json", false, "Emit structured JSON summary")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+	if strings.TrimSpace(*outDir) == "" {
+		fmt.Fprintln(stderr, "error: --out is required")
+		return exitError
+	}
+	if err := rejectTraversalOrNUL(*outDir); err != nil {
+		fmt.Fprintf(stderr, "error: invalid --out: %v\n", err)
+		return exitError
+	}
+
+	resolvedPolicyURL := strings.TrimSpace(*policyURL)
+	resolvedContact := strings.TrimSpace(*contact)
+	trimmedSiteURL := strings.TrimRight(strings.TrimSpace(*siteURL), "/")
+
+	if trimmedSiteURL != "" {
+		parsed, err := url.Parse(trimmedSiteURL)
+		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" {
+			fmt.Fprintf(stderr, "error: invalid --site-url %q (must use http:// or https:// with hostname)\n", *siteURL)
+			return exitError
+		}
+		if resolvedPolicyURL == "" {
+			resolvedPolicyURL = trimmedSiteURL + "/policies/ai-protection"
+		}
+		if resolvedContact == "" {
+			resolvedContact = "security@" + parsed.Hostname()
+		}
+	}
+
+	bundle, err := aipolicy.GenerateDirectives(aipolicy.DirectiveProfile{
+		SiteName:         strings.TrimSpace(*siteName),
+		ContactEmail:     resolvedContact,
+		PolicyURL:        resolvedPolicyURL,
+		EffectiveDate:    time.Now().UTC().Format("2006-01-02"),
+		DisallowAllPaths: *disallowAll,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "error: generate AI directives: %v\n", err)
+		return exitError
+	}
+
+	if err := aipolicy.WriteDirectives(*outDir, bundle); err != nil {
+		fmt.Fprintf(stderr, "error: write AI directives: %v\n", err)
+		return exitError
+	}
+
+	written := make([]string, 0, len(bundle.Files))
+	for k := range bundle.Files {
+		written = append(written, k)
+	}
+	sort.Strings(written)
+
+	if *asJSON {
+		return writeJSON(stdout, stderr, struct {
+			OutputDir    string            `json:"output_dir"`
+			FilesWritten []string          `json:"files_written"`
+			HTTPHeaders  map[string]string `json:"http_headers"`
+			HonestLimits string            `json:"honest_limits"`
+		}{
+			OutputDir:    *outDir,
+			FilesWritten: written,
+			HTTPHeaders:  bundle.HTTPHeaders,
+			HonestLimits: bundle.HonestLimits,
+		})
+	}
+
+	fmt.Fprintf(stdout, "WALLPHP Static AI Directive Bundle Written to %s (%d files)\n", *outDir, len(written))
+	for _, rel := range written {
+		fmt.Fprintf(stdout, "  - %s\n", rel)
+	}
+	fmt.Fprintf(stdout, "\nNotice: %s\n", bundle.HonestLimits)
+	return exitOK
+}
+
+func cmdAntiNull(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("anti-null", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	rootDir := fs.String("root", "", "Target directory to audit statically (required)")
+	manifestPath := fs.String("manifest", "", "Optional Ed25519 SignedManifest JSON file to verify")
+	pubKeyB64 := fs.String("pubkey", "", "Base64-encoded 32-byte Ed25519 public key (required when --manifest is set)")
+	asJSON := fs.Bool("json", false, "Emit structured JSON audit output")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+	if strings.TrimSpace(*rootDir) == "" {
+		fmt.Fprintln(stderr, "error: --root is required")
+		return exitError
+	}
+	if err := rejectTraversalOrNUL(*rootDir); err != nil {
+		fmt.Fprintf(stderr, "error: invalid --root: %v\n", err)
+		return exitError
+	}
+	if (strings.TrimSpace(*manifestPath) != "") != (strings.TrimSpace(*pubKeyB64) != "") {
+		fmt.Fprintln(stderr, "error: --manifest and --pubkey must both be provided together")
+		return exitError
+	}
+
+	limits := config.DefaultScanLimits()
+	sc := scanner.New(clock.SystemClock{})
+	scanRes, err := sc.Scan(context.Background(), *rootDir, limits)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: scan target directory: %v\n", err)
+		return exitError
+	}
+
+	findings := make([]aipolicy.Finding, 0)
+	criticalCount := 0
+	warningCount := 0
+
+	for _, f := range scanRes.Files {
+		full := filepath.Join(scanRes.RootPath, filepath.FromSlash(f.RelPath))
+		raw, rErr := readBoundedFile(full, maxCLIReadBytes)
+		if rErr != nil {
+			continue
+		}
+		for _, hit := range aipolicy.ScanForNullingIndicators(f.RelPath, raw) {
+			findings = append(findings, hit)
+			if hit.Severity == "error" {
+				criticalCount++
+			} else {
+				warningCount++
+			}
+		}
+	}
+
+	if aiWarn, aiErr := aipolicy.AuditProjectAIProtection(scanRes.RootPath); aiErr == nil {
+		for _, w := range aiWarn {
+			findings = append(findings, w)
+			warningCount++
+		}
+	}
+
+	var manifestReport *aipolicy.IntegrityReport
+	manifestFailed := false
+
+	if strings.TrimSpace(*manifestPath) != "" {
+		pubKey, err := decodeEd25519PublicKey(*pubKeyB64)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: invalid --pubkey: %v\n", err)
+			return exitError
+		}
+		mRaw, err := readBoundedFile(*manifestPath, maxCLIReadBytes)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: read --manifest: %v\n", err)
+			return exitError
+		}
+		var signed aipolicy.SignedManifest
+		if err := json.Unmarshal(mRaw, &signed); err != nil {
+			fmt.Fprintf(stderr, "error: parse --manifest JSON: %v\n", err)
+			return exitPolicyBlocked
+		}
+		intRep, vErr := aipolicy.VerifyManifest(scanRes.RootPath, signed, pubKey)
+		manifestReport = &intRep
+		if vErr != nil || !intRep.Valid {
+			manifestFailed = true
+		}
+	}
+
+	passed := criticalCount == 0 && !manifestFailed
+	verdict := "PASS"
+	if !passed {
+		verdict = "TAMPERED / CRITICAL FINDINGS — BLOCKED"
+	}
+
+	out := struct {
+		TargetPath     string                    `json:"target_path"`
+		Verdict        string                    `json:"verdict"`
+		Passed         bool                      `json:"passed"`
+		FilesScanned   int                       `json:"files_scanned"`
+		CriticalCount  int                       `json:"critical_count"`
+		WarningCount   int                       `json:"warning_count"`
+		ManifestReport *aipolicy.IntegrityReport `json:"manifest_report,omitempty"`
+		Findings       []aipolicy.Finding        `json:"findings"`
+		HonestLimits   string                    `json:"honest_limits"`
+	}{
+		TargetPath:     scanRes.RootPath,
+		Verdict:        verdict,
+		Passed:         passed,
+		FilesScanned:   scanRes.FileCount,
+		CriticalCount:  criticalCount,
+		WarningCount:   warningCount,
+		ManifestReport: manifestReport,
+		Findings:       findings,
+		HonestLimits:   aipolicy.HonestLimitsNotice(),
+	}
+
+	if *asJSON {
+		if code := writeJSON(stdout, stderr, out); code != exitOK {
+			return code
+		}
+	} else {
+		fmt.Fprintf(stdout, "WALLPHP Anti-Nulling Audit: %s\n", verdict)
+		fmt.Fprintf(stdout, "  Target:    %s\n", out.TargetPath)
+		fmt.Fprintf(stdout, "  Scanned:   %d files\n", out.FilesScanned)
+		fmt.Fprintf(stdout, "  Critical:  %d  Warnings: %d\n", out.CriticalCount, out.WarningCount)
+		if manifestReport != nil {
+			fmt.Fprintf(stdout, "  Manifest:  valid=%t checked_files=%d key_id=%s\n", manifestReport.Valid, manifestReport.CheckedFiles, manifestReport.KeyID)
+			if len(manifestReport.Errors) > 0 {
+				fmt.Fprintf(stdout, "  Manifest Errors: %s\n", strings.Join(manifestReport.Errors, "; "))
+			}
+		}
+		for _, f := range findings {
+			fmt.Fprintf(stdout, "  [%s] (%s) %s: %s\n", f.RuleID, f.Severity, f.FilePath, f.Summary)
+		}
+	}
+
+	if !passed {
+		return exitPolicyBlocked
+	}
+	return exitOK
+}
+
+func cmdPlugins(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("plugins", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+
+	reg := plugins.NewRegistry(nil)
+	items := reg.List()
+
+	if *asJSON {
+		return writeJSON(stdout, stderr, items)
+	}
+
+	fmt.Fprintf(stdout, "WALLPHP Built-In Verified Plugins (%d)\n", len(items))
+	for _, st := range items {
+		caps := make([]string, 0, len(st.Manifest.Capabilities))
+		for _, c := range st.Manifest.Capabilities {
+			caps = append(caps, string(c))
+		}
+		sort.Strings(caps)
+		fmt.Fprintf(stdout, "  - %s v%s [%s] enabled=%t caps=[%s]\n",
+			st.Manifest.ID, st.Manifest.Version, st.Manifest.TrustLevel, st.Enabled, strings.Join(caps, ", "))
+	}
+	return exitOK
+}
+
+func cmdSkills(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("skills", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	workspaceDir := fs.String("workspace", ".agents/skills", "Directory containing agentskills.io Workspace Agent Skills")
+	packsDir := fs.String("packs", "skills", "Directory containing WALLPHP Declarative Skill Packs")
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+
+	agentSkills, err := skills.LoadAgentSkillsRoot(*workspaceDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: validate workspace agent skills (%s): %v\n", *workspaceDir, err)
+		return exitError
+	}
+
+	skillPacks, err := skills.LoadSkillPacksRoot(*packsDir, nil, skills.LoadOptions{})
+	if err != nil {
+		fmt.Fprintf(stderr, "error: validate WALLPHP skill packs (%s): %v\n", *packsDir, err)
+		return exitError
+	}
+
+	if *asJSON {
+		return writeJSON(stdout, stderr, struct {
+			WorkspaceAgentSkills []skills.AgentSkill      `json:"workspace_agent_skills"`
+			SkillPacks           []skills.LoadedSkillPack `json:"skill_packs"`
+		}{
+			WorkspaceAgentSkills: agentSkills,
+			SkillPacks:           skillPacks,
+		})
+	}
+
+	fmt.Fprintf(stdout, "Workspace Agent Skills (%d validated from %s):\n", len(agentSkills), *workspaceDir)
+	for _, sk := range agentSkills {
+		fmt.Fprintf(stdout, "  - %s (%d lines): %s\n", sk.Name, sk.LineCount, sk.Description)
+	}
+	fmt.Fprintf(stdout, "\nWALLPHP Declarative Skill Packs (%d validated from %s):\n", len(skillPacks), *packsDir)
+	for _, p := range skillPacks {
+		fmt.Fprintf(stdout, "  - %s v%s [host=%s trust=%s]: %s\n",
+			p.Manifest.SkillID, p.Manifest.Version, p.Manifest.RuntimeHost, p.TrustLevel, p.Manifest.Name)
+	}
+	return exitOK
+}
+
+func cmdPrivacy(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("privacy", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+
+	policy := privacy.CurrentPolicy()
+	consent := privacy.DefaultConsentState()
+
+	if *asJSON {
+		return writeJSON(stdout, stderr, struct {
+			Policy          privacy.PolicyDocument `json:"policy"`
+			DefaultConsent  privacy.ConsentState   `json:"default_consent"`
+			CanUploadSource bool                   `json:"can_upload_source"`
+		}{
+			Policy:          policy,
+			DefaultConsent:  consent,
+			CanUploadSource: consent.CanUploadSource(),
+		})
+	}
+
+	fmt.Fprintf(stdout, "%s (v%s, effective %s)\n", policy.Title, policy.Version, policy.EffectiveDate)
+	fmt.Fprintf(stdout, "  Local-First Default:  %t\n", consent.LocalFirstOnly)
+	fmt.Fprintf(stdout, "  Block AI Egress:      %t\n", consent.BlockAIEgress)
+	fmt.Fprintf(stdout, "  Telemetry Enabled:    %t\n", consent.TelemetryEnabled)
+	fmt.Fprintf(stdout, "  Allow Source Upload:  %t\n", consent.CanUploadSource())
+	fmt.Fprintf(stdout, "  PCI-DSS Boundary:     %s\n", policy.PCIDSSBoundary)
+	fmt.Fprintf(stdout, "  GDPR Coverage:        %s\n", strings.Join(policy.GDPRArticles, ", "))
+	fmt.Fprintln(stdout, "  2026 CCPA/CPRA:")
+	for _, item := range policy.CCPACPRADisclosures {
+		fmt.Fprintf(stdout, "    - %s\n", item)
+	}
+	return exitOK
+}
+
+func cmdVerifyLicense(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("verify-license", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	payloadPath := fs.String("payload", "", "Path to signed WALLPHP entitlement JSON file (required)")
+	pubKeyB64 := fs.String("pubkey", "", "Base64-encoded 32-byte Ed25519 public key (required)")
+	keyIDFlag := fs.String("key-id", "", "Optional expected Key ID (defaults to payload.key_id)")
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+	if strings.TrimSpace(*payloadPath) == "" || strings.TrimSpace(*pubKeyB64) == "" {
+		fmt.Fprintln(stderr, "error: --payload and --pubkey are required")
+		return exitError
+	}
+
+	pubKey, err := decodeEd25519PublicKey(*pubKeyB64)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: invalid --pubkey: %v\n", err)
+		return exitError
+	}
+
+	raw, err := readBoundedFile(*payloadPath, maxCLIReadBytes)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: read --payload: %v\n", err)
+		return exitError
+	}
+
+	var envelope struct {
+		Payload         licensing.Entitlement `json:"payload"`
+		SignatureB64    string                `json:"signature_b64"`
+		SignatureBase64 string                `json:"signature_base64"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		fmt.Fprintf(stderr, "error: malformed entitlement JSON: %v\n", err)
+		return exitPolicyBlocked
+	}
+	sig := strings.TrimSpace(envelope.SignatureB64)
+	if sig == "" {
+		sig = strings.TrimSpace(envelope.SignatureBase64)
+	}
+	signed := licensing.SignedEntitlement{
+		Payload:         envelope.Payload,
+		SignatureBase64: sig,
+	}
+
+	kid := strings.TrimSpace(*keyIDFlag)
+	if kid == "" {
+		kid = strings.TrimSpace(signed.Payload.KeyID)
+	}
+	if kid == "" {
+		fmt.Fprintln(stderr, "error: entitlement missing key_id")
+		return exitPolicyBlocked
+	}
+
+	ring := licensing.NewKeyRing()
+	if err := ring.AddPublicKey(kid, pubKey, licensing.KeyStatusActive); err != nil {
+		fmt.Fprintf(stderr, "error: register public key: %v\n", err)
+		return exitError
+	}
+	verifier, err := licensing.NewVerifier(ring)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: create verifier: %v\n", err)
+		return exitError
+	}
+
+	vErr := verifier.Verify(signed, time.Now().UTC())
+	valid := vErr == nil
+
+	res := struct {
+		Valid          bool     `json:"valid"`
+		KeyID          string   `json:"key_id"`
+		LicenseID      string   `json:"license_id"`
+		PlanCode       string   `json:"plan_code"`
+		Status         string   `json:"status"`
+		ExpiresAt      string   `json:"expires_at"`
+		UnlockedSkills []string `json:"unlocked_skills"`
+		Error          string   `json:"error,omitempty"`
+	}{
+		Valid:          valid,
+		KeyID:          signed.Payload.KeyID,
+		LicenseID:      signed.Payload.LicenseID,
+		PlanCode:       signed.Payload.PlanCode,
+		Status:         signed.Payload.Status,
+		ExpiresAt:      signed.Payload.ExpiresAt.UTC().Format(time.RFC3339),
+		UnlockedSkills: signed.Payload.Skills,
+	}
+	if vErr != nil {
+		res.Error = vErr.Error()
+	}
+
+	if *asJSON {
+		if code := writeJSON(stdout, stderr, res); code != exitOK {
+			return code
+		}
+	} else if valid {
+		fmt.Fprintf(stdout, "VALID: Ed25519 entitlement verified (license=%s plan=%s key_id=%s expires=%s)\n",
+			res.LicenseID, res.PlanCode, res.KeyID, res.ExpiresAt)
+	} else {
+		fmt.Fprintf(stdout, "INVALID: Ed25519 entitlement verification failed closed: %v\n", vErr)
+	}
+
+	if !valid {
+		return exitPolicyBlocked
+	}
+	return exitOK
+}
+
+func cmdVersion(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "Emit structured JSON output")
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
+
+	info := struct {
+		Product   string `json:"product"`
+		Version   string `json:"version"`
+		GoVersion string `json:"go_version"`
+		Platform  string `json:"platform"`
+	}{
+		Product:   "wallphp-cli",
+		Version:   app.AppVersion,
+		GoVersion: runtime.Version(),
+		Platform:  runtime.GOOS + "/" + runtime.GOARCH,
+	}
+	if *asJSON {
+		return writeJSON(stdout, stderr, info)
+	}
+	fmt.Fprintf(stdout, "%s %s (%s %s)\n", info.Product, info.Version, info.GoVersion, info.Platform)
+	return exitOK
+}
+
+func decodeEd25519PublicKey(b64 string) (ed25519.PublicKey, error) {
+	trimmed := strings.TrimSpace(b64)
+	raw, err := base64.StdEncoding.DecodeString(trimmed)
+	if err != nil {
+		raw, err = base64.RawStdEncoding.DecodeString(trimmed)
+	}
+	if err != nil {
+		return nil, errors.New("invalid base64 encoding")
+	}
+	if len(raw) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("expected %d-byte Ed25519 public key, got %d bytes", ed25519.PublicKeySize, len(raw))
+	}
+	return ed25519.PublicKey(raw), nil
+}
+
+func readBoundedFile(path string, maxBytes int64) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, errors.New("file must be a regular non-symlink file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("file exceeds max size %d bytes", maxBytes)
+	}
+	return data, nil
+}
+
+func rejectTraversalOrNUL(p string) error {
+	if strings.ContainsRune(p, '\x00') {
+		return errors.New("NUL byte rejected")
+	}
+	norm := strings.ReplaceAll(p, "\\", "/")
+	for _, seg := range strings.Split(norm, "/") {
+		if seg == ".." {
+			return errors.New("path traversal segment (..) rejected")
+		}
+	}
+	return nil
+}
+
+func writeJSON(stdout, stderr io.Writer, v any) int {
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		fmt.Fprintf(stderr, "error: encode json: %v\n", err)
+		return exitError
+	}
+	return exitOK
+}
+
+func emptyFallback(s, fallback string) string {
+	if strings.TrimSpace(s) == "" {
+		return fallback
+	}
+	return s
+}

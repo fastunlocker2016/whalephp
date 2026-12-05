@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "skill_id": "pack.payment-mor-integration",
+  "name": "Payment Merchant of Record Integration",
+  "version": "1.0.0",
+  "tier": "declarative-pack",
+  "runtime_host": "owner-api",
+  "min_wallphp_version": "0.1.0",
+  "trust_mode": "built-in",
+  "description": "Server-side Merchant of Record billing contracts (Paddle Billing, Polar.sh, optional Stripe), HMAC/Standard Webhooks verification, and PCI-DSS SAQ-A rules.",
+  "capabilities": [
+    "crypto:verify",
+    "payment:webhook"
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "0298ac66eea82e112478853643d47d143199f342c33672ec3d796a6a276ea7b8"
+    }
+  ],
+  "rules": {
+    "pci_boundary": "SAQ-A",
+    "providers": {
+      "primary_mor": "paddle",
+      "secondary_mor": "polar",
+      "optional_enterprise": "stripe",
+      "deprecated_excluded": [
+        "lemon_squeezy"
+      ]
+    },
+    "webhook_requirements": {
+      "signature_verification": "required",
+      "replay_tolerance_seconds": 300,
+      "idempotent_event_store": "payment_events"
+    },
+    "prohibited_data": [
+      "raw_pan",
+      "cvv",
+      "bank_credentials"
+    ]
+  }
+}

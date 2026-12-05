@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "skill_id": "pack.laravel-architecture",
+  "name": "Laravel Architecture & Selective Protection",
+  "version": "1.0.0",
+  "tier": "declarative-pack",
+  "runtime_host": "desktop",
+  "min_wallphp_version": "0.1.0",
+  "trust_mode": "built-in",
+  "description": "Declarative Laravel project markers, safe selective-encoding exclusions, and Composer/Artisan validation checklists.",
+  "capabilities": [
+    "fs:read",
+    "php:inspect",
+    "report:export"
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "673bc022adeb952c117dd4f3a77b02d26e6cdcdef1133cdd7ea003dfcff61fea"
+    }
+  ],
+  "rules": {
+    "framework_markers": [
+      "artisan",
+      "composer.json",
+      "bootstrap/app.php",
+      "public/index.php"
+    ],
+    "default_readable_exclusions": [
+      "public/index.php",
+      "bootstrap/",
+      "config/",
+      "database/migrations/",
+      "resources/views/",
+      "storage/",
+      "vendor/",
+      "composer.json",
+      "composer.lock"
+    ],
+    "quality_gates": [
+      "composer validate --strict",
+      "php -l",
+      "php artisan about",
+      "php artisan migrate --pretend",
+      "phpunit_feature_tests"
+    ]
+  }
+}

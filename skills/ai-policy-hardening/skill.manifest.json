@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "skill_id": "pack.ai-policy-hardening",
+  "name": "AI Policy Hardening & Anti-Nulling",
+  "version": "1.0.0",
+  "tier": "declarative-pack",
+  "runtime_host": "desktop",
+  "min_wallphp_version": "0.1.0",
+  "trust_mode": "built-in",
+  "description": "Declarative December 2026 static AI opt-out directives (IETF AIPREF, ai.txt/ai.json, W3C TDMRep, IDE ignores) and static anti-nulling rules.",
+  "capabilities": [
+    "fs:read",
+    "policy:ai",
+    "crypto:verify",
+    "report:export"
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "8187ed646ca3a2e1f16ce6fa49bf5c45135a226f9c436c49fcb3878cc6a6de1e"
+    }
+  ],
+  "rules": {
+    "robots_unified_token": "__usage_ai-training",
+    "named_ai_crawler_count": 15,
+    "required_http_headers": {
+      "Content-Usage": "train-ai=n, ai-use=n",
+      "X-Robots-Tag": "noai, noimageai, noindex",
+      "tdm-reservation": "1"
+    },
+    "well_known_files": [
+      ".well-known/ai.txt",
+      ".well-known/ai.json",
+      ".well-known/tdmrep.json"
+    ],
+    "ide_ignore_files": [
+      ".aiignore",
+      ".cursorignore",
+      ".claudeignore",
+      ".copilotignore",
+      ".geminiignore",
+      ".codeiumignore"
+    ],
+    "anti_nulling_rules": [
+      "AN-001",
+      "AN-002",
+      "AN-003",
+      "AN-004",
+      "AN-005"
+    ],
+    "honest_limits_required": true
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "skill_id": "pack.php-runtime-validation",
+  "name": "PHP Runtime & Vendor ABI Validation",
+  "version": "1.0.0",
+  "tier": "declarative-pack",
+  "runtime_host": "desktop",
+  "min_wallphp_version": "0.1.0",
+  "trust_mode": "built-in",
+  "description": "Declarative PHP Zend ABI matching rules, CLI vs Web/FPM SAPI separation, and read-only PHPcube/ionCube preflight checks.",
+  "capabilities": [
+    "php:inspect",
+    "vendor:preflight",
+    "report:export"
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "2a8bccec25e1d93b56f86d0bde578b5343d8c18e9429db5b987bf151d7b938ad"
+    }
+  ],
+  "rules": {
+    "abi_axes": [
+      "php_minor_version",
+      "zend_module_api_no",
+      "os",
+      "architecture",
+      "thread_safety_nts_zts",
+      "debug_mode",
+      "compiler_runtime",
+      "libc",
+      "sapi"
+    ],
+    "separate_cli_and_web_sapi": true,
+    "independent_os_evidence": [
+      "ubuntu",
+      "windows"
+    ],
+    "canonical_statuses": [
+      "Verified",
+      "Vendor-stated",
+      "Planned",
+      "Blocked",
+      "Unsupported",
+      "Unknown"
+    ]
+  }
+}
