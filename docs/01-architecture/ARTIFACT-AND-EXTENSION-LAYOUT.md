@@ -67,3 +67,14 @@ Record artifact/version, SHA-256, signature, source commit, build workflow, PHP/
 
 ## Distribution
 Never commit proprietary vendor DLL/SO. Never package loaders until redistribution rights are verified. Never download arbitrary binaries from mirrors. Verify origin, signature/hash and release notes. Prefer host-provided loader. Keep WALLPHP desktop binary and target PHP extension separate.
+
+## PHP upstream references
+
+The ABI and loading rules above follow the PHP project's own documentation:
+- Windows extension installation and DLL build matching: https://www.php.net/manual/en/install.pecl.windows.php
+- Shared extension build process using phpize: https://www.php.net/manual/en/install.pecl.phpize.php
+- Extension loading directives and ini behavior: https://www.php.net/manual/en/ini.core.php
+- Zend module API, debug and thread-safety build identifiers: https://wiki.php.net/internals/extensions
+- PHP thread-safety build configuration: https://www.php.net/manual/en/configure.about.php
+
+These references explain why a DLL/SO cannot be treated as a universal binary. WALLPHP must inspect the exact PHP build before recommending an extension.
