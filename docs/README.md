@@ -13,6 +13,7 @@ This is the canonical product, architecture, security, implementation and releas
 - [Platform compatibility](04-platforms/COMPATIBILITY-MATRIX.md)
 - [Threat model](05-security/THREAT-MODEL.md)
 - [Testing strategy](06-testing/TEST-STRATEGY.md)
+- [Phase 1 implementation blueprint](07-implementation/PHASE-1-IMPLEMENTATION-BLUEPRINT.md)
 - [Roadmap](08-roadmap/ROADMAP.md)
 
 ## Research and operations
