@@ -1161,6 +1161,156 @@ textarea:focus:not(:focus-visible) {
   color: var(--text-secondary);
 }
 
+/* Protection Studio — Engine Selector & Verification Lab (DESIGN-SYSTEM.md hairline craft) */
+.engine-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.engine-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: var(--bg-surface-1);
+  border: 1px solid var(--border-default);
+  border-left: 3px solid transparent;
+  border-radius: var(--radius-lg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out;
+}
+
+.engine-card:hover {
+  background: var(--bg-panel-hover);
+  border-color: var(--border-control);
+}
+
+.engine-card[aria-checked='true'] {
+  background: var(--bg-surface-2);
+  border-color: var(--accent-primary);
+  border-left-color: var(--accent-primary);
+}
+
+.engine-card-head {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.engine-card-title {
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 19px;
+}
+
+.engine-card-desc {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.engine-card-meta {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.checkbox-fieldset {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  margin: 0;
+}
+
+.checkbox-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-4);
+}
+
+.checkbox-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-ui);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.checkbox-item input[type='checkbox'] {
+  margin-top: 3px;
+  accent-color: var(--accent-fill);
+}
+
+.integrity-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.integrity-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-3);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.integrity-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.integrity-label {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.output-block {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-surface-2);
+}
+
+.output-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--border-default);
+  background: var(--bg-surface-1);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.output-block-pre {
+  margin: 0;
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-mono);
+  line-height: 18px;
+  color: var(--text-primary);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* Responsive Layout (< 960px graceful stacked navigation) */
 @media (max-width: 1120px) {
   .readiness-strip {
@@ -1174,6 +1324,11 @@ textarea:focus:not(:focus-visible) {
   .readiness-cell:nth-child(1),
   .readiness-cell:nth-child(2) {
     border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .engine-grid,
+  .integrity-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1230,13 +1385,20 @@ textarea:focus:not(:focus-visible) {
 
   .split-grid,
   .split-grid-asymmetric,
-  .form-grid {
+  .form-grid,
+  .engine-grid,
+  .checkbox-grid,
+  .integrity-grid {
     grid-template-columns: 1fr;
   }
 
   .view-header {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .view-actions {
+    flex-wrap: wrap;
   }
 
   .topbar-meta-hide-sm {

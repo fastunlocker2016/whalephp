@@ -26,7 +26,8 @@
     | 'trash'
     | 'edit'
     | 'external'
-    | 'wifi-off';
+    | 'wifi-off'
+    | 'play';
 
   interface Props {
     name: IconName;
@@ -149,5 +150,7 @@
     <path d="M5 12.9a10 10 0 0 1 5.2-2.7" />
     <path d="M16.2 10.7a10 10 0 0 1 2.8 2.2" />
     <circle cx="12" cy="19.5" r="0.8" fill="currentColor" />
+  {:else if name === 'play'}
+    <polygon points="6 4 20 12 6 20 6 4" />
   {/if}
 </svg>

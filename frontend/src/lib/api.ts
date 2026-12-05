@@ -8,7 +8,11 @@ import {
   createInitialProjects,
   createInitialVendorPreflight,
   createInitialWarnings,
+  createLivePHPValidationResult,
+  createLiveProtectionDemoResult,
   createPrivacyPolicyResponse,
+  createProtectionExecuteResult,
+  createProtectionPlan,
   createSampleReport,
   generateAIDirectiveBundle
 } from './fixtures';
@@ -23,6 +27,8 @@ import type {
   DesktopAppBridge,
   JobRecord,
   LicenseVerificationResult,
+  LivePHPValidationRequest,
+  LivePHPValidationResult,
   OverviewResponse,
   PHPRuntimeResponse,
   PluginItem,
@@ -30,10 +36,20 @@ import type {
   PrivacyPolicyResponse,
   ProjectRecord,
   ProjectStack,
+  ProtectionExecuteRequest,
+  ProtectionExecuteResult,
+  ProtectionPlanRequest,
+  ProtectionPlanResult,
   RunInspectionRequest,
   RuntimeMode,
   VendorPreflightResponse
 } from './types';
+
+export const RUNTIME_MODE_LABELS: Record<RuntimeMode, string> = {
+  wails: 'Wails Go Core',
+  'live-rpc': 'Live Go Core (Local RPC)',
+  preview: 'Preview Mode (Local Fixtures)'
+};
 
 interface WailsWindow extends Window {
   go?: {
@@ -51,6 +67,38 @@ function getWailsDesktopApp(): Partial<DesktopAppBridge> | null {
 
 export function detectRuntimeMode(): RuntimeMode {
   return getWailsDesktopApp() ? 'wails' : 'preview';
+}
+
+export function shouldAttemptRpcProbe(): boolean {
+  if (import.meta.env?.MODE === 'test') return false;
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return false;
+  const proto = window.location?.protocol ?? '';
+  const host = window.location?.hostname ?? '';
+  return proto.startsWith('http') && host.length > 0;
+}
+
+export async function probeLiveRpcHealth(
+  fetchImpl: typeof fetch = fetch,
+  baseUrl = '',
+  timeoutMs = 2500
+): Promise<boolean> {
+  if (typeof fetchImpl !== 'function') return false;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetchImpl(`${baseUrl}/api/health`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller?.signal
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ok?: unknown; mode?: unknown };
+    return data?.ok === true && data?.mode === 'live-rpc';
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function detectStackFromPath(name: string, rootPath: string): { stack: ProjectStack; phpConstraint: string } {
@@ -476,21 +524,273 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
       hostingChecks: this.vendorPreflight.hostingChecks.map((h) => ({ ...h }))
     };
   }
+
+  async PlanProtection(req: ProtectionPlanRequest): Promise<ProtectionPlanResult> {
+    const sourcePath = req.sourcePath.trim();
+    if (!sourcePath) {
+      throw new Error('Provide a local source path to build a protection dry-run plan.');
+    }
+    if (sourcePath.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(sourcePath)) {
+      throw new Error('Unsafe source path rejected: traversal (..) and NUL bytes are not permitted.');
+    }
+    return createProtectionPlan(req);
+  }
+
+  async ExecuteProtection(req: ProtectionExecuteRequest): Promise<ProtectionExecuteResult> {
+    const sourcePath = req.sourcePath.trim();
+    const outputDir = req.outputDir.trim();
+    const zipOutputPath = req.zipOutputPath.trim();
+    const phpBinaryPath = req.phpBinaryPath.trim();
+    const encoderBinaryPath = req.encoderBinaryPath.trim();
+
+    if (!sourcePath) {
+      throw new Error('Source path is required.');
+    }
+    if (!outputDir) {
+      throw new Error('Isolated output directory is required.');
+    }
+    for (const candidate of [sourcePath, outputDir, zipOutputPath, req.licenseFilePath.trim()]) {
+      if (candidate && (candidate.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(candidate))) {
+        throw new Error('Unsafe path rejected: traversal (..) and NUL bytes are not permitted.');
+      }
+    }
+    if (isInsideDirectory(outputDir, sourcePath)) {
+      throw new Error(
+        'Security invariant blocked write: isolated output directory must reside outside the source tree.'
+      );
+    }
+    if (zipOutputPath && isInsideDirectory(zipOutputPath, sourcePath)) {
+      throw new Error(
+        'Security invariant blocked write: ZIP archive path must reside outside the source tree.'
+      );
+    }
+    if (phpBinaryPath && /[;&|`$<>]/.test(phpBinaryPath)) {
+      throw new Error('Shell metacharacters in PHP binary path are rejected.');
+    }
+    if (encoderBinaryPath && /[;&|`$<>]/.test(encoderBinaryPath)) {
+      throw new Error('Shell metacharacters in vendor encoder binary path are rejected.');
+    }
+    if ((req.engine === 'phpcube' || req.engine === 'ioncube') && !encoderBinaryPath) {
+      throw new Error(
+        `Licensed ${req.engine === 'phpcube' ? 'PHPcube V2' : 'ionCube Encoder 15'} CLI binary path is required. WALLPHP never bypasses vendor licenses or fabricates vendor-encoded output.`
+      );
+    }
+
+    return createProtectionExecuteResult(req);
+  }
+
+  async RunLivePHPValidation(req: LivePHPValidationRequest): Promise<LivePHPValidationResult> {
+    const outputDir = req.outputDir.trim();
+    const phpBinaryPath = req.phpBinaryPath.trim();
+    if (!outputDir) {
+      throw new Error('Specify a protected output directory to validate.');
+    }
+    if (outputDir.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(outputDir)) {
+      throw new Error('Unsafe output directory path rejected.');
+    }
+    if (phpBinaryPath && /[;&|`$<>]/.test(phpBinaryPath)) {
+      throw new Error('Shell metacharacters in PHP binary path are rejected.');
+    }
+    return createLivePHPValidationResult(req);
+  }
+
+  async RunLiveProtectionDemo(): Promise<ProtectionExecuteResult> {
+    return createLiveProtectionDemoResult();
+  }
+}
+
+export class HttpRpcDesktopBridge implements DesktopAppBridge {
+  private readonly fetchImpl: typeof fetch;
+  private readonly baseUrl: string;
+
+  constructor(fetchImpl: typeof fetch = fetch, baseUrl = '') {
+    this.fetchImpl = fetchImpl;
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  private async invoke<T>(method: keyof DesktopAppBridge, payload: unknown = {}): Promise<T> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/rpc/${method}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify(payload ?? {})
+    });
+
+    if (!res.ok) {
+      let message = `RPC ${method} failed (HTTP ${res.status})`;
+      try {
+        const body = (await res.json()) as { error?: unknown };
+        if (typeof body?.error === 'string' && body.error.trim().length > 0) {
+          message = body.error.trim();
+        }
+      } catch {
+        // Ignore non-JSON error body and keep status-based message.
+      }
+      throw new Error(message);
+    }
+
+    if (res.status === 204) {
+      return undefined as T;
+    }
+
+    const text = await res.text();
+    if (!text.trim()) {
+      return undefined as T;
+    }
+    return JSON.parse(text) as T;
+  }
+
+  GetOverview(): Promise<OverviewResponse> {
+    return this.invoke<OverviewResponse>('GetOverview', {});
+  }
+
+  ListProjects(): Promise<ProjectRecord[]> {
+    return this.invoke<ProjectRecord[]>('ListProjects', {});
+  }
+
+  AddProject(req: AddProjectRequest): Promise<ProjectRecord> {
+    return this.invoke<ProjectRecord>('AddProject', req);
+  }
+
+  RenameProject(id: string, newName: string): Promise<ProjectRecord> {
+    return this.invoke<ProjectRecord>('RenameProject', { id, newName });
+  }
+
+  async RemoveProject(id: string): Promise<void> {
+    await this.invoke<Record<string, unknown>>('RemoveProject', { id });
+  }
+
+  RunInspection(req: RunInspectionRequest): Promise<JobRecord> {
+    return this.invoke<JobRecord>('RunInspection', req);
+  }
+
+  CancelJob(jobId: string): Promise<JobRecord> {
+    return this.invoke<JobRecord>('CancelJob', { jobId });
+  }
+
+  ListJobs(): Promise<JobRecord[]> {
+    return this.invoke<JobRecord[]>('ListJobs', {});
+  }
+
+  InspectPHPRuntime(binaryPath: string): Promise<PHPRuntimeResponse> {
+    return this.invoke<PHPRuntimeResponse>('InspectPHPRuntime', { binaryPath });
+  }
+
+  GenerateAIDirectives(profile: AIDirectiveProfile): Promise<AIDirectiveBundle> {
+    return this.invoke<AIDirectiveBundle>('GenerateAIDirectives', profile);
+  }
+
+  RunAntiNullingAudit(req: AntiNullingAuditRequest): Promise<AntiNullingAuditResult> {
+    return this.invoke<AntiNullingAuditResult>('RunAntiNullingAudit', req);
+  }
+
+  ListPluginsAndSkills(): Promise<PluginsAndSkillsResponse> {
+    return this.invoke<PluginsAndSkillsResponse>('ListPluginsAndSkills', {});
+  }
+
+  TogglePlugin(id: string, enabled: boolean): Promise<PluginItem> {
+    return this.invoke<PluginItem>('TogglePlugin', { id, enabled });
+  }
+
+  GetBillingStatus(): Promise<BillingStatusResponse> {
+    return this.invoke<BillingStatusResponse>('GetBillingStatus', {});
+  }
+
+  VerifyLicensePayload(payloadJson: string): Promise<LicenseVerificationResult> {
+    return this.invoke<LicenseVerificationResult>('VerifyLicensePayload', { payloadJson });
+  }
+
+  GetPrivacyPolicy(): Promise<PrivacyPolicyResponse> {
+    return this.invoke<PrivacyPolicyResponse>('GetPrivacyPolicy', {});
+  }
+
+  UpdateConsentPreferences(prefs: ConsentPreferences): Promise<ConsentPreferences> {
+    return this.invoke<ConsentPreferences>('UpdateConsentPreferences', prefs);
+  }
+
+  GetVendorPreflight(): Promise<VendorPreflightResponse> {
+    return this.invoke<VendorPreflightResponse>('GetVendorPreflight', {});
+  }
+
+  PlanProtection(req: ProtectionPlanRequest): Promise<ProtectionPlanResult> {
+    return this.invoke<ProtectionPlanResult>('PlanProtection', req);
+  }
+
+  ExecuteProtection(req: ProtectionExecuteRequest): Promise<ProtectionExecuteResult> {
+    return this.invoke<ProtectionExecuteResult>('ExecuteProtection', req);
+  }
+
+  RunLivePHPValidation(req: LivePHPValidationRequest): Promise<LivePHPValidationResult> {
+    return this.invoke<LivePHPValidationResult>('RunLivePHPValidation', req);
+  }
+
+  RunLiveProtectionDemo(): Promise<ProtectionExecuteResult> {
+    return this.invoke<ProtectionExecuteResult>('RunLiveProtectionDemo', {});
+  }
 }
 
 export interface WallphpClient {
-  mode: RuntimeMode;
-  modeLabel: string;
+  readonly mode: RuntimeMode;
+  readonly modeLabel: string;
   bridge: DesktopAppBridge;
+  ready?: Promise<RuntimeMode>;
+  onModeChange?: (listener: (mode: RuntimeMode, modeLabel: string) => void) => () => void;
   dispose: () => void;
 }
 
-export function createDesktopClient(overrideBridge?: DesktopAppBridge): WallphpClient {
+export interface CreateDesktopClientOptions {
+  enableRpcProbe?: boolean;
+  fetchImpl?: typeof fetch;
+  rpcBaseUrl?: string;
+}
+
+const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
+  'GetOverview',
+  'ListProjects',
+  'AddProject',
+  'RenameProject',
+  'RemoveProject',
+  'RunInspection',
+  'CancelJob',
+  'ListJobs',
+  'InspectPHPRuntime',
+  'GenerateAIDirectives',
+  'RunAntiNullingAudit',
+  'ListPluginsAndSkills',
+  'TogglePlugin',
+  'GetBillingStatus',
+  'VerifyLicensePayload',
+  'GetPrivacyPolicy',
+  'UpdateConsentPreferences',
+  'GetVendorPreflight',
+  'PlanProtection',
+  'ExecuteProtection',
+  'RunLivePHPValidation',
+  'RunLiveProtectionDemo'
+];
+
+function buildDelegatedBridge(
+  resolver: <K extends keyof DesktopAppBridge>(method: K) => DesktopAppBridge[K]
+): DesktopAppBridge {
+  const entries = {} as Record<keyof DesktopAppBridge, DesktopAppBridge[keyof DesktopAppBridge]>;
+  for (const method of ALL_BRIDGE_METHODS) {
+    entries[method] = resolver(method);
+  }
+  return entries as unknown as DesktopAppBridge;
+}
+
+export function createDesktopClient(
+  overrideBridge?: DesktopAppBridge,
+  options?: CreateDesktopClientOptions
+): WallphpClient {
   if (overrideBridge) {
     return {
       mode: 'preview',
-      modeLabel: 'Preview Mode (Local Fixtures)',
+      modeLabel: RUNTIME_MODE_LABELS.preview,
       bridge: overrideBridge,
+      ready: Promise.resolve('preview'),
       dispose: () => {
         if (overrideBridge instanceof PreviewDesktopBridge) {
           overrideBridge.dispose();
@@ -502,51 +802,95 @@ export function createDesktopClient(overrideBridge?: DesktopAppBridge): WallphpC
   const wailsApp = getWailsDesktopApp();
   const fallback = new PreviewDesktopBridge();
 
-  if (!wailsApp) {
+  // Priority 1: Native Wails DesktopApp IPC
+  if (wailsApp) {
+    const bridge = buildDelegatedBridge(<K extends keyof DesktopAppBridge>(method: K): DesktopAppBridge[K] => {
+      return ((...args: unknown[]) => {
+        const fn = wailsApp[method] as ((...a: unknown[]) => Promise<unknown>) | undefined;
+        if (typeof fn === 'function') {
+          return Promise.resolve(fn.apply(wailsApp, args));
+        }
+        const fb = fallback[method] as (...a: unknown[]) => Promise<unknown>;
+        return fb.apply(fallback, args);
+      }) as DesktopAppBridge[K];
+    });
+
     return {
-      mode: 'preview',
-      modeLabel: 'Preview Mode (Local Fixtures)',
-      bridge: fallback,
+      mode: 'wails',
+      modeLabel: RUNTIME_MODE_LABELS.wails,
+      bridge,
+      ready: Promise.resolve('wails'),
       dispose: () => fallback.dispose()
     };
   }
 
-  const delegate = <K extends keyof DesktopAppBridge>(method: K): DesktopAppBridge[K] => {
-    return ((...args: unknown[]) => {
-      const fn = wailsApp[method] as ((...a: unknown[]) => Promise<unknown>) | undefined;
-      if (typeof fn === 'function') {
-        return Promise.resolve(fn.apply(wailsApp, args));
+  // Priority 2: Lazy single probe for `wallphp-cli serve-preview` local HTTP RPC bridge
+  const attemptRpc = options?.enableRpcProbe ?? shouldAttemptRpcProbe();
+  if (attemptRpc) {
+    const fetchImpl = options?.fetchImpl ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : undefined);
+    const rpcBaseUrl = options?.rpcBaseUrl ?? '';
+    const rpcBridge = fetchImpl ? new HttpRpcDesktopBridge(fetchImpl, rpcBaseUrl) : null;
+
+    let currentMode: RuntimeMode = 'preview';
+    let disposed = false;
+    const listeners = new Set<(mode: RuntimeMode, modeLabel: string) => void>();
+
+    const probePromise: Promise<RuntimeMode> = rpcBridge && fetchImpl
+      ? probeLiveRpcHealth(fetchImpl, rpcBaseUrl).then((ok) => {
+          if (disposed) return currentMode;
+          if (ok) {
+            currentMode = 'live-rpc';
+            for (const listener of listeners) {
+              listener(currentMode, RUNTIME_MODE_LABELS[currentMode]);
+            }
+          }
+          return currentMode;
+        })
+      : Promise.resolve('preview');
+
+    const bridge = buildDelegatedBridge(<K extends keyof DesktopAppBridge>(method: K): DesktopAppBridge[K] => {
+      return (async (...args: unknown[]) => {
+        const mode = await probePromise;
+        if (mode === 'live-rpc' && rpcBridge) {
+          const fn = rpcBridge[method] as (...a: unknown[]) => Promise<unknown>;
+          return fn.apply(rpcBridge, args);
+        }
+        const fb = fallback[method] as (...a: unknown[]) => Promise<unknown>;
+        return fb.apply(fallback, args);
+      }) as DesktopAppBridge[K];
+    });
+
+    return {
+      get mode(): RuntimeMode {
+        return currentMode;
+      },
+      get modeLabel(): string {
+        return RUNTIME_MODE_LABELS[currentMode];
+      },
+      bridge,
+      ready: probePromise,
+      onModeChange: (listener: (mode: RuntimeMode, modeLabel: string) => void) => {
+        listeners.add(listener);
+        listener(currentMode, RUNTIME_MODE_LABELS[currentMode]);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      dispose: () => {
+        disposed = true;
+        listeners.clear();
+        fallback.dispose();
       }
-      const fb = fallback[method] as (...a: unknown[]) => Promise<unknown>;
-      return fb.apply(fallback, args);
-    }) as DesktopAppBridge[K];
-  };
+    };
+  }
 
-  const bridge: DesktopAppBridge = {
-    GetOverview: delegate('GetOverview'),
-    ListProjects: delegate('ListProjects'),
-    AddProject: delegate('AddProject'),
-    RenameProject: delegate('RenameProject'),
-    RemoveProject: delegate('RemoveProject'),
-    RunInspection: delegate('RunInspection'),
-    CancelJob: delegate('CancelJob'),
-    ListJobs: delegate('ListJobs'),
-    InspectPHPRuntime: delegate('InspectPHPRuntime'),
-    GenerateAIDirectives: delegate('GenerateAIDirectives'),
-    RunAntiNullingAudit: delegate('RunAntiNullingAudit'),
-    ListPluginsAndSkills: delegate('ListPluginsAndSkills'),
-    TogglePlugin: delegate('TogglePlugin'),
-    GetBillingStatus: delegate('GetBillingStatus'),
-    VerifyLicensePayload: delegate('VerifyLicensePayload'),
-    GetPrivacyPolicy: delegate('GetPrivacyPolicy'),
-    UpdateConsentPreferences: delegate('UpdateConsentPreferences'),
-    GetVendorPreflight: delegate('GetVendorPreflight')
-  };
-
+  // Priority 3: Standalone static preview / Vitest local fixtures (zero network calls)
   return {
-    mode: 'wails',
-    modeLabel: 'Wails Go Core',
-    bridge,
+    mode: 'preview',
+    modeLabel: RUNTIME_MODE_LABELS.preview,
+    bridge: fallback,
+    ready: Promise.resolve('preview'),
     dispose: () => fallback.dispose()
   };
 }
+

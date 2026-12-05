@@ -365,3 +365,119 @@ type PrivacyPolicyResponse struct {
 	Sections          []PrivacyPolicySection `json:"sections"`
 	Preferences       ConsentPreferences     `json:"preferences"`
 }
+
+// ProtectionPlanRequest mirrors frontend/src/lib/types.ts ProtectionPlanRequest.
+type ProtectionPlanRequest struct {
+	SourcePath    string `json:"sourcePath"`
+	InputMode     string `json:"inputMode"` // "directory" | "single_file" | "zip"
+	Engine        string `json:"engine"`    // "sealed-envelope" | "phpcube" | "ioncube"
+	ProductID     string `json:"productId"`
+	ProtectRoutes bool   `json:"protectRoutes"`
+}
+
+// ProtectionFilePlanDTO mirrors frontend/src/lib/types.ts ProtectionFilePlanDTO.
+type ProtectionFilePlanDTO struct {
+	RelPath     string `json:"relPath"`
+	Disposition string `json:"disposition"` // "protected" | "intentionally_readable" | "excluded" | "generated" | "runtime_dependency"
+	SizeBytes   int64  `json:"sizeBytes"`
+	SHA256      string `json:"sha256"`
+	Reason      string `json:"reason"`
+}
+
+// ProtectionPlanResult mirrors frontend/src/lib/types.ts ProtectionPlanResult.
+type ProtectionPlanResult struct {
+	SourcePath             string                  `json:"sourcePath"`
+	InputMode              string                  `json:"inputMode"`
+	Engine                 string                  `json:"engine"`
+	ProductID              string                  `json:"productId"`
+	SourceTreeDigestSHA256 string                  `json:"sourceTreeDigestSha256"`
+	ProtectedCount         int                     `json:"protectedCount"`
+	ReadableCount          int                     `json:"readableCount"`
+	ExcludedCount          int                     `json:"excludedCount"`
+	Files                  []ProtectionFilePlanDTO `json:"files"`
+	Warnings               []string                `json:"warnings"`
+	HonestyNotice          string                  `json:"honestyNotice"`
+}
+
+// ProtectionExecuteRequest mirrors frontend/src/lib/types.ts ProtectionExecuteRequest.
+type ProtectionExecuteRequest struct {
+	SourcePath         string `json:"sourcePath"`
+	OutputDir          string `json:"outputDir"`
+	ZipOutputPath      string `json:"zipOutputPath"`
+	InputMode          string `json:"inputMode"`
+	Engine             string `json:"engine"`
+	ProductID          string `json:"productId"`
+	ProtectRoutes      bool   `json:"protectRoutes"`
+	AttachAIDirectives bool   `json:"attachAiDirectives"`
+	RunLiveTest        bool   `json:"runLiveTest"`
+	LiveEntryRelPath   string `json:"liveEntryRelPath"`
+	RunHTTPTest        bool   `json:"runHttpTest"`
+	PHPBinaryPath      string `json:"phpBinaryPath"`
+	EncoderBinaryPath  string `json:"encoderBinaryPath"`
+	LicenseFilePath    string `json:"licenseFilePath"`
+}
+
+// TamperTestResultDTO mirrors frontend/src/lib/types.ts TamperTestResultDTO.
+type TamperTestResultDTO struct {
+	Name        string `json:"name"`
+	Passed      bool   `json:"passed"`
+	ExitCode    int    `json:"exitCode"`
+	ErrorOutput string `json:"errorOutput"`
+	Summary     string `json:"summary"`
+}
+
+// LivePHPValidationResult mirrors frontend/src/lib/types.ts LivePHPValidationResult.
+type LivePHPValidationResult struct {
+	Executed          bool                  `json:"executed"`
+	SkippedReason     string                `json:"skippedReason"`
+	HostOS            string                `json:"hostOs"`
+	HostArch          string                `json:"hostArch"`
+	PHPVersion        string                `json:"phpVersion"`
+	ThreadSafety      string                `json:"threadSafety"`
+	WebSAPIStatus     string                `json:"webSapiStatus"`
+	ZeroPlaintextPass bool                  `json:"zeroPlaintextPass"`
+	CLISuccess        bool                  `json:"cliSuccess"`
+	CLIExitCode       int                   `json:"cliExitCode"`
+	CLIOutput         string                `json:"cliOutput"`
+	CLIDurationMS     int64                 `json:"cliDurationMs"`
+	HTTPTested        bool                  `json:"httpTested"`
+	HTTPSuccess       bool                  `json:"httpSuccess"`
+	HTTPStatus        int                   `json:"httpStatus"`
+	HTTPOutput        string                `json:"httpOutput"`
+	HTTPDurationMS    int64                 `json:"httpDurationMs"`
+	TamperTests       []TamperTestResultDTO `json:"tamperTests"`
+	AllPassed         bool                  `json:"allPassed"`
+}
+
+// LivePHPValidationRequest mirrors frontend/src/lib/types.ts LivePHPValidationRequest.
+type LivePHPValidationRequest struct {
+	OutputDir     string `json:"outputDir"`
+	EntryRelPath  string `json:"entryRelPath"`
+	PHPBinaryPath string `json:"phpBinaryPath"`
+	RunHTTPTest   bool   `json:"runHttpTest"`
+	ProductID     string `json:"productId"`
+}
+
+// ProtectionExecuteResult mirrors frontend/src/lib/types.ts ProtectionExecuteResult.
+type ProtectionExecuteResult struct {
+	Engine                 string                   `json:"engine"`
+	ProductID              string                   `json:"productId"`
+	OutputDir              string                   `json:"outputDir"`
+	ZipOutputPath          string                   `json:"zipOutputPath"`
+	ZipVerified            bool                     `json:"zipVerified"`
+	ZipSHA256              string                   `json:"zipSha256"`
+	SourceUnchanged        bool                     `json:"sourceUnchanged"`
+	SourceTreeDigestSHA256 string                   `json:"sourceTreeDigestSha256"`
+	ProtectedCount         int                      `json:"protectedCount"`
+	ReadableCount          int                      `json:"readableCount"`
+	ExcludedCount          int                      `json:"excludedCount"`
+	GeneratedCount         int                      `json:"generatedCount"`
+	ManifestVerified       bool                     `json:"manifestVerified"`
+	ManifestKeyID          string                   `json:"manifestKeyId"`
+	AntiNullErrorCount     int                      `json:"antiNullErrorCount"`
+	AIDirectivesAttached   bool                     `json:"aiDirectivesAttached"`
+	Files                  []ProtectionFilePlanDTO  `json:"files"`
+	Warnings               []string                 `json:"warnings"`
+	HonestyNotice          string                   `json:"honestyNotice"`
+	LiveValidation         *LivePHPValidationResult `json:"liveValidation,omitempty"`
+}

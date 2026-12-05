@@ -143,6 +143,8 @@ type DesktopApp struct {
 	loadedSkillPacks []skills.LoadedSkillPack
 	verifiedLicense  *licensing.Entitlement
 	deviceHashPrefix string
+	ephemeralKeys    map[string]ephemeralBuildKey
+	ephemeralOrder   []string
 }
 
 // NewDesktopApp initializes WALLPHP's local-first desktop core with SQLite storage and all core services.
@@ -240,6 +242,7 @@ func NewDesktopAppWithOptions(cfg config.DesktopConfig, repoRoot string, opts ..
 		projectStats:     make(map[string]projectScanStats),
 		skillPackStates:  make(map[string]bool),
 		deviceHashPrefix: devPrefix,
+		ephemeralKeys:    make(map[string]ephemeralBuildKey),
 	}
 
 	app.loadPersistedPreferences(initCtx)
@@ -266,6 +269,11 @@ func (a *DesktopApp) Shutdown(_ context.Context) {
 		return
 	}
 	a.closed = true
+	for k, entry := range a.ephemeralKeys {
+		clear(entry.aesKey)
+		delete(a.ephemeralKeys, k)
+	}
+	a.ephemeralOrder = nil
 	db := a.db
 	a.mu.Unlock()
 

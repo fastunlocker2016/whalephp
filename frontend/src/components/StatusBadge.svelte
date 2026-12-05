@@ -17,14 +17,17 @@
       case 'Ed25519 Verified':
       case 'PASS':
       case 'Ready':
+      case 'protected':
         return { tone: 'badge-success', icon: 'check', dashed: false };
       case 'Vendor-stated':
       case 'Offline Grace':
       case 'cancelled':
       case 'Detected — Unverified':
+      case 'runtime_dependency':
         return { tone: 'badge-warning', icon: 'warning', dashed: false };
       case 'Blocked':
       case 'failed':
+      case 'FAIL':
       case 'Revoked':
       case 'Deprecated':
       case 'Unverified — Blocked':
@@ -33,11 +36,15 @@
       case 'running':
       case 'preflight':
       case 'queued':
+      case 'intentionally_readable':
+      case 'generated':
         return { tone: 'badge-info', icon: 'info', dashed: false };
       case 'Unsupported':
         return { tone: 'badge-neutral', icon: 'slash', dashed: true };
       case 'Planned':
         return { tone: 'badge-neutral', icon: 'calendar', dashed: false };
+      case 'excluded':
+        return { tone: 'badge-neutral', icon: 'slash', dashed: false };
       case 'Unknown':
       case 'Not Detected':
       default:

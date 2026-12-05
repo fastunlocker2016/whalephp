@@ -2,6 +2,7 @@ export type ViewId =
   | 'overview'
   | 'projects'
   | 'inspect'
+  | 'protection'
   | 'ai-policy'
   | 'skills'
   | 'runtime'
@@ -357,6 +358,123 @@ export interface PrivacyPolicyResponse {
   preferences: ConsentPreferences;
 }
 
+export type ProtectionInputMode = 'directory' | 'single_file' | 'zip';
+export type ProtectionEngine = 'sealed-envelope' | 'phpcube' | 'ioncube';
+export type ProtectionDisposition =
+  | 'protected'
+  | 'intentionally_readable'
+  | 'excluded'
+  | 'generated'
+  | 'runtime_dependency';
+
+export interface ProtectionPlanRequest {
+  sourcePath: string;
+  inputMode: ProtectionInputMode;
+  engine: ProtectionEngine;
+  productId: string;
+  protectRoutes: boolean;
+}
+
+export interface ProtectionFilePlanDTO {
+  relPath: string;
+  disposition: ProtectionDisposition;
+  sizeBytes: number;
+  sha256: string;
+  reason: string;
+}
+
+export interface ProtectionPlanResult {
+  sourcePath: string;
+  inputMode: string;
+  engine: string;
+  productId: string;
+  sourceTreeDigestSha256: string;
+  protectedCount: number;
+  readableCount: number;
+  excludedCount: number;
+  files: ProtectionFilePlanDTO[];
+  warnings: string[];
+  honestyNotice: string;
+}
+
+export interface ProtectionExecuteRequest {
+  sourcePath: string;
+  outputDir: string;
+  zipOutputPath: string;
+  inputMode: ProtectionInputMode;
+  engine: ProtectionEngine;
+  productId: string;
+  protectRoutes: boolean;
+  attachAiDirectives: boolean;
+  runLiveTest: boolean;
+  liveEntryRelPath: string;
+  runHttpTest: boolean;
+  phpBinaryPath: string;
+  encoderBinaryPath: string;
+  licenseFilePath: string;
+}
+
+export interface TamperTestResultDTO {
+  name: string;
+  passed: boolean;
+  exitCode: number;
+  errorOutput: string;
+  summary: string;
+}
+
+export interface LivePHPValidationResult {
+  executed: boolean;
+  skippedReason: string;
+  hostOs: string;
+  hostArch: string;
+  phpVersion: string;
+  threadSafety: string;
+  webSapiStatus: string;
+  zeroPlaintextPass: boolean;
+  cliSuccess: boolean;
+  cliExitCode: number;
+  cliOutput: string;
+  cliDurationMs: number;
+  httpTested: boolean;
+  httpSuccess: boolean;
+  httpStatus: number;
+  httpOutput: string;
+  httpDurationMs: number;
+  tamperTests: TamperTestResultDTO[];
+  allPassed: boolean;
+}
+
+export interface LivePHPValidationRequest {
+  outputDir: string;
+  entryRelPath: string;
+  phpBinaryPath: string;
+  runHttpTest: boolean;
+  productId: string;
+}
+
+export interface ProtectionExecuteResult {
+  engine: string;
+  productId: string;
+  outputDir: string;
+  zipOutputPath: string;
+  zipVerified: boolean;
+  zipSha256: string;
+  sourceUnchanged: boolean;
+  sourceTreeDigestSha256: string;
+  protectedCount: number;
+  readableCount: number;
+  excludedCount: number;
+  generatedCount: number;
+  manifestVerified: boolean;
+  manifestKeyId: string;
+  antiNullErrorCount: number;
+  aiDirectivesAttached: boolean;
+  files: ProtectionFilePlanDTO[];
+  warnings: string[];
+  honestyNotice: string;
+  liveValidation?: LivePHPValidationResult;
+}
+
 export interface DesktopAppBridge {
   GetOverview(): Promise<OverviewResponse>;
   ListProjects(): Promise<ProjectRecord[]>;
@@ -376,6 +494,10 @@ export interface DesktopAppBridge {
   GetPrivacyPolicy(): Promise<PrivacyPolicyResponse>;
   UpdateConsentPreferences(prefs: ConsentPreferences): Promise<ConsentPreferences>;
   GetVendorPreflight(): Promise<VendorPreflightResponse>;
+  PlanProtection(req: ProtectionPlanRequest): Promise<ProtectionPlanResult>;
+  ExecuteProtection(req: ProtectionExecuteRequest): Promise<ProtectionExecuteResult>;
+  RunLivePHPValidation(req: LivePHPValidationRequest): Promise<LivePHPValidationResult>;
+  RunLiveProtectionDemo(): Promise<ProtectionExecuteResult>;
 }
 
-export type RuntimeMode = 'wails' | 'preview';
+export type RuntimeMode = 'wails' | 'live-rpc' | 'preview';

@@ -4,15 +4,17 @@ import userEvent from '@testing-library/user-event';
 import App from '../App.svelte';
 import { createDesktopClient, PreviewDesktopBridge } from '../lib/api';
 
-function mountApp(initialView?: 'overview' | 'projects' | 'inspect' | 'ai-policy' | 'skills' | 'runtime' | 'billing' | 'settings') {
+import type { ViewId } from '../lib/types';
+
+function mountApp(initialView?: ViewId) {
   const bridge = new PreviewDesktopBridge();
   const client = createDesktopClient(bridge);
   const result = render(App, { props: { client, initialView } });
   return { ...result, bridge, client };
 }
 
-describe('WALLPHP Desktop UI — All 8 Views, Accessibility & Workflows', () => {
-  it('navigates across all 8 views via nav buttons and Alt+1..Alt+8 with single <h1> and aria-current', async () => {
+describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => {
+  it('navigates across all 9 views via nav buttons and Alt+1..Alt+9 with single <h1> and aria-current', async () => {
     const user = userEvent.setup();
     mountApp();
 
@@ -20,11 +22,12 @@ describe('WALLPHP Desktop UI — All 8 Views, Accessibility & Workflows', () => 
       { shortcut: '1', navLabel: 'Overview', heading: /^Overview$/ },
       { shortcut: '2', navLabel: 'Projects', heading: /^Projects$/ },
       { shortcut: '3', navLabel: 'Inspection & Dry-Run', heading: /^Inspection & Dry-Run$/ },
-      { shortcut: '4', navLabel: 'AI Policy & Anti-Nulling', heading: /^AI Policy & Anti-Nulling$/ },
-      { shortcut: '5', navLabel: 'Skills & Plugins', heading: /^Skills & Plugins$/ },
-      { shortcut: '6', navLabel: 'Runtime & Engines', heading: /^Runtime & Engines$/ },
-      { shortcut: '7', navLabel: 'Billing & Licensing', heading: /^Billing & Licensing$/ },
-      { shortcut: '8', navLabel: 'Privacy & Settings', heading: /^Privacy & Settings$/ }
+      { shortcut: '4', navLabel: 'Protection Studio', heading: /^Protection Studio$/ },
+      { shortcut: '5', navLabel: 'AI Policy & Anti-Nulling', heading: /^AI Policy & Anti-Nulling$/ },
+      { shortcut: '6', navLabel: 'Skills & Plugins', heading: /^Skills & Plugins$/ },
+      { shortcut: '7', navLabel: 'Runtime & Engines', heading: /^Runtime & Engines$/ },
+      { shortcut: '8', navLabel: 'Billing & Licensing', heading: /^Billing & Licensing$/ },
+      { shortcut: '9', navLabel: 'Privacy & Settings', heading: /^Privacy & Settings$/ }
     ];
 
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
@@ -39,12 +42,18 @@ describe('WALLPHP Desktop UI — All 8 Views, Accessibility & Workflows', () => 
       expect(btn).toHaveAttribute('aria-current', 'page');
     }
 
-    // Verify Alt+1..Alt+8 keyboard shortcuts
-    await fireEvent.keyDown(window, { key: '6', altKey: true });
+    // Verify Alt+1..Alt+9 keyboard shortcuts including Alt+4 -> Protection Studio
+    await fireEvent.keyDown(window, { key: '4', altKey: true });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Protection Studio$/);
+
+    await fireEvent.keyDown(window, { key: '7', altKey: true });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Runtime & Engines$/);
 
-    await fireEvent.keyDown(window, { key: '4', altKey: true });
+    await fireEvent.keyDown(window, { key: '5', altKey: true });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^AI Policy & Anti-Nulling$/);
+
+    await fireEvent.keyDown(window, { key: '9', altKey: true });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Privacy & Settings$/);
 
     await fireEvent.keyDown(window, { key: '1', altKey: true });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Overview$/);
@@ -260,5 +269,116 @@ describe('WALLPHP Desktop UI — All 8 Views, Accessibility & Workflows', () => 
 
     await user.click(screen.getByRole('button', { name: 'Save Settings' }));
     await screen.findByText(/Saved local privacy and workspace settings/i);
+  });
+
+  it('renders Protection Studio honest boundary, previews dry-run plan, and executes Live PHP 8.3 Encryption Demo with all 5 tamper checks', async () => {
+    const user = userEvent.setup();
+    mountApp('protection');
+
+    // Single <h1> and mandatory honest security boundary notice
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Protection Studio$/);
+    expect(screen.getByText(/Honest Security & Runtime Boundary/i)).toBeInTheDocument();
+    expect(screen.getByText(/does NOT provide native in-RAM Zend bytecode compilation/i)).toBeInTheDocument();
+
+    // Canonical badges on engine selector radio cards
+    const sealedCard = screen.getByRole('radio', { name: /WALLPHP Sealed Envelope/i });
+    const phpcubeCard = screen.getByRole('radio', { name: /PHPcube V2/i });
+    const ioncubeCard = screen.getByRole('radio', { name: /ionCube Encoder 15/i });
+    expect(within(sealedCard).getByText('Verified')).toBeInTheDocument();
+    expect(within(phpcubeCard).getByText('Vendor-stated')).toBeInTheDocument();
+    expect(within(ioncubeCard).getByText('Vendor-stated')).toBeInTheDocument();
+
+    // 1. Preview Dry-Run Plan flow
+    const dryRunBtn = document.getElementById('btn-preview-dryrun') as HTMLButtonElement;
+    expect(dryRunBtn).toBeTruthy();
+    await user.click(dryRunBtn);
+
+    await screen.findByText('app/Services/PricingEngine.php');
+    expect(screen.getByText('public/index.php')).toBeInTheDocument();
+    expect(screen.getByText('vendor/autoload.php')).toBeInTheDocument();
+
+    // Filter rows by search query
+    const filterInput = screen.getByPlaceholderText(/Filter path or reason/i);
+    await user.type(filterInput, 'PricingEngine');
+    expect(screen.getByText('app/Services/PricingEngine.php')).toBeInTheDocument();
+    expect(screen.queryByText('vendor/autoload.php')).not.toBeInTheDocument();
+    await user.clear(filterInput);
+
+    // 2. Run Live PHP 8.3 Encryption Demo flow
+    const demoBtn = document.getElementById('btn-run-live-php-demo') as HTMLButtonElement;
+    expect(demoBtn).toBeTruthy();
+    await user.click(demoBtn);
+
+    // Cryptographic & Source Integrity checklist
+    await screen.findByText('Source 100% Unchanged');
+    expect(screen.getByText('Zero Plaintext Verified')).toBeInTheDocument();
+    expect(screen.getByText('Ed25519 Manifest Verified')).toBeInTheDocument();
+    expect(screen.getByText('Verified ZIP SHA-256')).toBeInTheDocument();
+    expect(screen.getByText('AN-001..AN-006 Error Count: 0')).toBeInTheDocument();
+
+    // Live PHP CLI + HTTP 200 output & honest Web/FPM SAPI Unknown status
+    expect(screen.getByText('Web/FPM SAPI: Unknown')).toBeInTheDocument();
+    expect(screen.getByText('HTTP 200 PASS')).toBeInTheDocument();
+    expect(screen.getAllByText(/"total_cents":19800/).length).toBeGreaterThanOrEqual(2);
+
+    // All 5 live anti-tamper vectors rendered
+    expect(screen.getByText('tamper_ciphertext_flip')).toBeInTheDocument();
+    expect(screen.getByText('wrong_decryption_key')).toBeInTheDocument();
+    expect(screen.getByText('missing_runtime_key')).toBeInTheDocument();
+    expect(screen.getByText('cross_file_aad_swap')).toBeInTheDocument();
+    expect(screen.getByText('whole_file_copy_swap')).toBeInTheDocument();
+    expect(screen.getByText('5 / 5 vectors failed closed')).toBeInTheDocument();
+
+    // 3. Vendor engine without licensed binary fails closed with alert banner
+    await user.click(phpcubeCard);
+    const executeBtn = document.getElementById('btn-execute-protection') as HTMLButtonElement;
+    await user.click(executeBtn);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/Licensed PHPcube V2 CLI binary path is required/i);
+  });
+
+  it('reactively displays Live Go Core (Local RPC) badge when GET /api/health resolves live-rpc mode', async () => {
+    const mockFetch = async (input: RequestInfo | URL): Promise<Response> => {
+      const url = String(input);
+      if (url === '/api/health') {
+        return new Response(JSON.stringify({ ok: true, mode: 'live-rpc' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          workspaceName: 'live-go',
+          workspaceDir: '/tmp/wallphp-live',
+          sqlitePath: '/tmp/wallphp-live/wallphp.db',
+          localFirstOnly: true,
+          aiEgressBlocked: true,
+          offlineMode: false,
+          appVersion: '0.1.0-dev',
+          projectCount: 0,
+          activeJobCount: 0,
+          lastInspectionAt: null,
+          lastInspectionStatus: 'Unknown',
+          phpCliVersion: '8.3.6 (NTS)',
+          webSapiStatus: 'Unknown',
+          vendorStatusSummary: 'Preflight',
+          licenseStatus: 'Unlicensed / Free Tier',
+          warnings: [],
+          recentProjects: [],
+          recentJobs: []
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const client = createDesktopClient(undefined, {
+      enableRpcProbe: true,
+      fetchImpl: mockFetch as typeof fetch
+    });
+    render(App, { props: { client, initialView: 'overview' } });
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Live Go Core (Local RPC)').length).toBeGreaterThanOrEqual(2);
+    });
   });
 });
