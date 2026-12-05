@@ -1,33 +1,37 @@
 # WHALE PHP PROTECT — Documentation Index
 
-All project documentation lives here and follows a numbered, phase-based sequence.
+Read the product, architecture, UI/UX, and database specifications first; then follow the implementation phases.
 
-## Reading order
+| Order | Document | Purpose |
+|---|---|---|
+| 1 | [Project overview](00-PROJECT-OVERVIEW/README.md) | Scope and user workflow |
+| 2 | [Architecture](01-DESIGN/ARCHITECTURE.md) | Go-first system design |
+| 3 | [UI/UX](01-DESIGN/UI-UX.md) | Modern desktop experience |
+| 4 | [Database](02-INFRASTRUCTURE/DATABASE.md) | SQLite and MySQL data model |
+| 5 | [Technology stack](02-INFRASTRUCTURE/TECHNOLOGY-STACK.md) | Frameworks and dependencies |
+| 6 | [Roadmap](ROADMAP.md) | Milestones and gates |
+| 7 | [M01 Foundation](01-PHASE-M01-FOUNDATION/README.md) | Desktop and project inspection |
+| 8 | [M02 Engine adapters](02-PHASE-M02-ENGINE-ADAPTERS/README.md) | Official vendor integrations |
+| 9 | [M03 Protected builds](03-PHASE-M03-PROTECTED-BUILDS/README.md) | Build and runtime validation |
+| 10 | [M04 PHP compatibility](04-PHASE-M04-PHP-COMPATIBILITY/README.md) | Evidence-based version matrix |
+| 11 | [MVP plan](04-PHASE-M04-PHP-COMPATIBILITY/MVP-PLAN.md) | MVP scope and acceptance criteria |
+| 12 | [M05 Licensing](05-PHASE-M05-LICENSING-RELEASE/README.md) | Owner API and release |
+| 13 | [Security](06-SECURITY/SECURITY.md) | Threat model and secure engineering |
+| 14 | [Compatibility registry](07-REFERENCES/ENGINE-COMPATIBILITY.md) | Vendor evidence |
 
-| Order | Directory | Purpose | Gate |
-|---|---|---|---|
-| 00 | [Project Overview](00-PROJECT-OVERVIEW/README.md) | Product scope, goals and terminology | Product baseline |
-| 01 | [M01 Foundation](01-PHASE-M01-FOUNDATION/README.md) | Desktop shell, Rust core, scanner, SQLite | M01 acceptance |
-| 02 | [M02 Engine Adapters](02-PHASE-M02-ENGINE-ADAPTERS/README.md) | PHPcube and ionCube integration contracts | M02 acceptance |
-| 03 | [M03 Protected Builds](03-PHASE-M03-PROTECTED-BUILDS/README.md) | First vendor-encoded output and runtime tests | M03 acceptance |
-| 04 | [M04 PHP Compatibility](04-PHASE-M04-PHP-COMPATIBILITY/README.md) | PHP 8.0–8.6+ target matrix and evidence | M04 acceptance |
-| 05 | [M05 Licensing and Release](05-PHASE-M05-LICENSING-RELEASE/README.md) | Owner API, licenses, packaging and release | M05 acceptance |
-| 06 | [Security](06-SECURITY/SECURITY.md) | Threat model and secure engineering rules | Security review |
-| 07 | [References](07-REFERENCES/ENGINE-COMPATIBILITY.md) | Vendor compatibility evidence and links | Evidence review |
+## Architecture decisions
 
-## Phase rules
+- Go is primary for desktop logic, engine adapters, and owner API.
+- Wails hosts the desktop app; Svelte and TypeScript provide the UI.
+- SQLite stores desktop-local data; MySQL stores owner-service data.
+- Rust is optional for a demonstrated low-level requirement.
+- C or C# is limited to specific interoperability needs.
+- PHPcube and ionCube remain independent, official, licensed vendor engines.
 
-1. Work phases in ascending order. A later phase may be designed early, but it cannot be marked complete until its dependencies pass.
-2. Every phase has scope, dependencies, deliverables, acceptance criteria and exit gate.
-3. Record implementation decisions and test evidence in the relevant phase directory.
-4. Vendor encoder and loader capabilities must be confirmed from current official documentation and tests.
-5. Never mark a PHP/engine/loader combination Supported without reproducible runtime evidence.
+## Planning rules
 
-## Source of truth
-
-- [MVP plan](04-PHASE-M04-PHP-COMPATIBILITY/MVP-PLAN.md)
-- [Project roadmap](ROADMAP.md)
-- [Security requirements](06-SECURITY/SECURITY.md)
-- [Engine compatibility registry](07-REFERENCES/ENGINE-COMPATIBILITY.md)
-
-The root README is a short repository entry point. Detailed specifications belong under `docs/`.
+1. Finalize architecture, UI/UX, database, and security boundaries before implementation.
+2. Keep modules cohesive and avoid unnecessary layers, services, and dependencies.
+3. Every phase needs tests and an explicit exit gate.
+4. Never mark a PHP/encoder/loader combination Supported without vendor evidence and reproducible runtime tests.
+5. Record architecture changes in the relevant design document.
