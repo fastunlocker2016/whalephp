@@ -538,6 +538,30 @@ func TestScanForNullingIndicators(t *testing.T) {
 			content:  []byte("<?php\noverride_function('verify', '', 'return true;');\n"),
 			wantRule: "AN-004",
 		},
+		{
+			name:     "AN-006 exposed JS source map",
+			path:     "public/assets/app.js.map",
+			content:  []byte(`{"version":3,"sources":["src/App.svelte"]}`),
+			wantRule: "AN-006",
+		},
+		{
+			name:     "AN-006 phpinfo exposure",
+			path:     "public/debug.php",
+			content:  []byte("<?php\nphpinfo();\n"),
+			wantRule: "AN-006",
+		},
+		{
+			name:     "AN-006 xdebug introspection call",
+			path:     "app/Debug.php",
+			content:  []byte("<?php\n$info = xdebug_info();\n"),
+			wantRule: "AN-006",
+		},
+		{
+			name:     "AN-006 opcache_get_status exposure",
+			path:     "app/Status.php",
+			content:  []byte("<?php\n$status = opcache_get_status(true);\n"),
+			wantRule: "AN-006",
+		},
 	}
 
 	for _, tc := range tests {
@@ -564,6 +588,8 @@ func FuzzScanForNullingIndicators(f *testing.F) {
 	f.Add("app/Nul.php", []byte("<?php\x00echo 1;"))
 	f.Add("app/Stub.php", []byte("<?php eval(base64_decode('aGk=')); // nulled by test"))
 	f.Add("app/Hook.php", []byte("<?php uopz_set_return('fn', true);"))
+	f.Add("public/app.js.map", []byte(`{"version":3}`))
+	f.Add("public/info.php", []byte("<?php phpinfo();"))
 	f.Add("public/img.png", []byte{0x89, 'P', 'N', 'G', 0x00})
 	f.Add("", []byte{})
 

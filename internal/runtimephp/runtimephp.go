@@ -368,6 +368,12 @@ func (i *Inspector) Inspect(ctx context.Context, phpPath string) (RuntimeFingerp
 			fp.CLI.OPcacheEnabled = true
 		}
 	}
+	if risky := DetectIntrospectionModules(phpMods, zendMods); len(risky) > 0 {
+		fp.Warnings = append(fp.Warnings, fmt.Sprintf(
+			"Reverse-engineering / runtime-introspection risk: active debug or hook extension(s) loaded (%s); disable in production runtimes",
+			strings.Join(risky, ", "),
+		))
+	}
 
 	// 3. php --ini (configuration file and scanned .ini directories)
 	iniRes, err := i.runChecked(runCtx, resolvedPath, []string{"--ini"})
@@ -381,6 +387,43 @@ func (i *Inspector) Inspect(ctx context.Context, phpPath string) (RuntimeFingerp
 	parseINIOutput(string(iniRes.Stdout), &fp.CLI)
 
 	return fp, nil
+}
+
+var riskyIntrospectionModules = map[string]struct{}{
+	"xdebug":          {},
+	"vld":             {},
+	"uopz":            {},
+	"runkit":          {},
+	"runkit7":         {},
+	"spx":             {},
+	"tideways":        {},
+	"tideways_xhprof": {},
+	"xhprof":          {},
+	"dbg":             {},
+	"zend debugger":   {},
+}
+
+// DetectIntrospectionModules returns deduplicated, sorted names of loaded PHP/Zend
+// modules that facilitate live opcode dumping, debugging, or function hook tampering.
+func DetectIntrospectionModules(phpMods, zendMods []string) []string {
+	seen := make(map[string]struct{})
+	found := make([]string, 0)
+	check := func(list []string) {
+		for _, mod := range list {
+			trimmed := strings.TrimSpace(mod)
+			lower := strings.ToLower(trimmed)
+			if _, ok := riskyIntrospectionModules[lower]; ok {
+				if _, dup := seen[lower]; !dup {
+					seen[lower] = struct{}{}
+					found = append(found, trimmed)
+				}
+			}
+		}
+	}
+	check(phpMods)
+	check(zendMods)
+	sort.Strings(found)
+	return found
 }
 
 func (i *Inspector) runChecked(ctx context.Context, binary string, args []string) (ExecResult, error) {

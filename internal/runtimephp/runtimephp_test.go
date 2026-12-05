@@ -261,3 +261,48 @@ func TestOSCommandRunnerTimeoutAndTruncation(t *testing.T) {
 		}
 	}
 }
+
+func TestIntrospectionModuleWarnings(t *testing.T) {
+	t.Parallel()
+
+	if clean := runtimephp.DetectIntrospectionModules([]string{"Core", "PDO", "json", "mbstring"}, []string{"Zend OPcache"}); len(clean) != 0 {
+		t.Fatalf("expected zero introspection warnings for clean modules, got %v", clean)
+	}
+
+	risky := runtimephp.DetectIntrospectionModules([]string{"Core", "vld", "uopz", "runkit7"}, []string{"Zend OPcache", "Xdebug"})
+	if len(risky) != 4 {
+		t.Fatalf("expected 4 risky modules (Xdebug, runkit7, uopz, vld), got %v", risky)
+	}
+
+	ins := runtimephp.NewInspector(
+		runtimephp.WithBinaryValidator(func(p string) (string, error) { return p, nil }),
+		runtimephp.WithRunner(fakeRunner{
+			fn: func(_ context.Context, _ string, args []string, _ int) (runtimephp.ExecResult, error) {
+				switch args[0] {
+				case "-v":
+					return runtimephp.ExecResult{Stdout: []byte("PHP 8.3.6 (cli) (built: Oct 19 2026 15:16:58) (NTS)\nZend Engine v4.3.6\n")}, nil
+				case "-m":
+					return runtimephp.ExecResult{Stdout: []byte("[PHP Modules]\nCore\nvld\nuopz\n\n[Zend Modules]\nXdebug\nZend OPcache\n")}, nil
+				case "--ini":
+					return runtimephp.ExecResult{Stdout: []byte("Configuration File (php.ini) Path: /etc/php/8.3/cli\nLoaded Configuration File:         /etc/php/8.3/cli/php.ini\n")}, nil
+				default:
+					return runtimephp.ExecResult{}, nil
+				}
+			},
+		}),
+	)
+
+	fp, err := ins.Inspect(context.Background(), "/usr/bin/php")
+	if err != nil {
+		t.Fatalf("Inspect failed: %v", err)
+	}
+	foundWarning := false
+	for _, w := range fp.Warnings {
+		if strings.Contains(w, "runtime-introspection risk") && strings.Contains(w, "Xdebug") && strings.Contains(w, "vld") && strings.Contains(w, "uopz") {
+			foundWarning = true
+		}
+	}
+	if !foundWarning {
+		t.Fatalf("expected reverse-engineering/runtime-introspection warning in %+v", fp.Warnings)
+	}
+}

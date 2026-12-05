@@ -402,9 +402,10 @@ type Finding struct {
 }
 
 var (
-	reObfuscatedExec = regexp.MustCompile(`(?i)\b(?:eval|assert)\s*\(\s*(?:base64_decode|gzinflate|gzuncompress|str_rot13)\s*\(`)
-	reNulledMarker   = regexp.MustCompile(`(?i)(?:nulled\s+by|license\s+bypassed|cracked\s+by|return\s+true\s*;\s*//\s*bypass\s+license)`)
-	reRuntimeTamper  = regexp.MustCompile(`(?i)\b(?:runkit7?_function_redefine|uopz_set_return|uopz_set_hook|override_function)\s*\(`)
+	reObfuscatedExec     = regexp.MustCompile(`(?i)\b(?:eval|assert)\s*\(\s*(?:base64_decode|gzinflate|gzuncompress|str_rot13)\s*\(`)
+	reNulledMarker       = regexp.MustCompile(`(?i)(?:nulled\s+by|license\s+bypassed|cracked\s+by|return\s+true\s*;\s*//\s*bypass\s+license)`)
+	reRuntimeTamper      = regexp.MustCompile(`(?i)\b(?:runkit7?_function_redefine|uopz_set_return|uopz_set_hook|override_function)\s*\(`)
+	reDebugIntrospection = regexp.MustCompile(`(?i)\b(?:phpinfo|xdebug_[a-z0-9_]+|vld_[a-z0-9_]+|opcache_get_status)\s*\(`)
 )
 
 var knownBinaryAssetExts = map[string]struct{}{
@@ -426,16 +427,30 @@ var knownBinaryAssetExts = map[string]struct{}{
 	".mp4":   {},
 }
 
-// ScanForNullingIndicators runs purely static anti-nulling checks on file bytes
-// without executing PHP or untrusted code.
+// ScanForNullingIndicators runs purely static anti-nulling and reverse-engineering-surface
+// checks on file bytes without executing PHP or untrusted code.
 //
 // Rules:
 //   - AN-001: Embedded NUL byte (\x00) inside PHP/text source files.
 //   - AN-002: Suspicious obfuscated dynamic execution chains (eval(base64_decode(, eval(gzinflate(, assert(base64_decode().
 //   - AN-003: Explicit nulled/bypass stub markers (nulled by, license bypassed, cracked by, return true; // bypass license).
 //   - AN-004: Dangerous PHP runtime hook tampering (runkit_function_redefine, uopz_set_return, override_function).
+//   - AN-006: Reverse-engineering surface / debug exposure (.js.map/.css.map/.ts.map source maps or phpinfo/xdebug_/vld_/opcache_get_status calls).
 func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 	findings := make([]Finding, 0)
+
+	lowerPath := strings.ToLower(relPath)
+	if strings.HasSuffix(lowerPath, ".js.map") || strings.HasSuffix(lowerPath, ".css.map") || strings.HasSuffix(lowerPath, ".ts.map") {
+		findings = append(findings, Finding{
+			RuleID:     "AN-006",
+			Severity:   "warning",
+			FilePath:   relPath,
+			Line:       1,
+			ByteOffset: 0,
+			Summary:    "Source map artifact (.map) exposes unobfuscated frontend source in release output",
+		})
+	}
+
 	if len(content) == 0 {
 		return findings
 	}
@@ -491,6 +506,20 @@ func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 			ByteOffset: loc[0],
 			Summary:    "Dangerous PHP runtime function-tampering hook detected",
 		})
+	}
+
+	// AN-006: PHP debug / runtime introspection exposure in release PHP files.
+	if ext == ".php" || ext == ".phtml" {
+		for _, loc := range reDebugIntrospection.FindAllIndex(content, 16) {
+			findings = append(findings, Finding{
+				RuleID:     "AN-006",
+				Severity:   "warning",
+				FilePath:   relPath,
+				Line:       lineNumberAtOffset(content, loc[0]),
+				ByteOffset: loc[0],
+				Summary:    "PHP runtime debug or introspection call (phpinfo/xdebug/vld/opcache_get_status) widens reverse-engineering surface",
+			})
+		}
 	}
 
 	return findings

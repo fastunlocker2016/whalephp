@@ -17,14 +17,16 @@ fuzz:
 	go test -fuzz=Fuzz -fuzztime=5s ./internal/aipolicy
 	go test -fuzz=Fuzz -fuzztime=5s ./internal/billing
 
+HARDEN_FLAGS := -trimpath -buildvcs=false -ldflags="-s -w"
+
 build-cli:
-	go build -o bin/wallphp-cli ./cmd/wallphp-cli
+	go build $(HARDEN_FLAGS) -o bin/wallphp-cli ./cmd/wallphp-cli
 
 build-api:
-	go build -o bin/wallphp-api ./cmd/wallphp-api
+	go build $(HARDEN_FLAGS) -o bin/wallphp-api ./cmd/wallphp-api
 
 build-desktop-linux: frontend-build
-	go build -tags webkit2_41 -o bin/wallphp ./cmd/wallphp
+	go build $(HARDEN_FLAGS) -tags webkit2_41 -o bin/wallphp ./cmd/wallphp
 
 frontend-install:
 	cd frontend && npm ci
