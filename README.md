@@ -133,6 +133,10 @@ Planned owner backend tables:
 
 Online verification can support timely revocation. Offline signed licenses must have an expiry or refresh policy; immediate revocation cannot be guaranteed while a customer system remains disconnected. WHALE licensing does not replace or bypass vendor encoder licenses.
 
+## Documentation
+
+All specifications and phase plans are maintained under [`docs/`](docs/README.md). Start with the [documentation index](docs/README.md) and follow the numbered phases in order. The PHP 8.0–8.6+ compatibility MVP plan is in [`docs/04-PHASE-M04-PHP-COMPATIBILITY/MVP-PLAN.md`](docs/04-PHASE-M04-PHP-COMPATIBILITY/MVP-PLAN.md).
+
 ## Planned repository structure
 
     whalephp/
