@@ -785,6 +785,23 @@ echo json_encode(['single_file_ok' => true, 'result' => 14 * $secretFormulaMulti
 	if strings.TrimSpace(cliRes.Stdout) != `{"single_file_ok":true,"result":42}` {
 		t.Fatalf("single-file stdout mismatch: %q", cliRes.Stdout)
 	}
+
+	liveRep, err := ValidateLivePHP(context.Background(), LiveValidationRequest{
+		PHPBinary:                 resolvedPHP,
+		OutputDir:                 outDir,
+		EntryPoint:                "invoice_calc.php",
+		EnvelopeKey:               aesKey,
+		StrictRuntime:             strictMode,
+		ForbiddenPlaintextStrings: []string{"$secretFormulaMultiplier"},
+		Engine:                    EngineSealedEnvelope,
+	})
+	if err != nil {
+		t.Fatalf("single-file ValidateLivePHP failed: %v", err)
+	}
+	if !liveRep.CLI.Passed || !liveRep.ZeroPlaintext.Passed || !liveRep.Evidence.AllTamperChecksPassed {
+		t.Fatalf("expected single-file live validation and 4/4 tamper checks to pass, got cli=%+v zero=%+v tamper=%+v",
+			liveRep.CLI, liveRep.ZeroPlaintext, liveRep.TamperTests)
+	}
 }
 
 func TestSecurityNegativeCasesAndCrossPlatformPaths(t *testing.T) {
