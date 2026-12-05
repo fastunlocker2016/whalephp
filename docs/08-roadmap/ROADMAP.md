@@ -1,6 +1,6 @@
 # WALLPHP Roadmap
 
-All phases are planned. Dates and compatibility claims follow vendor access and test evidence.
+All phases are planned. Dates and compatibility claims follow vendor access and test evidence. Phase status must be updated only from merged code and reproducible CI/test evidence.
 
 ## Phase 0 — Product/design approval
 Confirm name/trademark, UX prototype, Go/Wails architecture, data model, threat model, vendor rights and initial Ubuntu/Windows/PHP matrix.
@@ -8,7 +8,8 @@ Confirm name/trademark, UX prototype, Go/Wails architecture, data model, threat 
 
 ## Phase 1 — Desktop foundation
 Wails shell, modern UI, project registry, safe scanner, SQLite, job state machine, reports, PHP runtime fingerprint and fake adapters.
-**Exit:** import/inspect project and dry-run without modifying source.
+Detailed implementation specification: [Phase 1 Implementation Blueprint](07-implementation/PHASE-1-IMPLEMENTATION-BLUEPRINT.md).
+**Exit:** import/inspect project and dry-run without modifying source; separate Ubuntu and Windows CI evidence; scanner, persistence, job and UI acceptance tests pass.
 
 ## Phase 2 — Code Studio
 Official Laravel scaffolding, Go/Rust templates, 10–20 logical layer profiles, diff preview, tests, CI and deployment generation.
