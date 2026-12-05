@@ -343,7 +343,11 @@ func TestPlanAndGenerateLaravelBlueprintProfiles(t *testing.T) {
 			// 8. Verify real `php -l` syntax lint on EVERY generated .php file and artisan.
 			if phpBin != "" {
 				verifyAllPHPSyntax(t, phpBin, outDir)
-				verifySmokeBootstrapLive(t, phpBin, outDir, tc.entity)
+				if missing := missingHostPHPExtensions(t, phpBin, "pdo_sqlite"); len(missing) == 0 {
+					verifySmokeBootstrapLive(t, phpBin, outDir, tc.entity)
+				} else {
+					t.Logf("PHP CLI %s missing %v; skipping pdo_sqlite smoke_bootstrap execution", phpBin, missing)
+				}
 				verifyPublicIndexOfflineCLI(t, phpBin, outDir, tc.entity)
 			} else {
 				t.Log("PHP CLI unavailable on PATH; skipping live php -l and smoke_bootstrap execution")

@@ -73,6 +73,14 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up PHP 8.4 with Laravel 13 & WALLPHP-ENV-V1 extensions (Windows)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: openssl, sodium, pdo_sqlite, mbstring, fileinfo, curl, dom, xml
+          tools: composer:v2
+          coverage: none
+
       - name: Prepare placeholder frontend dist for embed
         shell: pwsh
         run: |

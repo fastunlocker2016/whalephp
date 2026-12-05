@@ -14,12 +14,35 @@ import (
 
 	"github.com/fastunlocker2016/whalephp/internal/clock"
 	"github.com/fastunlocker2016/whalephp/internal/protection"
+	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
 )
+
+func missingHostPHPExtensions(t *testing.T, phpBin string, required ...string) []string {
+	t.Helper()
+	fp, err := runtimephp.NewInspector().Inspect(context.Background(), phpBin)
+	if err != nil {
+		return required
+	}
+	loaded := make(map[string]bool, len(fp.CLI.LoadedModules))
+	for _, m := range fp.CLI.LoadedModules {
+		loaded[strings.ToLower(strings.TrimSpace(m))] = true
+	}
+	var missing []string
+	for _, ext := range required {
+		if !loaded[strings.ToLower(ext)] {
+			missing = append(missing, ext)
+		}
+	}
+	return missing
+}
 
 func TestBlueprintNativeGatesAndLiveProtectedLaravelValidation(t *testing.T) {
 	phpBin := ResolvePHPBinary("")
 	if phpBin == "" {
 		t.Skip("PHP CLI binary not available on PATH; skipping live blueprint validation test")
+	}
+	if missing := missingHostPHPExtensions(t, phpBin, "pdo_sqlite", "openssl", "sodium"); len(missing) > 0 {
+		t.Skipf("PHP CLI %s missing required extensions %v for live encrypted Laravel validation", phpBin, missing)
 	}
 
 	ctx := context.Background()
@@ -229,6 +252,9 @@ func TestBlueprintCustomEntityAndDegradedNativeGates(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("custom_entity_end_to_end", func(t *testing.T) {
+		if missing := missingHostPHPExtensions(t, phpBin, "pdo_sqlite", "openssl", "sodium"); len(missing) > 0 {
+			t.Skipf("PHP CLI %s missing required extensions %v for live custom entity validation", phpBin, missing)
+		}
 		root := t.TempDir()
 		srcDir := filepath.Join(root, "billing-src")
 		outDir := filepath.Join(root, "billing-protected")
@@ -286,6 +312,9 @@ func TestBlueprintCustomEntityAndDegradedNativeGates(t *testing.T) {
 	})
 
 	t.Run("security_error_caps_label_at_tested", func(t *testing.T) {
+		if missing := missingHostPHPExtensions(t, phpBin, "pdo_sqlite"); len(missing) > 0 {
+			t.Skipf("PHP CLI %s missing %v required for blueprint smoke test", phpBin, missing)
+		}
 		srcDir := filepath.Join(t.TempDir(), "insecure-env")
 		if _, err := GenerateLaravelProject(ctx, DefaultLaravelSpec(srcDir)); err != nil {
 			t.Fatalf("GenerateLaravelProject failed: %v", err)
