@@ -656,14 +656,14 @@ func TestLivePHP83ExecutionHTTPAndAntiTamper(t *testing.T) {
 		t.Fatalf("unexpected evidence flags: %+v", report.Evidence)
 	}
 
-	// Also verify base64-encoded WALLPHP_ENVELOPE_KEY works live on PHP 8.3.6.
+	// Also verify base64-encoded WALLPHP_ENVELOPE_KEY works live on PHP 8.3+.
 	b64Key, _ := EncodeEnvelopeKeyBase64(aesKey)
-	b64Res, err := executePHPCLI(context.Background(), resolvedPHP, outDir, filepath.Join(outDir, "public", "index.php"), "public/index.php", b64Key, true, defaultLiveTimeout, defaultLiveMaxOut)
+	b64Res, err := executePHPCLI(context.Background(), resolvedPHP, outDir, filepath.Join(outDir, "public", "index.php"), "public/index.php", b64Key, strictMode, defaultLiveTimeout, defaultLiveMaxOut)
 	if err != nil || !b64Res.Passed || strings.TrimSpace(b64Res.Stdout) != expectedLiveDemoJSON {
 		t.Fatalf("base64 runtime key live PHP execution failed: err=%v res=%+v", err, b64Res)
 	}
 
-	// Also verify whole-file copy swap (cp PricingEngine.php LicensePolicy.php) fails closed on PHP 8.3.6.
+	// Also verify whole-file copy swap (cp PricingEngine.php LicensePolicy.php) fails closed on PHP 8.3+.
 	wholeSwapDir, err := copyOutputTreeToTemp(outDir)
 	if err != nil {
 		t.Fatalf("copyOutputTreeToTemp: %v", err)
@@ -677,7 +677,7 @@ func TestLivePHP83ExecutionHTTPAndAntiTamper(t *testing.T) {
 		t.Fatalf("overwrite LicensePolicy stub: %v", err)
 	}
 	hexKey, _ := EncodeEnvelopeKeyHex(aesKey)
-	swapRes, err := executePHPCLI(context.Background(), resolvedPHP, wholeSwapDir, filepath.Join(wholeSwapDir, "public", "index.php"), "public/index.php", hexKey, true, defaultLiveTimeout, defaultLiveMaxOut)
+	swapRes, err := executePHPCLI(context.Background(), resolvedPHP, wholeSwapDir, filepath.Join(wholeSwapDir, "public", "index.php"), "public/index.php", hexKey, strictMode, defaultLiveTimeout, defaultLiveMaxOut)
 	if err != nil {
 		t.Fatalf("whole-file swap execution error: %v", err)
 	}
@@ -686,8 +686,8 @@ func TestLivePHP83ExecutionHTTPAndAntiTamper(t *testing.T) {
 	}
 	t.Logf("LIVE Anti-Tamper [whole_file_copy_swap]: passed=true exit=%d stderr=%q", swapRes.ExitCode, truncateDiagnostic(swapRes.Stderr, 256))
 
-	// Also verify malformed / short WALLPHP_ENVELOPE_KEY fails closed on real PHP 8.3.6.
-	badLenRes, err := executePHPCLI(context.Background(), resolvedPHP, outDir, filepath.Join(outDir, "public", "index.php"), "public/index.php", "short-invalid-key", true, defaultLiveTimeout, defaultLiveMaxOut)
+	// Also verify malformed / short WALLPHP_ENVELOPE_KEY fails closed on real PHP 8.3+.
+	badLenRes, err := executePHPCLI(context.Background(), resolvedPHP, outDir, filepath.Join(outDir, "public", "index.php"), "public/index.php", "short-invalid-key", strictMode, defaultLiveTimeout, defaultLiveMaxOut)
 	if err != nil {
 		t.Fatalf("malformed key execution error: %v", err)
 	}
