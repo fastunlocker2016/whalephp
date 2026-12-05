@@ -1,8 +1,8 @@
 # WALLPHP — Master Engineering Plan
 
-**Status:** Canonical step-by-step engineering specification (aligned with `AGENTS.md`, `ADR-0001`, `ADR-0002`, and `docs/08-roadmap/ROADMAP.md`).  
+**Status:** Canonical step-by-step engineering specification (aligned with `AGENTS.md`, `ADR-0001`, `ADR-0002`, **`ADR-0003`**, and `docs/08-roadmap/ROADMAP.md`).  
 **Date baseline:** December 2026.  
-**Honesty invariant:** Every phase below is **Planned** until merged code and reproducible, platform-independent CI/test evidence exist. A green Ubuntu build never proves Windows compatibility, and technical protection raises attack cost without guaranteeing secrecy against a privileged host administrator.
+**Honesty invariant:** Every phase status reflects merged code and reproducible, platform-independent CI/test evidence. A green Ubuntu build never proves Windows compatibility, and technical protection raises attack cost without guaranteeing secrecy against a privileged host administrator.
 
 ---
 
@@ -10,54 +10,61 @@
 
 | Layer | Technology & Version | Rationale & Boundary |
 |---|---|---|
-| **Desktop Core** | `Go 1.24` (modular monolith) | Primary language for project registry, safe scanner, archive guard, AI-policy/anti-nulling engine, skill/plugin host, runtime inspection, vendor adapters, and job orchestration. |
-| **Desktop Shell** | `Wails v2` (`v2.17.x` line) | Cross-platform desktop host. Ubuntu 24.04 builds with `-tags webkit2_41` (`libgtk-3-dev` + `libwebkit2gtk-4.1-dev` + `pkg-config`); Windows uses WebView2. `Wails v3` (Go 1.26 / GTK4 / WebKitGTK 6.0) is tracked for future migration, not the current baseline. |
-| **Desktop UI** | `Svelte 5` + `TypeScript` + `Vite` | Strictly presentational (`docs/01-DESIGN/UI-UX.md`, `DESIGN-SYSTEM.md`). Zero cryptographic signing, shell invocation, or security decisions in frontend code. |
+| **Desktop Core** | `Go 1.24+` (modular monolith) | Primary language for project registry, safe scanner, archive guard, AI-policy/anti-nulling engine, skill/plugin host, runtime/compiler bootstrapper, native engine orchestration, and job state machine. |
+| **Desktop Shell** | `Wails v2` (`v2.17.x`) | Cross-platform desktop host built with `-tags desktop,production,webkit2_41` on Ubuntu 24.04 (`libgtk-3-dev` + `libwebkit2gtk-4.1-dev`) and `-tags desktop,production -H windowsgui` + NSIS Auto-Installer on Windows WebView2. |
+| **Desktop UI** | `Svelte 5` + `TypeScript` + `Vite 8` | Strictly presentational (`docs/01-DESIGN/UI-UX.md`, `DESIGN-SYSTEM.md`, 10 views). Zero cryptographic signing, shell invocation, or security decisions in frontend code. |
+| **First-Party Native PHP Engine (`ADR-0003`)** | **Rust (`native/wallphp-crypto-rs`) + OpenSSL 3 `libcrypto` + Narrow C Zend Extension (`native/wallphp-zend-ext`)** | **100% proprietary WALLPHP encryption & runtime loader (`WPHP01` + `wallphp_loader.so` / `php_wallphp.dll`) — zero PHPcube or ionCube licenses required.** Hooks `zend_compile_file`, verifies Ed25519 + expiry + domain + path binding before AES-256-GCM decryption, compiles directly into Zend opcodes in RAM (**zero userland `eval()`**), enforces anti-debugger/introspection guards, and wipes RAM via `OPENSSL_cleanse`. |
+| **Shared-Host Fallback** | **WALLPHP Portable Envelope (`WALLPHP-ENV-V1`)** | 100% first-party zero-extension fallback for restricted shared hosts (cPanel/Hostinger) prohibiting custom `.so`/`.dll` PHP modules. |
 | **Local Storage** | `modernc.org/sqlite` (pure Go) | Zero-CGO SQLite driver simplifying cross-platform Ubuntu/Windows builds. Stores local metadata, jobs, scan profiles, reports, installed skills, AI policy profiles, and preferences. Never stores source code, private keys, or payment card data. |
-| **Owner API & Storage** | `Go 1.24` HTTPS service (`cmd/wallphp-api`) + `MySQL 8.x` | Single authority for customer accounts, orders, subscriptions, idempotent webhook processing, Ed25519 license issuance, activations, key rotation, and server audit logs. |
-| **Merchant of Record (MoR) Billing** | Provider-agnostic `PaymentProvider` interface: **Paddle Billing** (primary B2B/Desktop), **Polar.sh** (secondary Developer/GitHub-native), **Stripe** (enterprise option) | Hosted checkout and customer portals only (PCI-DSS SAQ-A). **Lemon Squeezy is explicitly excluded** for new integrations following its wind-down (new sign-ups closed Nov 16, 2026; payment processing ends March 31, 2027). |
-| **Cryptography** | Standard Go `crypto/ed25519`, `crypto/sha256`, `crypto/hmac` | No custom ciphers. Ed25519 private keys stay strictly server-side/HSM/offline; desktop verifies signed manifests (`manifest.sig`), entitlements (`.walllic`), updates, and skill packs (`skill.manifest.json`) using pinned public keys. |
-| **AI Policy & Anti-Nulling** | Static IETF/W3C directives + fail-closed integrity engine | Generates `robots.txt` (Oct 30, 2026 IETF `User-agent: __usage_ai-training` + explicit bot rules), `/.well-known/ai.txt` & `ai.json` (`draft-car-ai-txt-wellknown-00`), `/.well-known/tdmrep.json` (W3C TDM), HTTP headers (`Content-Usage: train-ai=n, ai-use=n`, `X-Robots-Tag: noai, noimageai, noindex`), and `.aiignore`/IDE ignore pack. Static anti-nulling scanner + Ed25519 manifest verification detects tampered/nulled builds. |
-| **Skills & Plugins** | Dual-layer: `.agents/skills/` (`agentskills.io`) + Tier-1 Go/Signed Skill Packs + Tier-2 `wazero` Wasm (Phase 3+) | Go native `.so` plugins are rejected (no Windows support, ABI-locked, unsandboxed). Tier-1 uses compiled typed interfaces + Ed25519-signed declarative Skill Packs with deny-by-default scopes. Tier-2 adds pure-Go `wazero` Wasm sandboxing after ADR/security review. |
-| **PHP Protection Engines** | Official licensed **PHPcube** & **ionCube Encoder 15** adapters | Invoked only via allowlisted executables, argument arrays (never shell interpolation), isolated workspaces, timeouts, and redacted diagnostics. Never bundle proprietary loaders/binaries or bypass vendor licenses. |
+| **Owner API & Storage** | `Go 1.24+` HTTPS service (`cmd/wallphp-api`) + `MySQL 8.x` | Single authority for customer accounts, orders, subscriptions, idempotent webhook processing, Ed25519 license issuance, activations, key rotation, and server audit logs. |
+| **Merchant of Record (MoR) Billing** | Provider-agnostic `PaymentProvider` interface: **Paddle Billing** (primary), **Polar.sh** (secondary), **Stripe** (enterprise) | Hosted checkout and customer portals only (PCI-DSS SAQ-A). **Lemon Squeezy is explicitly excluded** (Nov 2026 / Mar 2027 sunset). |
+| **Cryptography** | Vetted OpenSSL 3 `libcrypto` (Rust core) + Go stdlib (`crypto/ed25519`, `crypto/sha256`, `crypto/hmac`, `crypto/aes`, `crypto/cipher`) | Zero custom ciphers; zero third-party `crates.io` supply-chain dependencies. Ed25519 private keys stay server-side/HSM/offline; desktop/loaders verify using pinned public keys. |
+| **AI Policy & Anti-Nulling** | Static IETF/W3C directives + fail-closed integrity engine | Generates `robots.txt` (`__usage_ai-training`), `/.well-known/ai.txt`, `ai.json`, `tdmrep.json`, HTTP headers (`Content-Usage`, `X-Robots-Tag`), and `.aiignore` pack. Static anti-nulling scanner (`AN-001`–`AN-006`) + Ed25519 manifest verification detects tampered/nulled builds. |
+| **Skills & Plugins** | Dual-layer: `.agents/skills/` (`agentskills.io`) + Tier-1 Go/Signed Skill Packs + Tier-2 `wazero` Wasm (planned) | Go native `.so` plugins are rejected. Tier-1 uses compiled typed interfaces + Ed25519-signed declarative Skill Packs with deny-by-default scopes. |
 
 ---
 
 ## 2. Repository & Package Contracts
 
-Dependency direction flows strictly inward: `frontend/` -> Wails bindings -> `internal/app` -> domain interfaces -> infrastructure adapters (`storage/`, `platform/`, `protection/adapters/`, `billing/adapters/`).
+Dependency direction flows strictly inward: `frontend/` -> Wails bindings -> `internal/app` -> domain interfaces -> infrastructure adapters & first-party native engine (`native/wallphp-crypto-rs`, `native/wallphp-zend-ext`).
 
 ```text
 cmd/
-  wallphp/                  # Wails v2 desktop entrypoint
-  wallphp-api/              # Go Owner API entrypoint (Phase 6)
-frontend/                   # Svelte 5 + TypeScript + Vite (8 views, tokens.css)
+  wallphp/                  # Wails v2 desktop entrypoint (-tags desktop,production)
+  wallphp-cli/              # Headless CLI & 33-method loopback preview RPC server
+  wallphp-api/              # Go Owner API entrypoint (MySQL 8.x + MoR + Ed25519)
+frontend/                   # Svelte 5 + TypeScript + Vite 8 (10 views, tokens.css)
+native/
+  wallphp-crypto-rs/        # First-party Rust WPHP01 crypto core (staticlib) + wallphp-encoder CLI
+  wallphp-zend-ext/         # Narrow C PHP Zend extension (wallphp_loader.so / config.w32)
+packaging/
+  windows/                  # NSIS 3 per-user Windows Auto-Installer (WALLPHP-Setup-Windows-amd64.exe)
 internal/
-  app/                      # Use-case orchestration & Wails service bindings
+  app/                      # Use-case orchestration & 33 Wails/RPC service bindings
+  bootstrap/                # SHA-256 verified runtime & compiler bootstrapper (PHP/Composer/Go/Rust/Node)
   config/                   # Typed config validation & safe defaults
   project/                  # Project registry & stack detection (read-only)
   scanner/                  # Bounded filesystem inventory & SHA-256 hashing
-  archive/                  # Hardened ZIP reader (traversal/bomb/symlink defenses)
+  archive/                  # Hardened ZIP engine (traversal/bomb/symlink defenses + fuzzing)
   runtimephp/               # PHP CLI/Web SAPI & ZEND_MODULE_API_NO fingerprinter
-  aipolicy/                 # Static AI opt-out pack generator & validator
-  antinulling/              # Ed25519 manifest verifier & static tamper/nulling scanner
+  nativeengine/             # First-party Rust encoder & wallphp_loader orchestrator + live server demo
+  aipolicy/                 # Static AI opt-out pack, Ed25519 manifests & anti-nulling (AN-001..AN-006)
   skills/                   # Ed25519-signed Skill Pack registry & scope enforcer
-  plugins/                  # Adapter contracts (Tier-1) & future wazero sandbox (Tier-2)
+  plugins/                  # Adapter contracts (Tier-1) & planned wazero sandbox (Tier-2)
   jobs/                     # Persistent cancellable job state machine
   report/                   # Deterministic JSON/Markdown report writer + digest check
-  codegen/                  # Official Laravel/Go/Rust scaffolding & 10-20 layer profiles
-  protection/               # Isolated workspace builder & PHPcube/ionCube adapters
+  codegen/                  # Laravel 13 generator, Laravel Security Guard (LSG-001..LSG-012) & live tests
+  protection/               # Isolated workspace builder (wallphp-native + sealed-envelope fallback)
   licensing/                # Offline/online Ed25519 entitlement verifier & device hash
   billing/                  # PaymentProvider interface + Paddle/Polar/Stripe adapters
   storage/
     sqlite/                 # pure-Go modernc.org/sqlite migrations & repos
     mysql/                  # Owner API MySQL 8.x migrations & repos
-  platform/                 # OS-specific process-tree kill, path & reparse-point checks
 policies/ai-directives/     # Canonical static AI policy templates
 .agents/
   rules/                    # architecture.md, security.md, testing.md
   skills/                   # Workspace Agent Skills (agentskills.io compliant)
-  environment.json          # Idempotent non-interactive cloud repo setup
+  environment.json          # Idempotent non-interactive cloud repo setup (Go + Rust + php-dev + Node)
 ```
 
 ### Core Go Interface Contracts

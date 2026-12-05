@@ -361,7 +361,7 @@ export interface PrivacyPolicyResponse {
 }
 
 export type ProtectionInputMode = 'directory' | 'single_file' | 'zip';
-export type ProtectionEngine = 'sealed-envelope' | 'phpcube' | 'ioncube';
+export type ProtectionEngine = 'wallphp-native' | 'sealed-envelope' | 'phpcube' | 'ioncube';
 export type ProtectionDisposition =
   | 'protected'
   | 'intentionally_readable'
@@ -414,6 +414,9 @@ export interface ProtectionExecuteRequest {
   phpBinaryPath: string;
   encoderBinaryPath: string;
   licenseFilePath: string;
+  allowedDomain?: string;
+  expiresAtUnix?: number;
+  strictRuntime?: boolean;
 }
 
 export interface TamperTestResultDTO {
@@ -777,6 +780,64 @@ export interface ManagedVerifyResponse {
   records: VerifiedComponentRecord[];
 }
 
+export interface NativeEngineStatusResponse {
+  ready: boolean;
+  encoderReady: boolean;
+  encoderPath: string;
+  encoderVersion: string;
+  loaderReady: boolean;
+  loaderPath: string;
+  loaderVersion: string;
+  coreVersion: string;
+  format: string;
+  phpBinary: string;
+  phpVersion: string;
+  phpVersionId: number;
+  zendModuleApiNo: number;
+  threadSafety: string;
+  sapi: string;
+  strictRuntimeDefault: boolean;
+  usesUserlandEval: boolean;
+  verifiedPhpVersions: string[];
+  plannedPhpVersions: string[];
+  notes: string;
+  honestyNotice: string;
+}
+
+export interface NativeSecurityCheckDTO {
+  name: string;
+  passed: boolean;
+  exitCode: number;
+  httpStatus?: number;
+  detail: string;
+}
+
+export interface LiveNativeDemoResponse {
+  passed: boolean;
+  engine: string;
+  format: string;
+  encoderVersion: string;
+  loaderPath: string;
+  loaderVersion: string;
+  phpVersion: string;
+  zendModuleApiNo: number;
+  protectedFilesCount: number;
+  sourceUnchanged: boolean;
+  zeroPlaintextOnDisk: boolean;
+  usesUserlandEval: boolean;
+  cliDurationMs: number;
+  cliOutput: string;
+  httpStatus: number;
+  httpDurationMs: number;
+  httpOutput: string;
+  opcacheCompatible: boolean;
+  securityChecks: NativeSecurityCheckDTO[];
+  securityChecksPassed: number;
+  securityChecksTotal: number;
+  protectedPreviewHeader: string;
+  honestyNotice: string;
+}
+
 export interface DesktopAppBridge {
   GetOverview(): Promise<OverviewResponse>;
   ListProjects(): Promise<ProjectRecord[]>;
@@ -809,6 +870,8 @@ export interface DesktopAppBridge {
   RunEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapResultResponse>;
   VerifyManagedToolchains(): Promise<ManagedVerifyResponse>;
   RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse>;
+  GetNativeEngineStatus(): Promise<NativeEngineStatusResponse>;
+  RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse>;
 }
 
 export type RuntimeMode = 'wails' | 'live-rpc' | 'preview';

@@ -3,13 +3,15 @@ package bootstrap
 import "errors"
 
 const (
-	ComponentPHP      = "php"
-	ComponentComposer = "composer"
-	ComponentGo       = "go"
-	ComponentNode     = "node"
-	ComponentGit      = "git"
-	ComponentPHPcube  = "phpcube"
-	ComponentIonCube  = "ioncube"
+	ComponentPHP          = "php"
+	ComponentComposer     = "composer"
+	ComponentGo           = "go"
+	ComponentRust         = "rust"
+	ComponentNode         = "node"
+	ComponentNativeEngine = "wallphp-native"
+	ComponentGit          = "git"
+	ComponentPHPcube      = "phpcube"
+	ComponentIonCube      = "ioncube"
 )
 
 const (
@@ -188,7 +190,7 @@ type ToolchainRelease struct {
 	ExpectedBytes     int64
 }
 
-// HonestyBoundaryNotice returns the mandatory security, privacy, and vendor-licensing disclosure.
+// HonestyBoundaryNotice returns the mandatory security, privacy, and first-party toolchain disclosure.
 func HonestyBoundaryNotice() string {
-	return "WALLPHP Environment Bootstrapper downloads only official open-source runtimes and compilers (PHP Windows NTS, Composer, Go, Node.js LTS) from strict HTTPS allowlisted origins with mandatory SHA-256 checksum verification before extraction into your local isolated .wallphp/toolchains directory. Zero project source code, secrets, or telemetry are ever transmitted. Official third-party commercial encoders (PHPcube and ionCube Encoder 15) are NEVER auto-downloaded, bundled, or bypassed; they require a valid customer license and exact PHP ABI match."
+	return "WALLPHP is 100% self-contained and does not require any third-party PHPcube or ionCube licenses. The Environment Bootstrapper inspects local compilers & runtimes (PHP CLI, Composer, Go, Rust, Node.js LTS, Git, and WALLPHP's own Native Engine) and downloads only verified open-source toolchains from strict HTTPS allowlisted origins with mandatory SHA-256 checksum verification into your isolated .wallphp/toolchains folder. Zero project source code, secrets, or telemetry are ever transmitted."
 }

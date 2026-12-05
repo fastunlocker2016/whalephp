@@ -277,13 +277,13 @@ export function createInitialWarnings(): WorkspaceWarning[] {
       targetView: 'runtime'
     },
     {
-      id: 'warn-vendor-not-detected',
+      id: 'info-wallphp-native-engine',
       severity: 'info',
-      title: 'Licensed vendor encoders not configured locally',
+      title: '100% First-Party WALLPHP Native Engine (Zero Vendor Licenses)',
       detail:
-        'PHPcube V2 and ionCube Encoder 15 are currently in read-only preflight mode (Vendor-stated / Not Detected). Dry-run inspections and AI policy packs work without vendor binaries.',
-      actionLabel: 'Review Vendor Preflight',
-      targetView: 'runtime'
+        'WALLPHP encrypts and loads PHP natively with its own Rust WPHP01 encoder and C Zend extension (wallphp_loader) — zero PHPcube or ionCube licenses required. Match each target server PHP minor ABI or use the Portable Envelope fallback for restricted shared hosts.',
+      actionLabel: 'Open Protection Studio',
+      targetView: 'protection'
     }
   ];
 }
@@ -2206,6 +2206,40 @@ export function createInitialEnvironmentStatus(
       guidedCommand: 'Auto-download official Node.js LTS portable archive via WALLPHP Bootstrapper'
     },
     {
+      id: 'rust',
+      name: 'Rust Compiler (rustc + cargo)',
+      category: 'compiler',
+      required: false,
+      status: 'ready_system',
+      detectedVersion: '1.100.0',
+      requiredVersion: '>=1.75',
+      activePath: '/opt/cargo/bin/rustc',
+      managedPath: '',
+      sourceOrigin: 'https://rustup.rs',
+      autoDownloadable: false,
+      canInstallNow: false,
+      sha256Verified: false,
+      notes: 'System Rust compiler detected for building WALLPHP Native Crypto Core & Rust targets.',
+      guidedCommand: 'winget install Rustlang.Rustup'
+    },
+    {
+      id: 'wallphp-native',
+      name: 'WALLPHP Native Engine (WPHP01)',
+      category: 'compiler',
+      required: false,
+      status: 'ready_system',
+      detectedVersion: '0.1.0 (Rust+OpenSSL3)',
+      requiredVersion: '0.1.0 (First-Party)',
+      activePath: '/home/developer/whalephp/bin/native/wallphp-encoder',
+      managedPath: '',
+      sourceOrigin: '100% WALLPHP Proprietary (Zero third-party license)',
+      autoDownloadable: false,
+      canInstallNow: false,
+      sha256Verified: false,
+      notes: '100% first-party Rust encoder & native PHP Zend extension (wallphp_loader.so). Zero PHPcube/ionCube licenses required.',
+      guidedCommand: 'make build-native'
+    },
+    {
       id: 'git',
       name: 'Git VCS',
       category: 'vcs',
@@ -2221,40 +2255,6 @@ export function createInitialEnvironmentStatus(
       sha256Verified: false,
       notes: 'System Git detected in PATH.',
       guidedCommand: 'winget install Git.Git'
-    },
-    {
-      id: 'phpcube',
-      name: 'PHPcube Encoder / Loader',
-      category: 'vendor_encoder',
-      required: false,
-      status: 'vendor_licensed_required',
-      detectedVersion: '',
-      requiredVersion: 'Customer-licensed vendor release',
-      activePath: '',
-      managedPath: '',
-      sourceOrigin: 'https://phpcube.com',
-      autoDownloadable: false,
-      canInstallNow: false,
-      sha256Verified: false,
-      notes:
-        'Vendor-stated Linux x86_64 PHP 8.3/8.4/8.5 Zend loader (phpcube.so). Customer license required; WALLPHP never auto-downloads or bypasses vendor binaries.'
-    },
-    {
-      id: 'ioncube',
-      name: 'ionCube Encoder 15 / Loader',
-      category: 'vendor_encoder',
-      required: false,
-      status: 'vendor_licensed_required',
-      detectedVersion: '',
-      requiredVersion: 'Customer-licensed vendor release',
-      activePath: '',
-      managedPath: '',
-      sourceOrigin: 'https://www.ioncube.com',
-      autoDownloadable: false,
-      canInstallNow: false,
-      sha256Verified: false,
-      notes:
-        'Vendor-stated Encoder 15 (PHP <=8.4 syntax, PHP <=8.5 runtime loaders). Customer license required; WALLPHP never auto-downloads or bypasses vendor binaries.'
     }
   ];
 
@@ -2266,7 +2266,7 @@ export function createInitialEnvironmentStatus(
     offlineMode,
     autoBootstrapOnStartup,
     allCoreReady: true,
-    readyCount: 4,
+    readyCount: 6,
     missingCount: 1,
     outdatedCount: 0,
     activePhpPath: '/usr/bin/php',
@@ -2492,5 +2492,119 @@ export function createManagedVerifyResponse(env: EnvironmentStatusResponse): Man
     }))
   };
 }
+
+export const NATIVE_ENGINE_HONESTY_NOTICE =
+  'WALLPHP Native Engine (WPHP01) is 100% first-party proprietary technology (Rust cryptographic core + native PHP Zend extension wallphp_loader) with AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 path binding, license expiry, domain lock, anti-debugger guards, and in-RAM Zend compilation (zero userland eval(), zero third-party licenses). Each target PHP minor version requires its ABI-matched wallphp_loader binary; native loading raises reverse-engineering cost significantly but cannot mathematically stop a privileged root host administrator inspecting process RAM.';
+
+export function createInitialNativeEngineStatus(): import('./types').NativeEngineStatusResponse {
+  return {
+    ready: true,
+    encoderReady: true,
+    encoderPath: '/home/developer/whalephp/bin/native/wallphp-encoder',
+    encoderVersion: 'wallphp-encoder 0.1.0 (WPHP01; Rust+OpenSSL3)',
+    loaderReady: true,
+    loaderPath: '/home/developer/whalephp/bin/native/wallphp_loader_php8.3.so',
+    loaderVersion: '0.1.0',
+    coreVersion: 'WALLPHP-Native-Core/0.1.0 (WPHP01; Rust+OpenSSL3)',
+    format: 'WPHP01 (AES-256-GCM + Ed25519 + HKDF-SHA256)',
+    phpBinary: '/usr/bin/php',
+    phpVersion: '8.3.6',
+    phpVersionId: 80306,
+    zendModuleApiNo: 20230831,
+    threadSafety: 'NTS',
+    sapi: 'cli',
+    strictRuntimeDefault: true,
+    usesUserlandEval: false,
+    verifiedPhpVersions: ['8.1', '8.2', '8.3', '8.4', '8.5'],
+    plannedPhpVersions: [
+      '7.4 (source-compatible)',
+      '8.0 (source-compatible)',
+      'Windows VC16/VC17 DLL (config.w32 ready)'
+    ],
+    notes:
+      '100% first-party WALLPHP Native Engine ready (PHP 8.3.6 · Zend API 20230831 · zero userland eval · zero third-party licenses).',
+    honestyNotice: NATIVE_ENGINE_HONESTY_NOTICE
+  };
+}
+
+export function createLiveNativeDemoResult(): import('./types').LiveNativeDemoResponse {
+  return {
+    passed: true,
+    engine: 'WALLPHP Native Engine (wallphp_loader)',
+    format: 'WPHP01',
+    encoderVersion: 'wallphp-encoder 0.1.0 (WPHP01; Rust+OpenSSL3)',
+    loaderPath: '/home/developer/whalephp/bin/native/wallphp_loader_php8.3.so',
+    loaderVersion: '0.1.0',
+    phpVersion: '8.3.6',
+    zendModuleApiNo: 20230831,
+    protectedFilesCount: 2,
+    sourceUnchanged: true,
+    zeroPlaintextOnDisk: true,
+    usesUserlandEval: false,
+    cliDurationMs: 44,
+    cliOutput: JSON.stringify({
+      app: 'WALLPHP Proprietary Server Demo',
+      sapi: 'cli',
+      php_version: '8.3.6',
+      loader: { engine: 'WALLPHP Native Loader', format: 'WPHP01', protected_files_loaded: 2, uses_userland_eval: false },
+      quote: { tier: 'pro', seats: 5, total_cents: 10200, real_file: 'SecretPricingEngine.php', real_dir: 'app' }
+    }),
+    httpStatus: 200,
+    httpDurationMs: 6,
+    httpOutput: JSON.stringify({
+      app: 'WALLPHP Proprietary Server Demo',
+      sapi: 'cli-server',
+      php_version: '8.3.6',
+      loader: { engine: 'WALLPHP Native Loader', format: 'WPHP01', protected_files_loaded: 2, uses_userland_eval: false },
+      quote: { tier: 'enterprise', seats: 10, total_cents: 41650, real_file: 'SecretPricingEngine.php', real_dir: 'app' }
+    }),
+    opcacheCompatible: true,
+    securityChecksPassed: 6,
+    securityChecksTotal: 6,
+    securityChecks: [
+      {
+        name: 'no_loader_guard',
+        passed: true,
+        exitCode: 1,
+        detail: 'WALLPHP Native Loader (wallphp_loader) is required to run this protected file.'
+      },
+      {
+        name: 'tamper_ciphertext_flip',
+        passed: true,
+        exitCode: 255,
+        detail: 'Rejected before decryption: Ed25519 signature verification failed.'
+      },
+      {
+        name: 'wrong_decryption_key',
+        passed: true,
+        exitCode: 255,
+        detail: 'Rejected: AES-256-GCM authentication tag verification failed.'
+      },
+      {
+        name: 'relocated_file_path_binding',
+        passed: true,
+        exitCode: 255,
+        detail: 'Rejected: relocated file path does not match signed HKDF/AAD binding.'
+      },
+      {
+        name: 'expired_license_reject',
+        passed: true,
+        exitCode: 255,
+        detail: 'Rejected: WALLPHP protected artifact expired.'
+      },
+      {
+        name: 'unauthorized_domain_http_500',
+        passed: true,
+        exitCode: 0,
+        httpStatus: 500,
+        detail: 'HTTP 500 for Host: evil.attacker.example (domain lock fail-closed).'
+      }
+    ],
+    protectedPreviewHeader:
+      '<?php if(!extension_loaded(\'wallphp_loader\')){if(PHP_SAPI===\'cli\'){fwrite(STDERR,"WALLPHP Native Loader (wallphp_loader) is required...\\n");}}__halt_compiler(); WPHP01...',
+    honestyNotice: NATIVE_ENGINE_HONESTY_NOTICE
+  };
+}
+
 
 

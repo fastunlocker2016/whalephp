@@ -5,6 +5,7 @@ import {
   createInitialConsentPreferences,
   createInitialEnvironmentStatus,
   createInitialJobs,
+  createInitialNativeEngineStatus,
   createInitialPHPRuntime,
   createInitialPluginsAndSkills,
   createInitialProjects,
@@ -14,6 +15,7 @@ import {
   createLaravelPlan,
   createLaravelSecurityAudit,
   createLiveLaravelDemoResponse,
+  createLiveNativeDemoResult,
   createLivePHPValidationResult,
   createLiveProtectionDemoResult,
   createManagedVerifyResponse,
@@ -46,9 +48,11 @@ import type {
   LicenseVerificationResult,
   LiveLaravelDemoRequest,
   LiveLaravelDemoResponse,
+  LiveNativeDemoResponse,
   LivePHPValidationRequest,
   LivePHPValidationResult,
   ManagedVerifyResponse,
+  NativeEngineStatusResponse,
   OverviewResponse,
   PHPRuntimeResponse,
   PluginItem,
@@ -770,6 +774,14 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
     };
     return this.GetEnvironmentStatus();
   }
+
+  async GetNativeEngineStatus(): Promise<NativeEngineStatusResponse> {
+    return createInitialNativeEngineStatus();
+  }
+
+  async RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse> {
+    return createLiveNativeDemoResult();
+  }
 }
 
 export class HttpRpcDesktopBridge implements DesktopAppBridge {
@@ -938,6 +950,14 @@ export class HttpRpcDesktopBridge implements DesktopAppBridge {
   RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse> {
     return this.invoke<EnvironmentStatusResponse>('RemoveManagedToolchain', { componentId });
   }
+
+  GetNativeEngineStatus(): Promise<NativeEngineStatusResponse> {
+    return this.invoke<NativeEngineStatusResponse>('GetNativeEngineStatus', {});
+  }
+
+  RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse> {
+    return this.invoke<LiveNativeDemoResponse>('RunLiveNativeProtectionDemo', {});
+  }
 }
 
 export class WailsDesktopBridge implements DesktopAppBridge {
@@ -1084,6 +1104,14 @@ export class WailsDesktopBridge implements DesktopAppBridge {
   RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse> {
     return this.call('RemoveManagedToolchain', componentId);
   }
+
+  GetNativeEngineStatus(): Promise<NativeEngineStatusResponse> {
+    return this.call('GetNativeEngineStatus');
+  }
+
+  RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse> {
+    return this.call('RunLiveNativeProtectionDemo');
+  }
 }
 
 export interface WallphpClient {
@@ -1132,7 +1160,9 @@ export const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
   'PlanEnvironmentBootstrap',
   'RunEnvironmentBootstrap',
   'VerifyManagedToolchains',
-  'RemoveManagedToolchain'
+  'RemoveManagedToolchain',
+  'GetNativeEngineStatus',
+  'RunLiveNativeProtectionDemo'
 ];
 
 function buildDelegatedBridge(

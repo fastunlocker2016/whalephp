@@ -2,6 +2,7 @@
   import type {
     CompatibilityStatus,
     DesktopAppBridge,
+    LiveNativeDemoResponse,
     LivePHPValidationResult,
     ProtectionDisposition,
     ProtectionEngine,
@@ -10,7 +11,7 @@
     ProtectionInputMode,
     ProtectionPlanResult
   } from '../lib/types';
-  import { SEALED_ENVELOPE_HONESTY_NOTICE } from '../lib/fixtures';
+  import { NATIVE_ENGINE_HONESTY_NOTICE, SEALED_ENVELOPE_HONESTY_NOTICE } from '../lib/fixtures';
   import { formatBytes } from '../lib/format';
   import Banner from '../components/Banner.svelte';
   import Icon from '../components/Icon.svelte';
@@ -33,48 +34,42 @@
 
   const ENGINE_OPTIONS: EngineOption[] = [
     {
-      id: 'sealed-envelope',
-      name: 'WALLPHP Sealed Envelope (AES-256-GCM + Ed25519)',
+      id: 'wallphp-native',
+      name: 'WALLPHP Native Engine (wallphp_loader · WPHP01)',
       badge: 'Verified',
-      spec: 'WALLPHP-ENV-V1 · AES-256-GCM + Ed25519 · Path/Product AAD',
+      spec: '100% First-Party Rust + C Zend Extension · AES-256-GCM + Ed25519 + HKDF · Zero eval()',
       description:
-        'Built-in standard-crypto envelope verified live on PHP 8.3 CLI/HTTP with 5-vector anti-tamper tests and zero plaintext at rest.'
+        'Our own independent, proprietary PHP encryption & native Zend loader (zero PHPcube or ionCube licenses). Compiles decrypted opcodes directly in RAM with domain locks, expiry enforcement, anti-debugger guards, and immediate memory zeroing.'
     },
     {
-      id: 'phpcube',
-      name: 'PHPcube V2 (Licensed CLI)',
-      badge: 'Vendor-stated',
-      spec: 'Official customer-licensed CLI · Explicit file list · phpcube.so',
+      id: 'sealed-envelope',
+      name: 'WALLPHP Portable Envelope (Shared-Host Fallback)',
+      badge: 'Verified',
+      spec: '100% First-Party Zero-Extension · WALLPHP-ENV-V1 · AES-256-GCM + Ed25519',
       description:
-        'Delegates to an official customer-licensed PHPcube CLI in an isolated workspace. Requires ABI-matched phpcube.so on target host.'
-    },
-    {
-      id: 'ioncube',
-      name: 'ionCube Encoder 15 (Licensed CLI)',
-      badge: 'Vendor-stated',
-      spec: 'Official ionCube Encoder 15 CLI (--into) · Loader v15.5.1',
-      description:
-        'Invokes official commercial ionCube Encoder 15 via argument arrays with --into isolated directory output and Zend bytecode compilation.'
+        'First-party zero-extension fallback for restricted shared hosts (cPanel/Hostinger) that prohibit custom PHP .so/.dll modules. Requires only standard PHP openssl + sodium extensions.'
     }
   ];
 
   // Configuration form state (preserved on validation errors)
-  let engine = $state<ProtectionEngine>('sealed-envelope');
+  let engine = $state<ProtectionEngine>('wallphp-native');
   let inputMode = $state<ProtectionInputMode>('directory');
   let sourcePath = $state('/home/developer/projects/acme-laravel-commerce');
   let outputDir = $state('/home/developer/.wallphp/builds/acme-protected');
   let zipOutputPath = $state('/home/developer/.wallphp/builds/acme-protected.zip');
   let productId = $state('wallphp-app');
+  let allowedDomain = $state('localhost,127.0.0.1');
+  let expiresAtUnix = $state('');
+  let strictRuntime = $state(true);
   let protectRoutes = $state(false);
   let attachAiDirectives = $state(true);
   let runLiveTest = $state(true);
   let liveEntryRelPath = $state('public/index.php');
   let runHttpTest = $state(true);
   let phpBinaryPath = $state('/usr/bin/php');
-  let encoderBinaryPath = $state('');
-  let licenseFilePath = $state('');
 
   // Action & result state
+  let runningNativeDemo = $state(false);
   let runningDemo = $state(false);
   let planning = $state(false);
   let executing = $state(false);
@@ -82,6 +77,7 @@
   let error = $state<string | null>(null);
   let statusNotice = $state<string | null>(null);
 
+  let nativeDemoResult = $state<LiveNativeDemoResponse | null>(null);
   let planResult = $state<ProtectionPlanResult | null>(null);
   let executeResult = $state<ProtectionExecuteResult | null>(null);
   let liveValidationOverride = $state<LivePHPValidationResult | null>(null);
@@ -90,10 +86,13 @@
   let dispositionFilter = $state<'all' | ProtectionDisposition>('all');
   let fileSearchQuery = $state('');
 
-  const busy = $derived(runningDemo || planning || executing || validatingLive);
+  const busy = $derived(runningNativeDemo || runningDemo || planning || executing || validatingLive);
 
   const activeHonestyNotice = $derived(
-    executeResult?.honestyNotice || planResult?.honestyNotice || SEALED_ENVELOPE_HONESTY_NOTICE
+    nativeDemoResult?.honestyNotice ||
+      executeResult?.honestyNotice ||
+      planResult?.honestyNotice ||
+      (engine === 'wallphp-native' ? NATIVE_ENGINE_HONESTY_NOTICE : SEALED_ENVELOPE_HONESTY_NOTICE)
   );
 
   const activeFiles = $derived<ProtectionFilePlanDTO[]>(
@@ -209,8 +208,9 @@
     event?.preventDefault();
     executing = true;
     error = null;
-    statusNotice = 'Executing isolated protection build and cryptographic verification...';
+    statusNotice = 'Executing isolated first-party protection build and cryptographic verification...';
     try {
+      const parsedExpiry = expiresAtUnix.trim() ? Number.parseInt(expiresAtUnix.trim(), 10) : 0;
       const result = await bridge.ExecuteProtection({
         sourcePath: sourcePath.trim(),
         outputDir: outputDir.trim(),
@@ -224,8 +224,11 @@
         liveEntryRelPath: liveEntryRelPath.trim() || 'public/index.php',
         runHttpTest: runLiveTest && runHttpTest,
         phpBinaryPath: phpBinaryPath.trim() || '/usr/bin/php',
-        encoderBinaryPath: encoderBinaryPath.trim(),
-        licenseFilePath: licenseFilePath.trim()
+        encoderBinaryPath: '',
+        licenseFilePath: '',
+        allowedDomain: engine === 'wallphp-native' ? allowedDomain.trim() : '',
+        expiresAtUnix: engine === 'wallphp-native' && Number.isFinite(parsedExpiry) && parsedExpiry > 0 ? parsedExpiry : 0,
+        strictRuntime: engine === 'wallphp-native' ? strictRuntime : undefined
       });
       executeResult = result;
       liveValidationOverride = null;
@@ -240,19 +243,38 @@
     }
   }
 
+  async function handleRunLiveNativeDemo() {
+    runningNativeDemo = true;
+    error = null;
+    statusNotice = 'Encrypting PHP app with WALLPHP Native Engine (Rust) and launching live PHP HTTP server with wallphp_loader...';
+    try {
+      const result = await bridge.RunLiveNativeProtectionDemo();
+      nativeDemoResult = result;
+      statusNotice = result.passed
+        ? `WALLPHP Native Server Demo passed: PHP ${result.phpVersion} HTTP ${result.httpStatus}, zero eval(), ${result.securityChecksPassed}/${result.securityChecksTotal} fail-closed checks passed.`
+        : 'WALLPHP Native Server Demo completed with warnings — review evidence below.';
+      onToast(`WALLPHP Native Server Demo: HTTP ${result.httpStatus} · ${result.securityChecksPassed}/${result.securityChecksTotal} checks PASS`);
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Live WALLPHP Native Server Demo failed.';
+      statusNotice = null;
+    } finally {
+      runningNativeDemo = false;
+    }
+  }
+
   async function handleRunLiveDemo() {
     runningDemo = true;
     error = null;
-    statusNotice = 'Running live PHP 8.3 encryption, HTTP check, and 5-vector anti-tamper demo...';
+    statusNotice = 'Running live portable zero-extension PHP encryption demo...';
     try {
       const result = await bridge.RunLiveProtectionDemo();
       executeResult = result;
       liveValidationOverride = null;
       dispositionFilter = 'all';
       statusNotice = result.liveValidation?.allPassed
-        ? `Live PHP ${result.liveValidation.phpVersion} encryption demo passed all checks and ${result.liveValidation.tamperTests.length} anti-tamper vectors.`
-        : 'Live PHP encryption demo completed — inspect verification evidence below.';
-      onToast('Completed Live PHP 8.3 Encryption Demo');
+        ? `Live Portable PHP ${result.liveValidation.phpVersion} demo passed all checks and ${result.liveValidation.tamperTests.length} anti-tamper vectors.`
+        : 'Live Portable PHP encryption demo completed — inspect verification evidence below.';
+      onToast('Completed Live Portable Envelope Demo');
     } catch (err) {
       error = err instanceof Error ? err.message : 'Live PHP encryption demo failed.';
       statusNotice = null;
@@ -293,7 +315,7 @@
     <div class="view-header-text">
       <h1 class="view-title">Protection Studio</h1>
       <p class="view-subtitle">
-        Plan read-only Laravel/PHP file dispositions, run isolated builds with WALLPHP Sealed Envelope (AES-256-GCM + Ed25519) or licensed vendor CLIs, and verify live PHP 8.3 execution and anti-tamper enforcement.
+        100% first-party WALLPHP proprietary PHP encryption — Rust cryptographic core + native Zend extension (wallphp_loader) with zero third-party PHPcube or ionCube licenses required.
       </p>
     </div>
     <div class="view-actions">
@@ -322,13 +344,24 @@
       <button
         id="btn-run-live-php-demo"
         type="button"
-        class="btn btn-primary"
+        class="btn btn-secondary"
         disabled={busy}
         aria-busy={runningDemo}
         onclick={handleRunLiveDemo}
       >
         <Icon name="play" size={14} />
-        <span>{runningDemo ? 'Running Live Demo...' : 'Run Live PHP 8.3 Encryption Demo'}</span>
+        <span>{runningDemo ? 'Running Portable Demo...' : 'Portable Fallback Demo'}</span>
+      </button>
+      <button
+        id="btn-run-live-native-demo"
+        type="button"
+        class="btn btn-primary"
+        disabled={busy}
+        aria-busy={runningNativeDemo}
+        onclick={handleRunLiveNativeDemo}
+      >
+        <Icon name="shield" size={14} />
+        <span>{runningNativeDemo ? 'Running Native Server Demo...' : 'Run Live Native Server Demo'}</span>
       </button>
     </div>
   </header>
@@ -336,7 +369,7 @@
   <!-- Mandatory Honest Security Boundary Banner -->
   <Banner
     variant="info"
-    title="Honest Security & Runtime Boundary (Authenticated Envelope vs. Native Zend Bytecode)"
+    title="100% First-Party WALLPHP Protection Architecture & Honest Security Boundary"
     message={activeHonestyNotice}
   />
 
@@ -348,12 +381,88 @@
     <div class="sr-only" role="status" aria-live="polite">{statusNotice}</div>
   {/if}
 
+  {#if nativeDemoResult}
+    <section class="panel" aria-labelledby="native-demo-heading">
+      <div class="section-header">
+        <div>
+          <h2 id="native-demo-heading" class="section-title">Live WALLPHP Native Server Demo (wallphp_loader · WPHP01)</h2>
+          <div class="mono text-caption text-muted">
+            {nativeDemoResult.encoderVersion} · PHP {nativeDemoResult.phpVersion} (Zend API {nativeDemoResult.zendModuleApiNo})
+          </div>
+        </div>
+        <StatusBadge
+          status={nativeDemoResult.passed ? 'Verified' : 'Blocked'}
+          label={nativeDemoResult.passed
+            ? `HTTP ${nativeDemoResult.httpStatus} · ${nativeDemoResult.securityChecksPassed}/${nativeDemoResult.securityChecksTotal} Security PASS`
+            : 'Check Failures Detected'}
+        />
+      </div>
+
+      <div class="kpi-grid" style="margin-bottom: 14px;">
+        <div class="kpi-card">
+          <div class="kpi-label">Live HTTP Server (php -S)</div>
+          <div class="kpi-value tabular">HTTP {nativeDemoResult.httpStatus}</div>
+          <div class="text-caption text-secondary">{nativeDemoResult.httpDurationMs}ms · wallphp_loader active</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Userland eval() Used</div>
+          <div class="kpi-value">{nativeDemoResult.usesUserlandEval ? 'Yes' : 'None (0)'}</div>
+          <div class="text-caption text-secondary">In-RAM zend_compile_string</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Source &amp; Plaintext Check</div>
+          <div class="kpi-value">{nativeDemoResult.sourceUnchanged && nativeDemoResult.zeroPlaintextOnDisk ? 'PASS' : 'FAIL'}</div>
+          <div class="text-caption text-secondary">Zero plaintext on disk · OPcache {nativeDemoResult.opcacheCompatible ? 'OK' : 'N/A'}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Fail-Closed Attack Matrix</div>
+          <div class="kpi-value tabular">{nativeDemoResult.securityChecksPassed}/{nativeDemoResult.securityChecksTotal}</div>
+          <div class="text-caption text-secondary">No-loader, tamper, key, path, expiry, domain</div>
+        </div>
+      </div>
+
+      <div class="split-grid" style="margin-bottom: 12px;">
+        <div>
+          <div class="field-label" style="margin-bottom: 4px;">Live HTTP Server Response (Encrypted Multi-File PHP)</div>
+          <pre class="code-block mono" style="max-height: 150px; overflow: auto;">{nativeDemoResult.httpOutput}</pre>
+        </div>
+        <div>
+          <div class="field-label" style="margin-bottom: 4px;">Encrypted Disk Artifact Header (__halt_compiler + WPHP01)</div>
+          <pre class="code-block mono" style="max-height: 150px; overflow: auto;">{nativeDemoResult.protectedPreviewHeader}</pre>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Security Vector</th>
+              <th>Result</th>
+              <th>Exit / HTTP</th>
+              <th>Observed Enforcement Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each nativeDemoResult.securityChecks as sc (sc.name)}
+              <tr>
+                <td class="mono">{sc.name}</td>
+                <td><StatusBadge status={sc.passed ? 'Verified' : 'Blocked'} label={sc.passed ? 'Blocked Fail-Closed' : 'Failed'} /></td>
+                <td class="mono tabular">{sc.httpStatus ? `HTTP ${sc.httpStatus}` : `exit ${sc.exitCode}`}</td>
+                <td class="text-caption text-secondary">{sc.detail}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {/if}
+
   <!-- Section 1: Protection Engine Selector -->
   <section aria-labelledby="engine-selector-heading">
     <div class="section-header">
-      <h2 id="engine-selector-heading" class="section-title">1. Protection Engine</h2>
+      <h2 id="engine-selector-heading" class="section-title">1. First-Party WALLPHP Protection Engine</h2>
       <span class="text-caption text-muted">
-        Go core orchestrates isolated workspaces · Never bypasses vendor licensing
+        100% proprietary WALLPHP technology · Zero PHPcube or ionCube licenses needed
       </span>
     </div>
     <div class="engine-grid" role="radiogroup" aria-labelledby="engine-selector-heading">
@@ -380,7 +489,7 @@
   <!-- Section 2: Pipeline Configuration Form -->
   <section class="panel" aria-labelledby="protection-config-heading">
     <div class="section-header">
-      <h2 id="protection-config-heading" class="section-title">2. Isolated Build &amp; Verification Configuration</h2>
+      <h2 id="protection-config-heading" class="section-title">2. Isolated Build &amp; License Policy Configuration</h2>
       <StatusBadge status="Verified" label="Original Source Read-Only" />
     </div>
 
@@ -397,7 +506,7 @@
         </div>
 
         <div class="field">
-          <label for="protection-product-id" class="field-label">Product ID (AAD Binding)</label>
+          <label for="protection-product-id" class="field-label">Product ID (HKDF / AAD Binding)</label>
           <input
             id="protection-product-id"
             type="text"
@@ -406,7 +515,7 @@
             placeholder="wallphp-app"
           />
           <span class="field-hint">
-            Bound into AES-256-GCM AAD (<span class="mono">wallphp.envelope.v1|relPath|productId</span>).
+            Cryptographically bound into per-file HKDF-SHA256 &amp; AES-256-GCM AAD.
           </span>
         </div>
 
@@ -472,40 +581,46 @@
           </span>
         </div>
 
-        {#if engine !== 'sealed-envelope'}
+        {#if engine === 'wallphp-native'}
           <div class="field">
-            <label for="protection-encoder-bin" class="field-label">
-              {engine === 'phpcube' ? 'Licensed PHPcube CLI Path' : 'Licensed ionCube Encoder 15 CLI Path'}
-            </label>
+            <label for="protection-allowed-domain" class="field-label">Allowed Server Domain Lock (Optional)</label>
             <input
-              id="protection-encoder-bin"
+              id="protection-allowed-domain"
               type="text"
               class="input mono"
-              bind:value={encoderBinaryPath}
-              placeholder={engine === 'phpcube' ? '/opt/phpcube/bin/phpcube-cli' : '/opt/ioncube/ioncube_encoder'}
+              bind:value={allowedDomain}
+              placeholder="localhost,127.0.0.1,*.example.com"
             />
             <span class="field-hint">
-              Official customer-licensed binary path; <span class="mono">--key</span> flags are always redacted from logs.
+              Comma-separated exact hosts or <span class="mono">*.domain.com</span> wildcards enforced inside <span class="mono">wallphp_loader</span>. Leave blank for any domain.
             </span>
           </div>
 
-          <div class="field field-full">
-            <label for="protection-license-file" class="field-label">Optional Vendor License File Path</label>
+          <div class="field">
+            <label for="protection-expires-unix" class="field-label">License Expiry (UTC Unix Timestamp, Optional)</label>
             <input
-              id="protection-license-file"
+              id="protection-expires-unix"
               type="text"
               class="input mono"
-              bind:value={licenseFilePath}
-              placeholder={engine === 'phpcube' ? '/opt/phpcube/license.lic' : '/opt/ioncube/customer.lic'}
+              bind:value={expiresAtUnix}
+              placeholder="0 (perpetual)"
             />
-            <span class="field-hint">Passed through official vendor CLI interfaces only; never stored in SQLite or logs.</span>
+            <span class="field-hint">
+              Signed inside the WPHP01 Ed25519 header; expired artifacts fail closed natively before compilation.
+            </span>
           </div>
         {/if}
       </div>
 
       <fieldset class="checkbox-fieldset">
-        <legend class="field-label" style="padding: 0 4px;">Pipeline &amp; Verification Options</legend>
+        <legend class="field-label" style="padding: 0 4px;">Pipeline &amp; Security Policy Options</legend>
         <div class="checkbox-grid">
+          {#if engine === 'wallphp-native'}
+            <label class="checkbox-item">
+              <input id="opt-strict-runtime" type="checkbox" bind:checked={strictRuntime} />
+              <span>Enforce Strict Anti-Debugger &amp; Anti-Introspection Guard (blocks <span class="mono">xdebug</span>, <span class="mono">vld</span>, <span class="mono">uopz</span>, <span class="mono">TracerPid</span>)</span>
+            </label>
+          {/if}
           <label class="checkbox-item">
             <input id="opt-attach-ai-directives" type="checkbox" bind:checked={attachAiDirectives} />
             <span>Attach Static AI Opt-Out Directives (<span class="mono">robots.txt</span>, <span class="mono">ai.txt</span>, <span class="mono">.aiignore</span>)</span>

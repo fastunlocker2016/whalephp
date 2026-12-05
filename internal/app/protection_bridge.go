@@ -8,10 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/fastunlocker2016/whalephp/internal/aipolicy"
 	"github.com/fastunlocker2016/whalephp/internal/archive"
+	"github.com/fastunlocker2016/whalephp/internal/nativeengine"
 	"github.com/fastunlocker2016/whalephp/internal/protection"
 	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
 	"github.com/fastunlocker2016/whalephp/internal/scanner"
@@ -129,6 +131,7 @@ func (a *DesktopApp) newProtectionPipeline() *protection.Pipeline {
 		protection.WithPipelineClock(a.clk),
 		protection.WithPipelineIDGenerator(a.ids),
 		protection.WithArchiveHandler(newArchiveAdapter()),
+		protection.WithVendorEncoder(nativeengine.NewAdapter(a.repoRoot)),
 		protection.WithVendorEncoder(a.resolveVendorEncoder(protection.EnginePHPcube)),
 		protection.WithVendorEncoder(a.resolveVendorEncoder(protection.EngineIonCube)),
 	)
@@ -292,7 +295,7 @@ func (a *DesktopApp) executeProtectionInternal(
 	}
 
 	var aesKey []byte
-	if engine == protection.EngineSealedEnvelope {
+	if engine == protection.EngineSealedEnvelope || engine == protection.EngineWALLPHPNative {
 		aesKey, err = protection.GenerateEnvelopeKey()
 		if err != nil {
 			return ProtectionExecuteResult{}, err
@@ -312,6 +315,17 @@ func (a *DesktopApp) executeProtectionInternal(
 	}
 	if phpBin != "" {
 		vendorOpts["php_runtime_path"] = phpBin
+	}
+	if domain := strings.TrimSpace(req.AllowedDomain); domain != "" {
+		vendorOpts["allowed_domain"] = domain
+	}
+	if req.ExpiresAtUnix > 0 {
+		vendorOpts["expires_at_unix"] = strconv.FormatInt(req.ExpiresAtUnix, 10)
+	}
+	if req.StrictRuntime != nil && !*req.StrictRuntime {
+		vendorOpts["strict_runtime"] = "false"
+	} else {
+		vendorOpts["strict_runtime"] = "true"
 	}
 
 	pipe := a.newProtectionPipeline()
@@ -796,7 +810,7 @@ func parseProtectionEngine(raw string) (protection.EngineID, error) {
 	}
 	eng := protection.EngineID(trimmed)
 	if !protection.IsValidEngine(eng) {
-		return "", fmt.Errorf("unsupported engine %q (expected sealed-envelope, phpcube, or ioncube)", raw)
+		return "", fmt.Errorf("unsupported engine %q (expected wallphp-native, sealed-envelope, phpcube, or ioncube)", raw)
 	}
 	return eng, nil
 }

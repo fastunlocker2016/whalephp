@@ -57,6 +57,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdInspect(rest, stdout, stderr)
 	case "protect":
 		return cmdProtect(rest, stdout, stderr)
+	case "demo-live-native":
+		return cmdDemoLiveNative(rest, stdout, stderr)
+	case "native-status":
+		return cmdNativeStatus(rest, stdout, stderr)
 	case "demo-live-php":
 		return cmdDemoLivePHP(rest, stdout, stderr)
 	case "generate-laravel":
@@ -96,19 +100,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "WALLPHP Headless CLI (Local-First Inspection, Protection, Laravel Code Studio & Offline Verification)")
+	fmt.Fprintln(w, "WALLPHP Headless CLI (100% First-Party Native PHP Encryption, Laravel Code Studio & Offline Verification)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  wallphp-cli <command> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
 	fmt.Fprintln(w, "  inspect            Run bounded read-only scan and write SHA-256 verified JSON/Markdown reports")
-	fmt.Fprintln(w, "  protect            Run isolated protection build (sealed-envelope / licensed vendor CLI) with optional ZIP & live PHP test")
-	fmt.Fprintln(w, "  demo-live-php      Run live PHP encryption, HTTP 200, zero-plaintext & 4-vector anti-tamper demo")
+	fmt.Fprintln(w, "  protect            Run isolated protection build (wallphp-native / sealed-envelope) with optional ZIP & live test")
+	fmt.Fprintln(w, "  native-status      Inspect WALLPHP first-party Rust encoder & native PHP Zend extension (wallphp_loader)")
+	fmt.Fprintln(w, "  demo-live-native   Encrypt a PHP app with WALLPHP Native Engine, run live PHP HTTP server & 6-vector checks")
+	fmt.Fprintln(w, "  demo-live-php      Run portable zero-extension PHP encryption, HTTP 200 & 4-vector anti-tamper demo")
 	fmt.Fprintln(w, "  generate-laravel   Scaffold a hardened modular Laravel 13 project into an isolated output directory")
 	fmt.Fprintln(w, "  audit-laravel      Run read-only Laravel Security Guard (LSG-001..LSG-012 + AN-001..AN-006) audit")
 	fmt.Fprintln(w, "  demo-live-laravel  Run end-to-end Laravel 13 generation, protection, live CLI/Artisan/HTTP & 4/4 tamper demo")
-	fmt.Fprintln(w, "  bootstrap          Probe local runtimes and auto-download SHA-256 verified portable PHP/Composer/Go/Node toolchains")
+	fmt.Fprintln(w, "  bootstrap          Probe local compilers/runtimes (PHP/Composer/Go/Rust/Node) & verify SHA-256 toolchains")
 	fmt.Fprintln(w, "  serve-preview      Serve Svelte SPA + loopback-only live Go RPC bridge (127.0.0.1 / localhost only)")
 	fmt.Fprintln(w, "  php-info           Inspect an allowlisted PHP CLI binary (Web/FPM SAPI explicitly Unknown)")
 	fmt.Fprintln(w, "  ai-directives      Generate and write multi-standard static AI opt-out directive bundle")
@@ -299,17 +305,19 @@ func cmdProtect(args []string, stdout, stderr io.Writer) int {
 	src := fs.String("src", "", "Source directory, single PHP file, or .zip archive (required)")
 	outDir := fs.String("out", "", "Fresh isolated output directory outside --src (required)")
 	zipOut := fs.String("zip-out", "", "Optional verified output .zip archive path")
-	engine := fs.String("engine", "sealed-envelope", "Protection engine: sealed-envelope | phpcube | ioncube")
+	engine := fs.String("engine", "sealed-envelope", "Protection engine: wallphp-native | sealed-envelope")
 	mode := fs.String("mode", "directory", "Input mode: directory | single_file | zip")
 	product := fs.String("product", "wallphp-app", "Product identifier bound into AAD and signed manifest")
+	domainLock := fs.String("domain", "", "Optional comma-separated domain lock for wallphp-native (e.g. localhost,127.0.0.1,*.example.com)")
+	expiresAt := fs.Int64("expires-at", 0, "Optional UTC Unix expiry timestamp for wallphp-native (0 = perpetual)")
 	protectRoutes := fs.Bool("protect-routes", false, "Protect routes/** PHP files instead of keeping Laravel routes readable")
 	attachAI := fs.Bool("attach-ai-directives", false, "Attach WALLPHP static AI opt-out directive pack")
 	liveTest := fs.Bool("live-test", false, "Run live PHP CLI (+ optional HTTP) and 4-vector anti-tamper validation")
 	entry := fs.String("entry", "", "Relative entry PHP path for --live-test (auto-detected if omitted)")
 	httpTest := fs.Bool("http-test", false, "Include local loopback php -S HTTP validation during --live-test")
 	phpBin := fs.String("php-bin", "php", "Allowlisted PHP CLI binary path")
-	encoderBin := fs.String("encoder-bin", "", "Optional customer-licensed PHPcube or ionCube CLI binary path")
-	licenseFile := fs.String("license-file", "", "Optional customer-licensed vendor license file path")
+	encoderBin := fs.String("encoder-bin", "", "Optional explicit wallphp-encoder binary path")
+	licenseFile := fs.String("license-file", "", "Optional license file path")
 	asJSON := fs.Bool("json", false, "Emit structured JSON output")
 
 	if err := fs.Parse(args); err != nil {
@@ -369,6 +377,8 @@ func cmdProtect(args []string, stdout, stderr io.Writer) int {
 		PHPBinaryPath:      strings.TrimSpace(*phpBin),
 		EncoderBinaryPath:  strings.TrimSpace(*encoderBin),
 		LicenseFilePath:    strings.TrimSpace(*licenseFile),
+		AllowedDomain:      strings.TrimSpace(*domainLock),
+		ExpiresAtUnix:      *expiresAt,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "error: protection build failed: %v\n", err)

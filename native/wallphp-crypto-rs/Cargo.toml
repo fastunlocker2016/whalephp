@@ -1,0 +1,20 @@
+[package]
+name = "wallphp-crypto"
+version = "0.1.0"
+edition = "2021"
+license = "Proprietary"
+description = "WALLPHP First-Party Native PHP Encryption & Verification Core (WPHP01: AES-256-GCM + Ed25519 + HKDF-SHA256 via vetted OpenSSL 3 libcrypto)"
+
+[lib]
+name = "wallphp_crypto"
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "wallphp-encoder"
+path = "src/bin/wallphp_encoder.rs"
+
+[profile.release]
+opt-level = 3
+lto = false
+strip = "symbols"
+panic = "abort"

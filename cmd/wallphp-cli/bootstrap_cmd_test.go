@@ -95,12 +95,22 @@ func TestPreviewServerBootstrapRPCEndpoints(t *testing.T) {
 
 	handler := newPreviewHandler(desktop, distDir)
 
-	// 1. /api/health reports 31 methods.
+	// 1. /api/health reports 33 methods.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4173/api/health", nil)
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"methods":31`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"methods":33`) {
 		t.Fatalf("unexpected health response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 1b. /api/rpc/GetNativeEngineStatus returns valid JSON.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4173/api/rpc/GetNativeEngineStatus", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://127.0.0.1:4173")
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"format":"WPHP01`) {
+		t.Fatalf("unexpected GetNativeEngineStatus RPC: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// 2. /api/rpc/GetEnvironmentStatus returns valid JSON.

@@ -1,12 +1,12 @@
-# WALLPHP — Secure Code Generation & Protection Platform
+# WALLPHP — Independent Proprietary PHP Encryption, Code Generation & Security Platform
 
 **Working name:** WALLPHP  
 **Repository:** fastunlocker2016/whalephp (slug retained pending approval)  
 **Tagline:** Generate. Protect. Validate. Deploy.
 
-WALLPHP is a local-first, multi-language application generation, PHP protection orchestration, AI-policy/anti-nulling verification, Merchant-of-Record licensing, and deployment-validation platform built with **Go 1.24+**, **Wails v2**, **Svelte 5**, pure-Go **SQLite**, and a **MySQL 8.x** Owner API.
+WALLPHP is a **100% first-party, independent proprietary platform** — from development to production — for native PHP encryption and runtime loading (**Rust cryptographic core + narrow C PHP Zend extension `wallphp_loader.so` / `php_wallphp.dll`**), multi-language application generation, AI-policy/anti-nulling verification, Merchant-of-Record licensing, and server deployment validation built with **Go 1.24+**, **Rust**, **Wails v2**, **Svelte 5**, pure-Go **SQLite**, and a **MySQL 8.x** Owner API.
 
-> **Delivery & Honesty Notice:** Phases 1–4 are implemented (`cmd/wallphp`, `cmd/wallphp-cli`, `cmd/wallphp-api`, `frontend/`, and modular Go services under `internal/`) with independent Ubuntu and Windows CI checks. WALLPHP **does not** promise 100% compatibility, 100% security, 100% AI undetectability, or guaranteed production readiness. Official third-party encoders (PHPcube / ionCube) are integrated only through licensed vendor CLIs and are never bundled or bypassed.
+> **100% First-Party Ownership & Honesty Notice ([ADR-0003](docs/11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)):** WALLPHP **does not require any third-party PHPcube or ionCube licenses**. Both the Rust native encoder (`wallphp-encoder`, `WPHP01` binary format: AES-256-GCM + Ed25519 + HKDF-SHA256 via vetted OpenSSL 3 `libcrypto`) and the native PHP Zend extension (`wallphp_loader`, hooking `zend_compile_file` with in-RAM compilation and **zero userland `eval()`**) are owned and shipped by WALLPHP, with a built-in zero-extension `WALLPHP Portable Envelope` fallback for restricted shared hosts. Per `AGENTS.md`, WALLPHP **never promises** 100% compatibility across untested PHP ABIs or 100% unbreakable secrecy against a privileged root host administrator.
 
 ---
 
@@ -132,11 +132,20 @@ sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-de
 .\bin\wallphp-cli.exe bootstrap --auto --accept-official-downloads
 .\bin\wallphp-cli.exe bootstrap --verify
 
-# Run complete live PHP encryption + HTTP 200 + zero-plaintext + 4-vector tamper verification
-.\bin\wallphp-cli.exe demo-live-php
+# Inspect WALLPHP's own Rust encoder & native PHP Zend extension (wallphp_loader.so)
+./bin/wallphp-cli native-status
 
-# Encrypt your own PHP project into an isolated output folder (source is NEVER modified)
-.\bin\wallphp-cli.exe protect --src "C:\path\to\my-php-app" --out "C:\path\to\protected-out" --engine sealed-envelope --live-test
+# Run complete 100% first-party Native PHP Server Demo (Rust encoder + real PHP HTTP server + wallphp_loader + 6/6 fail-closed attacks)
+./bin/wallphp-cli demo-live-native
+
+# Encrypt your own PHP project with WALLPHP Native Engine (domain lock + expiry + zero eval() + zero source mutation)
+./bin/wallphp-cli protect --src "/path/to/my-php-app" --out "/path/to/protected-out" --engine wallphp-native --domain "localhost,127.0.0.1"
+
+# Build WALLPHP's Rust cryptographic core & ABI-matched PHP Zend loader locally (Linux/macOS; requires rustc/cargo + php-dev + libssl-dev)
+make test-rust && make build-native
+
+# Run portable zero-extension fallback PHP demo (works on restricted shared hosting without custom extensions)
+.\bin\wallphp-cli.exe demo-live-php
 
 # Generate a modular Laravel 13 project, run Security Guard audit (LSG-001..LSG-012), or run the full Laravel lab
 .\bin\wallphp-cli.exe generate-laravel --name "Acme Portal" --out "C:\path\to\acme-out"
@@ -168,31 +177,31 @@ sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-de
 
 ## Product pillars
 
-1. **Code Studio:** generate editable Laravel 13/PHP (and planned Go/Rust) application projects with modular profiles, Laravel Security Guard (`LSG-001`–`LSG-012`), and language-native quality gates.
-2. **Protection Studio:** orchestrate isolated PHP protection workspaces (sealed-envelope AES-256-GCM + Ed25519 manifest integrity verification and licensed PHPcube / ionCube Encoder 15 CLI adapters) with hardened archive handling.
+1. **Protection Studio (100% First-Party Native Engine):** encrypt PHP/Laravel apps with WALLPHP's own Rust cryptographic core (`WPHP01`) and native PHP Zend extension (`wallphp_loader.so` / `php_wallphp.dll`) featuring AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 path binding, license expiry, domain locks, anti-debugger guards, and zero userland `eval()` — plus WALLPHP Portable Envelope fallback for restricted shared hosts. Zero PHPcube or ionCube licenses required.
+2. **Code Studio:** generate editable Laravel 13/PHP (and planned Go/Rust) application projects with modular profiles, Laravel Security Guard (`LSG-001`–`LSG-012`), and language-native quality gates.
 3. **AI Policy & Anti-Nulling Guard:** emit standardized static AI opt-out directives (`robots.txt` with `__usage_ai-training`, `Content-Usage`, `/.well-known/ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore` pack) and enforce fail-closed Ed25519 `manifest.sig` + SHA-256 + static anti-nulling checks (`AN-001`–`AN-006`).
-4. **Runtime & Extension Manager:** inspect exact PHP ABI and CLI vs. Web/FPM prerequisites; block mismatched combinations cleanly and stage only vendor-authorized runtime files.
-5. **Validation Lab:** test generated and protected applications on independent Ubuntu and Windows environments and cPanel/Hostinger preflight profiles.
+4. **Runtime, Compiler & Extension Manager:** inspect Go, Rust, PHP, Composer, and Node.js compilers/runtimes plus exact PHP CLI vs. Web/FPM ABI prerequisites and `wallphp_loader` multi-version readiness.
+5. **Validation Lab:** test generated and encrypted applications on real PHP HTTP servers across independent Ubuntu (PHP 8.1–8.5 matrix) and Windows environments.
 6. **Owner Console & MoR Billing:** manage customers, plans, provider-agnostic Merchant-of-Record webhooks (Paddle Billing, Polar.sh, Stripe), Ed25519-signed license entitlements, activations, and audit logs.
 
-Code generation and source protection are separate pipelines. Generated Laravel, Go or Rust code is not automatically encrypted. Third-party native PHP bytecode encoding requires a compatible licensed vendor runtime engine.
+Code generation and source protection are separate pipelines. Generated Laravel, Go or Rust code is not automatically encrypted until protected through Protection Studio.
 
 ## Technology direction
 
 | Layer | Baseline |
 |---|---|
 | Primary application language | Go 1.24+ (modular monolith) |
-| Desktop shell | Wails v2 (`v2.12.x`; Ubuntu 24.04 `-tags webkit2_41`, Windows WebView2) |
+| First-party native PHP crypto & loader (`ADR-0003`) | **Rust (`native/wallphp-crypto-rs`, zero external crates, OpenSSL 3 `libcrypto`) + Narrow C PHP Zend Extension (`native/wallphp-zend-ext` → `wallphp_loader.so` / `config.w32`)** |
+| Desktop shell | Wails v2 (`v2.17.x`; Ubuntu 24.04 `-tags desktop,production,webkit2_41`, Windows WebView2 `-tags desktop,production` + NSIS Auto-Installer) |
 | Desktop UI | Svelte 5 + TypeScript + Vite 8 (presentational only; 10 views; Dark Neutral & Crisp Daylight themes) |
 | Local desktop database | SQLite via pure-Go `modernc.org/sqlite` (zero CGO) |
 | Owner API & database | Single modular Go HTTPS service (`cmd/wallphp-api`) + MySQL 8.x |
 | Billing & MoR | Provider-agnostic `PaymentProvider` — Paddle Billing (primary), Polar.sh (secondary), Stripe (enterprise); hosted checkout/portals only (PCI-DSS SAQ-A); Lemon Squeezy excluded (Nov 2026 / Mar 2027 sunset) |
 | Skills & plugins | Workspace Agent Skills (`.agents/skills/`, `agentskills.io`) + Tier-1 compiled Go / Ed25519-signed declarative Skill Packs + Tier-2 planned pure-Go `wazero` Wasm (Go native `.so` rejected) |
 | AI policy & anti-nulling | IETF `__usage_ai-training` & `Content-Usage`, `draft-car-ai-txt-wellknown-00`, W3C `tdmrep.json`, `.aiignore` pack + Ed25519 `manifest.sig` & static tamper scanner |
-| PHP protection | Isolated sealed-envelope verification + official licensed PHPcube / ionCube Encoder 15 adapters |
-| Native PHP ABI work | C/C++ or Rust with narrow C ABI, only if justified by ADR |
+| Shared-host fallback | WALLPHP Portable Envelope (`WALLPHP-ENV-V1` AES-256-GCM + Ed25519) for shared hosts forbidding custom PHP extensions |
 
-Go executables are not PHP Zend extensions. A real PHP extension must match the exact PHP ABI, OS, architecture, thread-safety mode, debug mode, compiler/runtime and libc combination.
+Go executables are not PHP Zend extensions. WALLPHP's own `wallphp_loader` uses the native PHP Zend C ABI backed by our Rust cryptographic static library (`ADR-0003`), matching each target PHP minor version (`ZEND_MODULE_API_NO`), OS, architecture, NTS/ZTS, debug mode, compiler runtime, and libc.
 
 ## Documentation
 
@@ -232,6 +241,7 @@ Go executables are not PHP Zend extensions. A real PHP extension must match the 
 - [Roadmap](docs/08-roadmap/ROADMAP.md)
 - [ADR-0001: Platform boundaries](docs/11-decisions/ADR-0001-platform-boundaries.md)
 - [ADR-0002: Payments, plugins, tooling, and AI policy](docs/11-decisions/ADR-0002-payments-plugins-ai-policy.md)
+- [ADR-0003: First-party native PHP encryption engine & Rust core](docs/11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)
 - [Antigravity instructions](AGENTS.md) and [cloud environment setup](.agents/environment.json)
 - [Windows auto-installer script](scripts/install-wallphp-windows.ps1), [NSIS installer spec](packaging/windows/wallphp-installer.nsi), [Windows setup & build script](scripts/windows-setup-and-run.ps1), and [Unix setup & build script](scripts/unix-setup-and-run.sh)
 

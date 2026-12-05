@@ -383,12 +383,12 @@ func (a *DesktopApp) GetOverview() (OverviewResponse, error) {
 			TargetView:  "runtime",
 		},
 		WorkspaceWarning{
-			ID:          "warn-vendor-not-detected",
+			ID:          "info-wallphp-native-engine",
 			Severity:    "info",
-			Title:       "Licensed vendor encoders in read-only preflight mode",
-			Detail:      "PHPcube V2 and ionCube Encoder 15 remain Vendor-stated / Blocked until licensed binaries are configured and exact-target tests pass. Dry-run inspections and AI policy packs work locally.",
-			ActionLabel: "Review Vendor Preflight",
-			TargetView:  "runtime",
+			Title:       "100% First-Party WALLPHP Native Engine (Zero Vendor Licenses)",
+			Detail:      "WALLPHP encrypts and loads PHP natively with its own Rust WPHP01 encoder and C Zend extension (wallphp_loader) — zero PHPcube or ionCube licenses required. Match each target server's PHP minor ABI or use the Portable Envelope fallback for restricted shared hosts.",
+			ActionLabel: "Open Protection Studio",
+			TargetView:  "protection",
 		},
 	)
 

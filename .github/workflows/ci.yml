@@ -300,6 +300,145 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  native-php-loader-matrix:
+    name: Native Rust Core + PHP ${{ matrix.php-version }} Zend Loader & Live Server
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ["8.1", "8.2", "8.3", "8.4", "8.5"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up PHP ${{ matrix.php-version }} (NTS, coverage disabled for strict runtime)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+
+      - name: Install OpenSSL and PHP ${{ matrix.php-version }} Zend development headers
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libssl-dev pkg-config build-essential "php${{ matrix.php-version }}-dev"
+          php -v
+          PHP_CFG="$(command -v php-config${{ matrix.php-version }} || command -v php-config)"
+          echo "PHP_CFG=$PHP_CFG" >> "$GITHUB_ENV"
+          "$PHP_CFG" --version
+          "$PHP_CFG" --phpapi
+
+      - name: Verify Rust toolchain, formatting, clippy and unit tests
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --manifest-path native/wallphp-crypto-rs/Cargo.toml -- --check
+          cargo clippy --manifest-path native/wallphp-crypto-rs/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path native/wallphp-crypto-rs/Cargo.toml
+
+      - name: Build wallphp-encoder and wallphp_loader_php${{ matrix.php-version }}.so
+        run: |
+          make -C native/wallphp-zend-ext PHP_CONFIG="$PHP_CFG" all
+          ls -lh bin/native/
+
+      - name: Run live encrypted PHP ${{ matrix.php-version }} HTTP server & 6-vector fail-closed security suite
+        run: |
+          mkdir -p frontend/dist
+          printf '<!doctype html>\n<title>WALLPHP CI placeholder</title>\n' > frontend/dist/index.html
+          go run ./cmd/wallphp-cli native-status
+          go run ./cmd/wallphp-cli demo-live-native
+          go test -v -race -count=1 ./internal/nativeengine/...
+
+      - name: Generate SHA-256 checksums for PHP ${{ matrix.php-version }} native artifacts
+        run: |
+          (cd bin/native && sha256sum "wallphp_loader_php${{ matrix.php-version }}.so" wallphp-encoder > SHA256SUMS.txt)
+          cat bin/native/SHA256SUMS.txt
+
+      - name: Upload PHP ${{ matrix.php-version }} native loader & encoder artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-native-loader-ubuntu-php${{ matrix.php-version }}-amd64
+          path: |
+            bin/native/wallphp_loader_php${{ matrix.php-version }}.so
+            bin/native/wallphp-encoder
+            bin/native/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
+
+  rust-native-windows:
+    name: Native Rust Crypto Core & Encoder (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate or install OpenSSL 3 development libraries (Windows x64)
+        shell: pwsh
+        run: |
+          $candidates = @(
+            @{ Lib = "C:\Program Files\OpenSSL\lib\VC\x64\MD";       Bin = "C:\Program Files\OpenSSL\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL-Win64\lib\VC\x64\MD"; Bin = "C:\Program Files\OpenSSL-Win64\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL\lib";                 Bin = "C:\Program Files\OpenSSL\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL-Win64\lib";           Bin = "C:\Program Files\OpenSSL-Win64\bin" },
+            @{ Lib = "C:\vcpkg\installed\x64-windows\lib";           Bin = "C:\vcpkg\installed\x64-windows\bin" }
+          )
+          $found = $null
+          foreach ($c in $candidates) {
+            if (Test-Path (Join-Path $c.Lib "libcrypto.lib")) {
+              $found = $c
+              break
+            }
+          }
+          if (-not $found) {
+            choco install openssl -y --no-progress
+            foreach ($c in $candidates) {
+              if (Test-Path (Join-Path $c.Lib "libcrypto.lib")) {
+                $found = $c
+                break
+              }
+            }
+          }
+          if (-not $found) {
+            throw "Could not locate libcrypto.lib on Windows runner"
+          }
+          Write-Host "Using OpenSSL lib dir: $($found.Lib)"
+          "OPENSSL_LIB_DIR=$($found.Lib)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if (Test-Path $found.Bin) {
+            $found.Bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Verify Rust formatting, clippy, unit tests and build wallphp-encoder.exe
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --manifest-path native/wallphp-crypto-rs/Cargo.toml -- --check
+          cargo clippy --manifest-path native/wallphp-crypto-rs/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path native/wallphp-crypto-rs/Cargo.toml
+          cargo build --manifest-path native/wallphp-crypto-rs/Cargo.toml --release --bin wallphp-encoder
+          New-Item -ItemType Directory -Force -Path bin/native | Out-Null
+          Copy-Item -Force native/wallphp-crypto-rs/target/release/wallphp-encoder.exe bin/native/wallphp-encoder.exe
+          .\bin\native\wallphp-encoder.exe --help
+          $h = (Get-FileHash -Path bin/native/wallphp-encoder.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path bin/native/SHA256SUMS.txt -Value "$h  wallphp-encoder.exe" -Encoding UTF8
+          Get-Content bin/native/SHA256SUMS.txt
+
+      - name: Upload Windows Rust Native Encoder (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-encoder-windows-amd64
+          path: |
+            bin/native/wallphp-encoder.exe
+            bin/native/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
+
+
   hygiene-security:
     name: Repository Hygiene, Manifests & Security Policy Audit
     runs-on: ubuntu-latest
@@ -309,7 +448,7 @@ jobs:
 
       - name: Verify zero committed native binaries, private keys, or vendor loaders
         run: |
-          forbidden="$(git ls-files | grep -E '\.(so|dll|dylib|exe|pem|key|p12|pfx|db|sqlite|sqlite3)$|(^|/)(phpcube|ioncube)[^/]*\.(so|dll|dylib|exe|bin|tar\.gz|tgz|zip|phar)$|(^|/)ioncube_(loader|encoder)[^/]*$' || true)"
+          forbidden="$(git ls-files | grep -E '\.(so|dll|dylib|exe|a|lib|pem|key|p12|pfx|db|sqlite|sqlite3)$|(^|/)(phpcube|ioncube)[^/]*\.(so|dll|dylib|exe|bin|tar\.gz|tgz|zip|phar)$|(^|/)ioncube_(loader|encoder)[^/]*$' || true)"
           if [ -n "$forbidden" ]; then
             echo "Forbidden binary/key/vendor files tracked in git:"
             echo "$forbidden"

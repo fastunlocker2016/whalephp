@@ -38,6 +38,7 @@ var (
 	nodeVerRegex          = regexp.MustCompile(`v?([0-9]+\.[0-9]+\.[0-9]+)`)
 	composerVerRegex      = regexp.MustCompile(`Composer(?:\s+version)?\s+([0-9]+\.[0-9]+\.[0-9]+)`)
 	gitVerRegex           = regexp.MustCompile(`git\s+version\s+([0-9]+\.[0-9]+\.[0-9]+)`)
+	rustVerRegex          = regexp.MustCompile(`rustc\s+([0-9]+\.[0-9]+\.[0-9]+)`)
 )
 
 // Options customizes Manager for deterministic unit tests or custom runtime wiring.
@@ -142,12 +143,10 @@ func (m *Manager) Probe(ctx context.Context, offlineMode, autoBootstrapOnStartup
 		m.probePHP(ctx, offlineMode),
 		m.probeComposer(ctx, offlineMode),
 		m.probeGo(ctx, offlineMode),
+		m.probeRust(ctx),
 		m.probeNode(ctx, offlineMode),
+		m.probeNativeEngine(ctx),
 		m.probeGit(ctx),
-		m.vendorBoundaryComponent(ComponentPHPcube, "PHPcube Encoder / Loader", "https://phpcube.com",
-			"Vendor-stated Linux x86_64 PHP 8.3/8.4/8.5 Zend loader (phpcube.so). Customer license required; WALLPHP never auto-downloads or bypasses vendor binaries."),
-		m.vendorBoundaryComponent(ComponentIonCube, "ionCube Encoder 15 / Loader", "https://www.ioncube.com",
-			"Vendor-stated Encoder 15 (PHP <=8.4 syntax, PHP <=8.5 runtime loaders). Customer license required; WALLPHP never auto-downloads or bypasses vendor binaries."),
 	}
 
 	readyCount := 0
@@ -307,13 +306,29 @@ func (m *Manager) Bootstrap(ctx context.Context, req BootstrapRequest) (Bootstra
 	for _, c := range envBefore.Components {
 		known[c.ID] = c
 	}
+	legacyVendors := map[string]string{
+		ComponentPHPcube: "PHPcube Encoder / Loader",
+		ComponentIonCube: "ionCube Encoder 15 / Loader",
+	}
 	for id := range requested {
 		if _, ok := known[id]; !ok {
-			return res, fmt.Errorf("%w: %q", ErrUnknownComponent, id)
+			if _, isLegacy := legacyVendors[id]; !isLegacy {
+				return res, fmt.Errorf("%w: %q", ErrUnknownComponent, id)
+			}
 		}
 	}
 
 	overallOK := true
+	for _, id := range []string{ComponentPHPcube, ComponentIonCube} {
+		if _, wanted := requested[id]; wanted {
+			res.Results = append(res.Results, ComponentInstallResult{
+				ComponentID: id,
+				Name:        legacyVendors[id],
+				Status:      "vendor_blocked",
+				Note:        "WALLPHP is 100% first-party; third-party commercial encoders are never auto-downloaded or bypassed.",
+			})
+		}
+	}
 	for _, comp := range envBefore.Components {
 		if len(requested) > 0 {
 			if _, ok := requested[comp.ID]; !ok {
@@ -958,6 +973,118 @@ func (m *Manager) probeGit(ctx context.Context) ComponentStatus {
 	return cs
 }
 
+func (m *Manager) probeRust(ctx context.Context) ComponentStatus {
+	guided := "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+	if m.targetOS == "windows" {
+		guided = "winget install Rustlang.Rustup"
+	}
+	cs := ComponentStatus{
+		ID:               ComponentRust,
+		Name:             "Rust Compiler (rustc + cargo)",
+		Category:         "compiler",
+		Required:         false,
+		Status:           StatusGuidedSystem,
+		RequiredVersion:  ">=1.75",
+		SourceOrigin:     "https://rustup.rs",
+		AutoDownloadable: false,
+		CanInstallNow:    false,
+		GuidedCommand:    guided,
+	}
+	if rustcPath, err := exec.LookPath("rustc"); err == nil {
+		if out, err := runBoundedProbe(ctx, rustcPath, "--version"); err == nil {
+			cs.ActivePath = rustcPath
+			if match := rustVerRegex.FindStringSubmatch(out); len(match) > 1 {
+				cs.DetectedVersion = match[1]
+			} else {
+				cs.DetectedVersion = firstLine(out)
+			}
+			cargoReady := ""
+			if cargoPath, cErr := exec.LookPath("cargo"); cErr == nil {
+				if cOut, cErr2 := runBoundedProbe(ctx, cargoPath, "--version"); cErr2 == nil {
+					cargoReady = " + " + firstLine(cOut)
+				}
+			}
+			cs.Status = StatusReadySystem
+			cs.Notes = "System Rust compiler detected for building WALLPHP Native Crypto Core & Rust Code Studio targets" + cargoReady + "."
+			return cs
+		}
+	}
+	cs.Notes = "Required to compile WALLPHP's first-party Rust cryptographic core (native/wallphp-crypto-rs) from source."
+	return cs
+}
+
+func (m *Manager) probeNativeEngine(ctx context.Context) ComponentStatus {
+	guided := "make build-native"
+	if m.targetOS == "windows" {
+		guided = "cargo build --manifest-path native/wallphp-crypto-rs/Cargo.toml --release"
+	}
+	cs := ComponentStatus{
+		ID:               ComponentNativeEngine,
+		Name:             "WALLPHP Native Engine (WPHP01)",
+		Category:         "native_engine",
+		Required:         false,
+		Status:           StatusGuidedSystem,
+		RequiredVersion:  "0.1.0 (First-Party)",
+		SourceOrigin:     "Built locally (100% WALLPHP proprietary — zero third-party license)",
+		AutoDownloadable: false,
+		CanInstallNow:    false,
+		GuidedCommand:    guided,
+	}
+	exeName := "wallphp-encoder"
+	loaderName := "wallphp_loader.so"
+	if m.targetOS == "windows" {
+		exeName = "wallphp-encoder.exe"
+		loaderName = "php_wallphp.dll"
+	}
+	searchDirs := make([]string, 0, 6)
+	if cwd, err := os.Getwd(); err == nil {
+		searchDirs = append(searchDirs,
+			filepath.Join(cwd, "bin", "native"),
+			filepath.Join(cwd, "native", "wallphp-crypto-rs", "target", "release"),
+		)
+	}
+	if self, err := os.Executable(); err == nil {
+		dir := filepath.Dir(self)
+		searchDirs = append(searchDirs, filepath.Join(dir, "native"), dir)
+	}
+	var encPath, loaderPath string
+	for _, d := range searchDirs {
+		if encPath == "" {
+			p := filepath.Join(d, exeName)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				encPath = p
+			}
+		}
+		if loaderPath == "" {
+			p := filepath.Join(d, loaderName)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				loaderPath = p
+			}
+		}
+	}
+	if encPath == "" {
+		if p, err := exec.LookPath(exeName); err == nil {
+			encPath = p
+		}
+	}
+	if encPath != "" {
+		verOut, err := runBoundedProbe(ctx, encPath, "version")
+		if err == nil {
+			cs.ActivePath = encPath
+			cs.DetectedVersion = firstLine(verOut)
+			cs.Status = StatusReadySystem
+			if loaderPath != "" {
+				cs.Notes = fmt.Sprintf("100%% first-party encoder & Zend loader ready (%s). Zero PHPcube/ionCube licenses required.", filepath.Base(loaderPath))
+			} else {
+				cs.Notes = "100% first-party Rust encoder ready. Compile native/wallphp-zend-ext for target PHP minor ABI to enable native Zend loading."
+			}
+			return cs
+		}
+	}
+	cs.Notes = "100% first-party WALLPHP Rust encoder + native PHP Zend extension (zero third-party licenses). Build locally with: " + guided
+	return cs
+}
+
 func (m *Manager) vendorBoundaryComponent(id, name, origin, note string) ComponentStatus {
 	return ComponentStatus{
 		ID:               id,
@@ -1243,8 +1370,12 @@ func componentDisplayName(id string) string {
 		return "Composer 2"
 	case ComponentGo:
 		return "Go Compiler & Toolchain"
+	case ComponentRust:
+		return "Rust Compiler (rustc + cargo)"
 	case ComponentNode:
 		return "Node.js LTS & npm"
+	case ComponentNativeEngine:
+		return "WALLPHP Native Engine (WPHP01)"
 	case ComponentGit:
 		return "Git VCS"
 	case ComponentPHPcube:
@@ -1258,7 +1389,7 @@ func componentDisplayName(id string) string {
 
 // SortedComponentIDs returns the deterministic component display order.
 func SortedComponentIDs() []string {
-	ids := []string{ComponentPHP, ComponentComposer, ComponentGo, ComponentNode, ComponentGit, ComponentPHPcube, ComponentIonCube}
+	ids := []string{ComponentPHP, ComponentComposer, ComponentGo, ComponentRust, ComponentNode, ComponentNativeEngine, ComponentGit}
 	sort.Strings(ids[:0])
 	return ids
 }

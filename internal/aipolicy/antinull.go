@@ -458,14 +458,21 @@ func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 	ext := strings.ToLower(filepath.Ext(relPath))
 	_, isBinaryAsset := knownBinaryAssetExts[ext]
 
+	// For WALLPHP Native WPHP01 binary protected PHP files, scan the PHP guard prefix
+	// before the binary WPHP01 payload (still flagging any tampering/NUL in the stub).
+	scanBytes := content
+	if wphpOffset, isWPHP := detectWPHP01FrameOffset(content); isWPHP {
+		scanBytes = content[:wphpOffset]
+	}
+
 	// AN-001: Embedded NUL byte in PHP/text source files.
 	if !isBinaryAsset {
-		if idx := bytes.IndexByte(content, 0x00); idx >= 0 {
+		if idx := bytes.IndexByte(scanBytes, 0x00); idx >= 0 {
 			findings = append(findings, Finding{
 				RuleID:     "AN-001",
 				Severity:   "error",
 				FilePath:   relPath,
-				Line:       lineNumberAtOffset(content, idx),
+				Line:       lineNumberAtOffset(scanBytes, idx),
 				ByteOffset: idx,
 				Summary:    "Embedded NUL byte (0x00) detected inside PHP or text source file",
 			})
@@ -473,36 +480,36 @@ func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 	}
 
 	// AN-002: Suspicious obfuscated dynamic execution chains.
-	for _, loc := range reObfuscatedExec.FindAllIndex(content, 16) {
+	for _, loc := range reObfuscatedExec.FindAllIndex(scanBytes, 16) {
 		findings = append(findings, Finding{
 			RuleID:     "AN-002",
 			Severity:   "error",
 			FilePath:   relPath,
-			Line:       lineNumberAtOffset(content, loc[0]),
+			Line:       lineNumberAtOffset(scanBytes, loc[0]),
 			ByteOffset: loc[0],
 			Summary:    "Suspicious obfuscated dynamic execution chain detected (eval/assert with decoder)",
 		})
 	}
 
 	// AN-003: Explicit nulled/bypass stub markers.
-	for _, loc := range reNulledMarker.FindAllIndex(content, 16) {
+	for _, loc := range reNulledMarker.FindAllIndex(scanBytes, 16) {
 		findings = append(findings, Finding{
 			RuleID:     "AN-003",
 			Severity:   "error",
 			FilePath:   relPath,
-			Line:       lineNumberAtOffset(content, loc[0]),
+			Line:       lineNumberAtOffset(scanBytes, loc[0]),
 			ByteOffset: loc[0],
 			Summary:    "Explicit license-bypass or nulled distribution marker detected",
 		})
 	}
 
 	// AN-004: Dangerous PHP runtime hook tampering.
-	for _, loc := range reRuntimeTamper.FindAllIndex(content, 16) {
+	for _, loc := range reRuntimeTamper.FindAllIndex(scanBytes, 16) {
 		findings = append(findings, Finding{
 			RuleID:     "AN-004",
 			Severity:   "error",
 			FilePath:   relPath,
-			Line:       lineNumberAtOffset(content, loc[0]),
+			Line:       lineNumberAtOffset(scanBytes, loc[0]),
 			ByteOffset: loc[0],
 			Summary:    "Dangerous PHP runtime function-tampering hook detected",
 		})
@@ -510,12 +517,12 @@ func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 
 	// AN-006: PHP debug / runtime introspection exposure in release PHP files.
 	if ext == ".php" || ext == ".phtml" {
-		for _, loc := range reDebugIntrospection.FindAllIndex(content, 16) {
+		for _, loc := range reDebugIntrospection.FindAllIndex(scanBytes, 16) {
 			findings = append(findings, Finding{
 				RuleID:     "AN-006",
 				Severity:   "warning",
 				FilePath:   relPath,
-				Line:       lineNumberAtOffset(content, loc[0]),
+				Line:       lineNumberAtOffset(scanBytes, loc[0]),
 				ByteOffset: loc[0],
 				Summary:    "PHP runtime debug or introspection call (phpinfo/xdebug/vld/opcache_get_status) widens reverse-engineering surface",
 			})
@@ -523,6 +530,30 @@ func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 	}
 
 	return findings
+}
+
+func detectWPHP01FrameOffset(content []byte) (int, bool) {
+	magic := []byte("WPHP01")
+	if bytes.HasPrefix(content, magic) {
+		return 0, true
+	}
+	capLen := len(content)
+	if capLen > 512 {
+		capLen = 512
+	}
+	marker := []byte("__halt_compiler();")
+	idx := bytes.Index(content[:capLen], marker)
+	if idx < 0 {
+		return 0, false
+	}
+	off := idx + len(marker)
+	for off < len(content) && (content[off] == '\r' || content[off] == '\n' || content[off] == ' ') {
+		off++
+	}
+	if off+len(magic) <= len(content) && bytes.Equal(content[off:off+len(magic)], magic) {
+		return off, true
+	}
+	return 0, false
 }
 
 func lineNumberAtOffset(content []byte, offset int) int {

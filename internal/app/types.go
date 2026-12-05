@@ -416,6 +416,9 @@ type ProtectionExecuteRequest struct {
 	PHPBinaryPath      string `json:"phpBinaryPath"`
 	EncoderBinaryPath  string `json:"encoderBinaryPath"`
 	LicenseFilePath    string `json:"licenseFilePath"`
+	AllowedDomain      string `json:"allowedDomain,omitempty"`
+	ExpiresAtUnix      int64  `json:"expiresAtUnix,omitempty"`
+	StrictRuntime      *bool  `json:"strictRuntime,omitempty"`
 }
 
 // TamperTestResultDTO mirrors frontend/src/lib/types.ts TamperTestResultDTO.

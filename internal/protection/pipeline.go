@@ -433,18 +433,36 @@ func (p *Pipeline) Execute(ctx context.Context, req BuildRequest) (BuildResult, 
 			}
 		}
 
-	case EnginePHPcube, EngineIonCube:
+	case EngineWALLPHPNative, EnginePHPcube, EngineIonCube:
 		vendor := p.vendors[engine]
+		opts := make(map[string]string, len(req.VendorOptions)+4)
+		for k, v := range req.VendorOptions {
+			opts[k] = v
+		}
+		if opts["product_id"] == "" {
+			opts["product_id"] = productID
+		}
+		if opts["key_id"] == "" {
+			opts["key_id"] = keyID
+		}
+		if engine == EngineWALLPHPNative {
+			if len(req.EnvelopeKey) == EnvelopeKeySize && opts["master_key_hex"] == "" {
+				opts["master_key_hex"] = hex.EncodeToString(req.EnvelopeKey)
+			}
+			if len(req.SigningPrivateKey) == ed25519.PrivateKeySize && opts["signing_seed_hex"] == "" {
+				opts["signing_seed_hex"] = hex.EncodeToString(req.SigningPrivateKey.Seed())
+			}
+		}
 		vRes, err := vendor.Encode(ctx, VendorEncodeRequest{
 			Engine:       engine,
 			WorkInputDir: workIn,
 			WorkOutDir:   workOut,
 			Files:        protectedPaths,
 			TargetPHP:    req.TargetPHP,
-			Options:      req.VendorOptions,
+			Options:      opts,
 		})
 		if err != nil {
-			return BuildResult{}, fmt.Errorf("vendor encoder %s failed: %w", engine, err)
+			return BuildResult{}, fmt.Errorf("encoder %s failed: %w", engine, err)
 		}
 		encoderVersion = vRes.EncoderVersion
 		warnings = append(warnings, vRes.Warnings...)

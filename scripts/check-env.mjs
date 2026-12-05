@@ -83,6 +83,15 @@ if (goVer) {
   hardErrors++;
 }
 
+// 3b. Rust (rustc + cargo for WALLPHP First-Party Native Engine)
+const rustcVer = runProbe('rustc', ['--version']);
+const cargoVer = runProbe('cargo', ['--version']);
+if (rustcVer && cargoVer) {
+  console.log(`[OK]   Rust        : ${rustcVer} (${cargoVer})`);
+} else {
+  console.log('[WARN] Rust        : not found in PATH (install Rust from https://rustup.rs to build native/wallphp-crypto-rs)');
+}
+
 // 4. Optional PHP CLI (for live PHP encryption & Laravel validation labs)
 const phpVer = runProbe('php', ['-v']);
 if (phpVer) {
@@ -111,7 +120,9 @@ console.log('\n=== Executables (gitignored in bin/, built locally or downloaded 
 const binaries = [
   { name: `wallphp${exeExt}`, role: 'Desktop GUI (Wails v2)' },
   { name: `wallphp-cli${exeExt}`, role: 'Headless CLI & Live PHP/Laravel Lab' },
-  { name: `wallphp-api${exeExt}`, role: 'Owner API Service (HTTPS/MySQL)' }
+  { name: `wallphp-api${exeExt}`, role: 'Owner API Service (HTTPS/MySQL)' },
+  { name: join('native', `wallphp-encoder${exeExt}`), role: 'WALLPHP Native Encoder (Rust WPHP01)' },
+  { name: join('native', isWin ? 'php_wallphp.dll' : 'wallphp_loader.so'), role: 'WALLPHP Native Zend Loader' }
 ];
 
 let missingBins = 0;
@@ -122,7 +133,9 @@ for (const b of binaries) {
     console.log(`[OK]   ${b.role.padEnd(37)} -> ${full} (${size})`);
   } else {
     console.log(`[MISS] ${b.role.padEnd(37)} -> ${full} (not built yet)`);
-    missingBins++;
+    if (!b.name.startsWith('native')) {
+      missingBins++;
+    }
   }
 }
 

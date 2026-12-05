@@ -47,15 +47,20 @@ func IsValidInputMode(m InputMode) bool {
 type EngineID string
 
 const (
+	EngineWALLPHPNative  EngineID = "wallphp-native"
 	EngineSealedEnvelope EngineID = "sealed-envelope"
 	EnginePHPcube        EngineID = "phpcube"
 	EngineIonCube        EngineID = "ioncube"
 )
 
+// NativeEngineHonestyNotice documents the honest security and ABI boundaries of WALLPHP's
+// first-party Rust + C Zend extension loader (wallphp_loader.so / php_wallphp.dll).
+const NativeEngineHonestyNotice = "WALLPHP Native Engine (WPHP01) is 100% first-party proprietary technology (Rust cryptographic core + native PHP Zend extension wallphp_loader) with AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 path binding, license expiry, domain lock, anti-debugger guards, and in-RAM Zend compilation (zero userland eval(), zero third-party licenses). Each target PHP minor version requires its ABI-matched wallphp_loader binary; native loading raises reverse-engineering cost significantly but cannot mathematically stop a privileged root host administrator inspecting process RAM."
+
 // IsValidEngine reports whether e is a recognized protection engine identifier.
 func IsValidEngine(e EngineID) bool {
 	switch e {
-	case EngineSealedEnvelope, EnginePHPcube, EngineIonCube:
+	case EngineWALLPHPNative, EngineSealedEnvelope, EnginePHPcube, EngineIonCube:
 		return true
 	default:
 		return false
@@ -463,10 +468,13 @@ func BuildDryRunPlan(ctx context.Context, srcRoot string, req DryRunRequest) (Dr
 		PolicyName:  policy.Name,
 		Counts:      emptyDispositionCounts(),
 	}
-	if engine == EngineSealedEnvelope {
+	switch engine {
+	case EngineWALLPHPNative:
+		plan.HonestSecurityNotice = NativeEngineHonestyNotice
+	case EngineSealedEnvelope:
 		plan.HonestSecurityNotice = SealedEnvelopeHonestyNotice
-	} else {
-		plan.HonestSecurityNotice = "Vendor engine protection requires an official customer-licensed encoder binary and exact ABI-matching runtime loader; WALLPHP never promises 100% security or 100% compatibility."
+	default:
+		plan.HonestSecurityNotice = "Optional third-party vendor adapter requires an official customer-licensed encoder binary and exact ABI-matching runtime loader; WALLPHP never promises 100% security or 100% compatibility."
 	}
 
 	var (

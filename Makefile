@@ -1,7 +1,8 @@
-.PHONY: fmt vet test race fuzz build-cli build-api build-desktop-linux build-desktop-windows frontend-test frontend-build check-all
+.PHONY: fmt vet test race fuzz test-rust build-native build-cli build-api build-desktop-linux build-desktop-windows frontend-test frontend-build check-all
 
 fmt:
 	gofmt -s -w cmd internal
+	cargo fmt --manifest-path native/wallphp-crypto-rs/Cargo.toml
 
 vet:
 	go vet ./...
@@ -11,6 +12,14 @@ test:
 
 race:
 	go test -race ./...
+
+test-rust:
+	cargo fmt --manifest-path native/wallphp-crypto-rs/Cargo.toml -- --check
+	cargo clippy --manifest-path native/wallphp-crypto-rs/Cargo.toml --all-targets -- -D warnings
+	cargo test --manifest-path native/wallphp-crypto-rs/Cargo.toml
+
+build-native:
+	$(MAKE) -C native/wallphp-zend-ext all
 
 fuzz:
 	go test -fuzz=Fuzz -fuzztime=5s ./internal/scanner
@@ -46,4 +55,4 @@ frontend-test:
 frontend-build:
 	cd frontend && npm run build
 
-check-all: vet race build-cli build-api frontend-test frontend-build
+check-all: vet test-rust build-native race build-cli build-api frontend-test frontend-build

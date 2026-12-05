@@ -202,22 +202,20 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(screen.getByText('Planned')).toBeInTheDocument();
   });
 
-  it('strictly separates PHP CLI Fingerprint from Unknown Web/FPM SAPI and never fabricates Verified vendor badges', async () => {
+  it('strictly separates PHP CLI Fingerprint from Unknown Web/FPM SAPI and displays WALLPHP First-Party Native Engine with zero third-party license prompts', async () => {
     mountApp('runtime');
 
     await screen.findByRole('heading', { name: 'PHP CLI Fingerprint' });
     expect(screen.getByRole('heading', { name: 'Web / FPM SAPI' })).toBeInTheDocument();
     expect(screen.getAllByText(/Unknown \/ not inspected/i).length).toBeGreaterThan(0);
-    expect(screen.getByText('20230831')).toBeInTheDocument();
+    expect(screen.getAllByText('20230831').length).toBeGreaterThanOrEqual(2);
 
-    // Verify PHPcube V2 and ionCube Encoder 15 cards never claim Verified
-    const phpcubeCard = screen.getByRole('heading', { name: 'PHPcube V2' }).closest('article')!;
-    const ioncubeCard = screen.getByRole('heading', { name: 'ionCube Encoder 15' }).closest('article')!;
-
-    expect(within(phpcubeCard).getAllByText('Vendor-stated').length).toBeGreaterThan(0);
-    expect(within(phpcubeCard).queryByText(/^Verified$/)).not.toBeInTheDocument();
-    expect(within(ioncubeCard).getAllByText('Vendor-stated').length).toBeGreaterThan(0);
-    expect(within(ioncubeCard).queryByText(/^Verified$/)).not.toBeInTheDocument();
+    // First-party WALLPHP Native Engine + Rust compiler present; zero third-party PHPcube/ionCube license cards
+    expect(screen.getByRole('heading', { name: /WALLPHP First-Party Native Engine/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Multi-Version PHP Support Matrix/i })).toBeInTheDocument();
+    expect(screen.getByText(/Rust Compiler \(rustc \+ cargo\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'PHPcube V2' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'ionCube Encoder 15' })).not.toBeInTheDocument();
   });
 
   it('renders provider-agnostic MoR billing, Lemon Squeezy sunset notice, and Ed25519 entitlement verifier', async () => {
@@ -265,22 +263,33 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     await screen.findByText(/Saved local privacy and workspace settings/i);
   });
 
-  it('renders Protection Studio honest boundary, previews dry-run plan, and executes Live PHP 8.3 Encryption Demo with all 5 tamper checks', async () => {
+  it('renders first-party WALLPHP Native Protection Studio, runs Live Native Server Demo (6/6 checks), previews dry-run plan, and runs Portable Fallback Demo', async () => {
     const user = userEvent.setup();
     mountApp('protection');
 
     // Single <h1> and mandatory honest security boundary notice
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Protection Studio$/);
-    expect(screen.getByText(/Honest Security & Runtime Boundary/i)).toBeInTheDocument();
-    expect(screen.getByText(/does NOT provide native in-RAM Zend bytecode compilation/i)).toBeInTheDocument();
+    expect(screen.getByText(/100% First-Party WALLPHP Protection Architecture/i)).toBeInTheDocument();
+    expect(screen.getByText(/zero userland eval\(\), zero third-party licenses/i)).toBeInTheDocument();
 
-    // Canonical badges on engine selector radio cards
-    const sealedCard = screen.getByRole('radio', { name: /WALLPHP Sealed Envelope/i });
-    const phpcubeCard = screen.getByRole('radio', { name: /PHPcube V2/i });
-    const ioncubeCard = screen.getByRole('radio', { name: /ionCube Encoder 15/i });
-    expect(within(sealedCard).getByText('Verified')).toBeInTheDocument();
-    expect(within(phpcubeCard).getByText('Vendor-stated')).toBeInTheDocument();
-    expect(within(ioncubeCard).getByText('Vendor-stated')).toBeInTheDocument();
+    // First-party engine radio cards (only 2 cards: WALLPHP Native Engine + WALLPHP Portable Envelope)
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    const nativeCard = screen.getByRole('radio', { name: /WALLPHP Native Engine/i });
+    const portableCard = screen.getByRole('radio', { name: /WALLPHP Portable Envelope/i });
+    expect(nativeCard).toHaveAttribute('aria-checked', 'true');
+    expect(within(nativeCard).getByText('Verified')).toBeInTheDocument();
+    expect(within(portableCard).getByText('Verified')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /^PHPcube/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /^ionCube/i })).not.toBeInTheDocument();
+
+    // 0. Run Live Native Server Demo (wallphp_loader + HTTP 200 + 6/6 fail-closed vectors)
+    const nativeDemoBtn = document.getElementById('btn-run-live-native-demo') as HTMLButtonElement;
+    expect(nativeDemoBtn).toBeTruthy();
+    await user.click(nativeDemoBtn);
+    await screen.findByText(/Live WALLPHP Native Server Demo/i);
+    expect(screen.getByText('unauthorized_domain_http_500')).toBeInTheDocument();
+    expect(screen.getByText('expired_license_reject')).toBeInTheDocument();
+    expect(screen.getByText('None (0)')).toBeInTheDocument();
 
     // 1. Preview Dry-Run Plan flow
     const dryRunBtn = document.getElementById('btn-preview-dryrun') as HTMLButtonElement;
@@ -298,7 +307,7 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(screen.queryByText('vendor/autoload.php')).not.toBeInTheDocument();
     await user.clear(filterInput);
 
-    // 2. Run Live PHP 8.3 Encryption Demo flow
+    // 2. Run Portable Fallback Demo flow
     const demoBtn = document.getElementById('btn-run-live-php-demo') as HTMLButtonElement;
     expect(demoBtn).toBeTruthy();
     await user.click(demoBtn);
@@ -315,20 +324,20 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(screen.getByText('HTTP 200 PASS')).toBeInTheDocument();
     expect(screen.getAllByText(/"total_cents":19800/).length).toBeGreaterThanOrEqual(2);
 
-    // All 5 live anti-tamper vectors rendered
-    expect(screen.getByText('tamper_ciphertext_flip')).toBeInTheDocument();
-    expect(screen.getByText('wrong_decryption_key')).toBeInTheDocument();
+    // All 5 live portable anti-tamper vectors rendered alongside 6 native server vectors
+    expect(screen.getAllByText('tamper_ciphertext_flip').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('wrong_decryption_key').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('missing_runtime_key')).toBeInTheDocument();
     expect(screen.getByText('cross_file_aad_swap')).toBeInTheDocument();
     expect(screen.getByText('whole_file_copy_swap')).toBeInTheDocument();
     expect(screen.getByText('5 / 5 vectors failed closed')).toBeInTheDocument();
 
-    // 3. Vendor engine without licensed binary fails closed with alert banner
-    await user.click(phpcubeCard);
-    const executeBtn = document.getElementById('btn-execute-protection') as HTMLButtonElement;
-    await user.click(executeBtn);
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/Licensed PHPcube V2 CLI binary path is required/i);
+    // 3. Verify first-party Domain Lock & Expiry controls toggle cleanly with engine selection
+    expect(screen.getByLabelText(/Allowed Server Domain Lock/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/License Expiry/i)).toBeInTheDocument();
+    await user.click(portableCard);
+    expect(portableCard).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByLabelText(/Allowed Server Domain Lock/i)).not.toBeInTheDocument();
   });
 
   it('reactively displays Live Go Core (Local RPC) badge when GET /api/health resolves live-rpc mode', async () => {

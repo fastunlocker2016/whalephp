@@ -535,8 +535,8 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     expect(fallbackAudit.passed).toBe(true);
   });
 
-  it('routes all 31 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
-    expect(ALL_BRIDGE_METHODS).toHaveLength(31);
+  it('routes all 33 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
+    expect(ALL_BRIDGE_METHODS).toHaveLength(33);
 
     const seenMethods: string[] = [];
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -596,7 +596,7 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     await rpc.PlanProtection({
       sourcePath: '/tmp/src',
       inputMode: 'directory',
-      engine: 'sealed-envelope',
+      engine: 'wallphp-native',
       productId: 'prod',
       protectRoutes: false
     });
@@ -605,7 +605,7 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
       outputDir: '/tmp/out',
       zipOutputPath: '',
       inputMode: 'directory',
-      engine: 'sealed-envelope',
+      engine: 'wallphp-native',
       productId: 'prod',
       protectRoutes: false,
       attachAiDirectives: true,
@@ -614,7 +614,8 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
       runHttpTest: false,
       phpBinaryPath: '/usr/bin/php',
       encoderBinaryPath: '',
-      licenseFilePath: ''
+      licenseFilePath: '',
+      allowedDomain: 'localhost,127.0.0.1'
     });
     await rpc.RunLivePHPValidation({
       outputDir: '/tmp/out',
@@ -639,6 +640,8 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     await rpc.RunEnvironmentBootstrap({ components: ['composer'], explicitConsent: true });
     await rpc.VerifyManagedToolchains();
     await rpc.RemoveManagedToolchain('composer');
+    await rpc.GetNativeEngineStatus();
+    await rpc.RunLiveNativeProtectionDemo();
 
     expect(seenMethods).toEqual([...ALL_BRIDGE_METHODS]);
   });

@@ -52,6 +52,7 @@ This is the canonical product, architecture, UX, security, privacy, billing, ski
 - [Deployment profiles](10-operations/DEPLOYMENT-PROFILES.md)
 - [ADR-0001: Platform boundaries](11-decisions/ADR-0001-platform-boundaries.md)
 - [ADR-0002: Payments, plugins, tooling, and AI policy](11-decisions/ADR-0002-payments-plugins-ai-policy.md)
+- [ADR-0003: First-party native PHP encryption engine & Rust core](11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)
 
 ## Antigravity Rules, Environment & Workspace Skills
 

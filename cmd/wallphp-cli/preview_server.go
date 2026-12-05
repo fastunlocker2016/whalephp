@@ -180,7 +180,7 @@ func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 		writeRPCJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"mode":    "live-rpc",
-			"methods": 31,
+			"methods": 33,
 		})
 	})
 
@@ -543,6 +543,20 @@ func dispatchPreviewRPC(desktop *app.DesktopApp, method string, body []byte) (an
 			return nil, http.StatusBadRequest, err
 		}
 		res, err := desktop.VerifyLicensePayload(p.PayloadJSON)
+		return res, http.StatusBadRequest, err
+
+	case "GetNativeEngineStatus":
+		if err := validateZeroArgBody(body); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.GetNativeEngineStatus()
+		return res, http.StatusInternalServerError, err
+
+	case "RunLiveNativeProtectionDemo":
+		if err := validateZeroArgBody(body); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.RunLiveNativeProtectionDemo()
 		return res, http.StatusBadRequest, err
 
 	default:
