@@ -5,7 +5,7 @@
 **Repository:** https://github.com/fastunlocker2016/whalephp  
 **Target runtime:** Linux x86_64  
 **Desktop platform:** Windows x64  
-**Architecture:** C# WPF + Rust native core + minimal C17 interoperability  
+**Architecture:** Go + Wails desktop, Svelte/TypeScript UI, Go owner API  
 **Protection engines:** Official PHPcube and ionCube integrations  
 **Compatibility goal:** PHP 8.0 through 8.6, with a forward-compatible path for PHP 8.7+
 
@@ -79,23 +79,30 @@ Official references:
 
 ### Windows desktop
 
-- C# WPF on a supported .NET LTS release.
-- Modern dark UI with Dashboard, Projects, PHP Targets, Engines, Build Queue, Reports and Settings.
-- SQLite for local projects, preferences and build metadata.
-- No encoder secrets or WHALE license-signing private keys embedded in the client.
+- Go application core hosted by Wails.
+- Svelte + TypeScript frontend for a polished, modern desktop UI.
+- SQLite for projects, preferences, build profiles, and build history.
+- Keep business rules and application state in Go; the frontend is a presentation layer.
 
-### Rust native core
+### Go application core
 
 - Safe project scanning and path validation.
-- PHP version discovery and environment inspection.
+- PHP version discovery and Composer requirement inspection.
 - Engine capability checks and build orchestration.
 - SHA-256 manifests for source and output artifacts.
-- Bounded process output, cancellation, timeouts and structured errors.
-- Minimal, reviewed unsafe code; avoid custom cryptography.
+- Bounded process output, cancellation, timeouts, and structured errors.
+- Small, cohesive packages with no unnecessary service layers.
 
-### C17 interoperability
+### Optional native interoperability
 
-Use C17 only where a real vendor or operating-system interoperability requirement exists. It is not a separate encoder and does not implement a replacement PHP runtime or loader.
+Use Rust only when a measured low-level, performance, or memory-safety requirement justifies it. Use C or C# only for a specific vendor or operating-system interoperability requirement. Keep any such component behind a narrow, tested interface.
+
+### Owner licensing API
+
+- Go HTTP service with versioned HTTPS/JSON endpoints.
+- MySQL for customer, product, license, activation, and audit records.
+- Keep the MVP as one deployable API service.
+- Keep private signing keys outside the desktop app and database.
 
 ### Engine adapters
 
@@ -106,7 +113,7 @@ Each engine adapter exposes a common WHALE interface:
 - Report supported source syntax and target PHP versions based on vendor documentation.
 - Construct documented CLI arguments safely.
 - Run the encoder as a child process without shell-string interpolation.
-- Capture bounded logs, exit code and duration.
+- Capture bounded logs, exit code, and duration.
 - Validate output and produce an engine-specific report.
 
 PHPcube and ionCube always build from the original project in separate workspaces. Do not chain one vendor's encoded output into the other vendor's encoder unless both vendors explicitly document and support that workflow.
@@ -204,8 +211,8 @@ Fixtures must be synthetic and contain no customer source code or secrets.
 
 ### Included in MVP
 
-- Windows x64 WPF desktop shell.
-- Rust core library and managed interop.
+- Windows x64 Wails desktop shell.
+- Go application core and Wails bridge.
 - PHP project import and safe scan.
 - PHP 8.0–8.6 target selector and future-version detection.
 - Composer PHP constraint inspection.
@@ -234,8 +241,8 @@ Fixtures must be synthetic and contain no customer source code or secrets.
 ### M01 — PHP compatibility foundation
 
 Deliverables:
-- WPF shell with PHP target selector (8.0 through 8.6, plus detected future versions).
-- Rust project scanner and safe path handling.
+- Wails shell with PHP target selector (8.0 through 8.6, plus detected future versions).
+- Go project scanner and safe path handling.
 - Composer constraint parser.
 - PHP binary discovery and version reporting.
 - SHA-256 source manifest.
@@ -314,8 +321,8 @@ If any condition is missing, the UI must show Vendor-supported, Experimental or 
 3. Add Composer PHP constraint reader.
 4. Add PHP binary/container discovery abstraction.
 5. Add isolated syntax-check runner with timeout and bounded output.
-6. Add Rust safe project scanner and SHA-256 manifest.
-7. Add C# ↔ Rust interop tests.
+6. Add Go safe project scanner and SHA-256 manifest.
+7. Add Go application-service and adapter integration tests.
 8. Add SQLite schema for projects, targets, builds and compatibility evidence.
 9. Add PHPcube and ionCube adapter contracts plus mock implementations.
 10. Add dry-run report generation and unit/integration tests.
