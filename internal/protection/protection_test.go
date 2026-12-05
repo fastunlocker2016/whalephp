@@ -567,6 +567,25 @@ func TestLivePHP83ExecutionHTTPAndAntiTamper(t *testing.T) {
 		t.Fatal("expected SourceUnchanged == true")
 	}
 
+	introspectionMods := runtimephp.DetectIntrospectionModules(fp.CLI.LoadedModules, fp.CLI.ZendModules)
+	strictMode := len(introspectionMods) == 0
+	if !strictMode {
+		// Host PHP (e.g. GitHub Actions ubuntu-latest with xdebug) has active introspection extensions:
+		// verify WALLPHP_STRICT_RUNTIME=1 fails closed against the live debugger first!
+		hexKey, keyErr := EncodeEnvelopeKeyHex(aesKey)
+		if keyErr != nil {
+			t.Fatalf("EncodeEnvelopeKeyHex: %v", keyErr)
+		}
+		strictRes, strictErr := executePHPCLI(context.Background(), resolvedPHP, outDir, filepath.Join(outDir, "public", "index.php"), "public/index.php", hexKey, true, defaultLiveTimeout, defaultLiveMaxOut)
+		if strictErr != nil {
+			t.Fatalf("strict runtime probe errored: %v", strictErr)
+		}
+		if strictRes.Passed || strictRes.ExitCode == 0 || !strings.Contains(strictRes.Stderr, "Strict runtime mode rejected introspection extension") {
+			t.Fatalf("expected WALLPHP_STRICT_RUNTIME=1 to reject loaded introspection extension(s) %v, got %+v", introspectionMods, strictRes)
+		}
+		t.Logf("LIVE Anti-RE Strict Runtime Guard verified against loaded host extension(s) %v (exit=%d)", introspectionMods, strictRes.ExitCode)
+	}
+
 	report, err := ValidateLivePHP(context.Background(), LiveValidationRequest{
 		PHPBinary:                 resolvedPHP,
 		OutputDir:                 outDir,
@@ -575,7 +594,7 @@ func TestLivePHP83ExecutionHTTPAndAntiTamper(t *testing.T) {
 		HTTPPath:                  "/",
 		TestHTTP:                  true,
 		EnvelopeKey:               aesKey,
-		StrictRuntime:             true,
+		StrictRuntime:             strictMode,
 		ForbiddenPlaintextStrings: []string{"PricingEngine", "calculateEnterpriseDiscount", "LicensePolicy", "evaluateTier"},
 		Engine:                    EngineSealedEnvelope,
 		SourceTreeDigestSHA256:    buildRes.SourceTreeDigestSHA256,
@@ -758,7 +777,8 @@ echo json_encode(['single_file_ok' => true, 'result' => 14 * $secretFormulaMulti
 		return
 	}
 	hexKey, _ := EncodeEnvelopeKeyHex(aesKey)
-	cliRes, err := executePHPCLI(context.Background(), resolvedPHP, outDir, filepath.Join(outDir, "invoice_calc.php"), "invoice_calc.php", hexKey, true, defaultLiveTimeout, defaultLiveMaxOut)
+	strictMode := len(runtimephp.DetectIntrospectionModules(fp.CLI.LoadedModules, fp.CLI.ZendModules)) == 0
+	cliRes, err := executePHPCLI(context.Background(), resolvedPHP, outDir, filepath.Join(outDir, "invoice_calc.php"), "invoice_calc.php", hexKey, strictMode, defaultLiveTimeout, defaultLiveMaxOut)
 	if err != nil || !cliRes.Passed {
 		t.Fatalf("live single-file PHP execution failed: err=%v res=%+v", err, cliRes)
 	}
