@@ -2,47 +2,61 @@
 
 ## Product
 
-WHALE PHP PROTECT is a Windows desktop application that orchestrates officially licensed PHP protection engines, inspects PHP projects, validates target runtimes and manages WHALE customer entitlements.
+WHALE PHP PROTECT is a Windows desktop application for managing PHP projects, orchestrating officially licensed PHP protection engines, validating target runtimes, and administering WHALE customer licenses.
 
-## Product goals
+## Goals
 
-- Provide a safe, repeatable workflow for protecting PHP projects.
+- Make PHP protection workflows understandable and repeatable.
+- Deliver a polished, modern desktop experience.
 - Integrate official PHPcube and ionCube tools through documented interfaces.
-- Track PHP source, encoder and runtime-loader compatibility separately.
-- Target Linux x86_64 deployments.
-- Support PHP 8.0 through 8.6 as explicit test targets and detect future PHP releases.
-- Provide reproducible reports and evidence for every supported combination.
+- Inspect PHP project requirements and target compatibility.
+- Validate protected outputs on clean Linux environments.
+- Provide clear build history, reports, and evidence.
 - Keep WHALE owner licensing separate from vendor encoder licensing.
 
 ## Non-goals
 
 - Reimplementing PHPcube or ionCube.
-- Creating a custom PHP runtime or proprietary loader.
+- Creating a custom PHP runtime or loader.
 - Circumventing vendor licensing or redistribution restrictions.
-- Claiming protection is impossible to reverse or inspect.
-- Claiming a PHP version is supported before validation.
+- Claiming protected code is impossible to inspect.
+- Claiming support for an untested PHP/encoder/loader combination.
 
-## Architecture baseline
+## Technology baseline
 
-| Layer | Technology | Responsibility |
-|---|---|---|
-| Desktop | C# WPF / supported .NET LTS | UI and workflow |
-| Native core | Rust | Scanning, manifests, process orchestration |
-| Interop | Minimal C ABI / C17 only if needed | Narrow native boundary |
-| Local data | SQLite | Project and build metadata |
-| Owner API | PHP + MySQL | WHALE accounts and licenses |
-| Runtime target | Linux x86_64 | Customer deployment validation |
+| Area | Technology |
+|---|---|
+| Primary language | Go |
+| Windows desktop shell | Wails |
+| UI | Svelte + TypeScript |
+| Owner API | Go |
+| Local database | SQLite |
+| Owner database | MySQL |
+| Optional low-level component | Rust only when justified |
+| Specific interoperability | C or C# only when required |
 
-## User workflow
+The frontend uses TypeScript as the Wails UI layer. Core application behavior, engine orchestration, persistence, and the owner API remain Go-first.
 
-1. Import a PHP project.
-2. Inspect source and Composer requirements.
-3. Select PHP target and protection engine.
-4. Review vendor capability and prerequisite status.
+## Core user journey
+
+1. Add or open a PHP project.
+2. Review detected PHP and Composer requirements.
+3. Choose a protection engine and target PHP runtime.
+4. See compatibility, prerequisites, and warnings before starting.
 5. Run a dry-run or authorized vendor build.
-6. Validate output in a clean Linux runtime.
-7. Review/export the report and deployment instructions.
+6. Review progress, diagnostics, and validation results.
+7. Export the protected package and build report.
 
-## Project-wide definition of done
+## UX principles
 
-A feature is complete only when implementation, tests, security review where applicable, documentation and reproducible evidence are present. Vendor-dependent behavior must use official licensed software.
+- One clear primary action per screen.
+- Consistent navigation and visual hierarchy.
+- Clean typography, generous spacing, restrained color, and purposeful status colors.
+- Useful empty states and actionable error messages.
+- Never hide important compatibility warnings.
+- Keep advanced configuration available without overwhelming the default workflow.
+- Preserve user control over source and output paths.
+
+## Definition of done
+
+A feature is complete only when implementation, tests, UX review, security review where relevant, documentation, and reproducible evidence are present.
