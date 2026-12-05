@@ -553,7 +553,7 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		t.Fatalf("GET /api/health status=%d body=%s", healthResp.StatusCode, string(healthBody))
 	}
 	var healthJSON map[string]any
-	if err := json.Unmarshal(healthBody, &healthJSON); err != nil || healthJSON["ok"] != true || healthJSON["mode"] != "live-rpc" || healthJSON["methods"] != float64(33) {
+	if err := json.Unmarshal(healthBody, &healthJSON); err != nil || healthJSON["ok"] != true || healthJSON["mode"] != "live-rpc" || healthJSON["methods"] != float64(38) {
 		t.Fatalf("unexpected /api/health payload: %s", string(healthBody))
 	}
 

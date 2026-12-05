@@ -57,6 +57,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdInspect(rest, stdout, stderr)
 	case "protect":
 		return cmdProtect(rest, stdout, stderr)
+	case "auto-encrypt":
+		return cmdAutoEncrypt(rest, stdout, stderr)
 	case "demo-live-native":
 		return cmdDemoLiveNative(rest, stdout, stderr)
 	case "native-status":

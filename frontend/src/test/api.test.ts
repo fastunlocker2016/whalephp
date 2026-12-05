@@ -535,8 +535,8 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     expect(fallbackAudit.passed).toBe(true);
   });
 
-  it('routes all 33 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
-    expect(ALL_BRIDGE_METHODS).toHaveLength(33);
+  it('routes all 38 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
+    expect(ALL_BRIDGE_METHODS).toHaveLength(38);
 
     const seenMethods: string[] = [];
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -642,6 +642,14 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     await rpc.RemoveManagedToolchain('composer');
     await rpc.GetNativeEngineStatus();
     await rpc.RunLiveNativeProtectionDemo();
+    await rpc.GetAutoWorkspaceInfo();
+    await rpc.PickLocalPHPFiles('files');
+    await rpc.AutoImportAndEncrypt({
+      engine: 'auto',
+      uploadedFiles: [{ relPath: 'hello.php', contentBase64: 'PD9waHAgZWNobyAxOw==' }]
+    });
+    await rpc.ListAutoEncryptHistory();
+    await rpc.ExportEncryptedBatchZip('batch-001');
 
     expect(seenMethods).toEqual([...ALL_BRIDGE_METHODS]);
   });

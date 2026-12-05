@@ -63,6 +63,12 @@ Section "WALLPHP Core (GUI, CLI & Owner API)" SecCore
   File "..\..\README.md"
   File "..\..\PRIVACY.md"
 
+  ; Install first-party Rust WPHP01 native encoder (when present in bin\native\)
+  SetOutPath "$INSTDIR\native"
+  File /nonfatal "..\..\bin\native\wallphp-encoder.exe"
+  File /nonfatal "..\..\bin\native\libcrypto-*.dll"
+  SetOutPath "$INSTDIR"
+
   ; Write uninstaller
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
@@ -106,6 +112,7 @@ Section "Uninstall"
   Pop $0
 
   ; Remove installed files (preserves user data in %USERPROFILE%\.wallphp)
+  RMDir /r "$INSTDIR\native"
   Delete "$INSTDIR\wallphp.exe"
   Delete "$INSTDIR\wallphp-cli.exe"
   Delete "$INSTDIR\wallphp-api.exe"

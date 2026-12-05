@@ -1,6 +1,7 @@
 import {
   createAntiNullingAudit,
   createEnvironmentBootstrapPlan,
+  createInitialAutoWorkspaceInfo,
   createInitialBillingStatus,
   createInitialConsentPreferences,
   createInitialEnvironmentStatus,
@@ -23,7 +24,9 @@ import {
   createProtectionExecuteResult,
   createProtectionPlan,
   createSampleReport,
+  createSimulatedAutoEncryptResult,
   createSimulatedBootstrapResult,
+  createSimulatedZipExport,
   generateAIDirectiveBundle
 } from './fixtures';
 import type {
@@ -32,6 +35,11 @@ import type {
   AddProjectRequest,
   AntiNullingAuditRequest,
   AntiNullingAuditResult,
+  AutoEncryptHistoryItem,
+  AutoEncryptRequest,
+  AutoEncryptResult,
+  AutoWorkspaceInfo,
+  BatchZipExportDTO,
   BillingStatusResponse,
   ConsentPreferences,
   DesktopAppBridge,
@@ -153,6 +161,8 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
   private consent: ConsentPreferences = createInitialConsentPreferences();
   private vendorPreflight: VendorPreflightResponse = createInitialVendorPreflight();
   private environmentStatus: EnvironmentStatusResponse = createInitialEnvironmentStatus(false, false);
+  private autoEncryptHistory: AutoEncryptHistoryItem[] = [];
+  private autoBatchSeq = 1;
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   dispose(): void {
@@ -181,7 +191,7 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
       lastInspectionStatus: latestJob?.state ?? 'Unknown',
       phpCliVersion: `${this.phpRuntime.cli.phpVersion} (${this.phpRuntime.cli.threadSafety})`,
       webSapiStatus: this.phpRuntime.webSapi.status,
-      vendorStatusSummary: 'PHPcube: Vendor-stated / Blocked · ionCube 15: Vendor-stated / Blocked',
+      vendorStatusSummary: 'WALLPHP Native Engine (WPHP01): Verified · Zero Third-Party Licenses',
       licenseStatus: this.billing.licenseStatus,
       warnings: createInitialWarnings(),
       recentProjects: this.projects.slice(0, 5).map((p) => ({ ...p })),
@@ -782,6 +792,47 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
   async RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse> {
     return createLiveNativeDemoResult();
   }
+
+  async GetAutoWorkspaceInfo(): Promise<AutoWorkspaceInfo> {
+    return createInitialAutoWorkspaceInfo([...this.autoEncryptHistory]);
+  }
+
+  async PickLocalPHPFiles(_mode: string): Promise<string[]> {
+    throw new Error('native OS file dialog is only available inside the Wails desktop window; use the browser file picker or drag-and-drop instead');
+  }
+
+  async AutoImportAndEncrypt(req: AutoEncryptRequest): Promise<AutoEncryptResult> {
+    const res = createSimulatedAutoEncryptResult(req, this.autoBatchSeq++);
+    this.autoEncryptHistory = [
+      {
+        batchId: res.batchId,
+        batchLabel: res.batchLabel,
+        createdAt: res.createdAt,
+        engine: res.selectedEngine,
+        policyApplied: res.policyApplied,
+        importedCount: res.importedCount,
+        protectedCount: res.execution.protectedCount,
+        importDir: res.importDir,
+        outputDir: res.outputDir,
+        zipOutputPath: res.zipOutputPath,
+        zipSha256: res.zipSha256,
+        keyVaultPath: res.keyVaultPath,
+        liveTested: Boolean(res.execution.liveValidation?.executed),
+        livePassed: Boolean(res.execution.liveValidation?.allPassed),
+        outputParityMatch: res.outputParityMatch
+      },
+      ...this.autoEncryptHistory.slice(0, 24)
+    ];
+    return res;
+  }
+
+  async ListAutoEncryptHistory(): Promise<AutoEncryptHistoryItem[]> {
+    return [...this.autoEncryptHistory];
+  }
+
+  async ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO> {
+    return createSimulatedZipExport(batchId);
+  }
 }
 
 export class HttpRpcDesktopBridge implements DesktopAppBridge {
@@ -958,6 +1009,26 @@ export class HttpRpcDesktopBridge implements DesktopAppBridge {
   RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse> {
     return this.invoke<LiveNativeDemoResponse>('RunLiveNativeProtectionDemo', {});
   }
+
+  GetAutoWorkspaceInfo(): Promise<AutoWorkspaceInfo> {
+    return this.invoke<AutoWorkspaceInfo>('GetAutoWorkspaceInfo', {});
+  }
+
+  PickLocalPHPFiles(mode: string): Promise<string[]> {
+    return this.invoke<string[]>('PickLocalPHPFiles', { mode });
+  }
+
+  AutoImportAndEncrypt(req: AutoEncryptRequest): Promise<AutoEncryptResult> {
+    return this.invoke<AutoEncryptResult>('AutoImportAndEncrypt', req);
+  }
+
+  ListAutoEncryptHistory(): Promise<AutoEncryptHistoryItem[]> {
+    return this.invoke<AutoEncryptHistoryItem[]>('ListAutoEncryptHistory', {});
+  }
+
+  ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO> {
+    return this.invoke<BatchZipExportDTO>('ExportEncryptedBatchZip', { batchId });
+  }
 }
 
 export class WailsDesktopBridge implements DesktopAppBridge {
@@ -1112,6 +1183,26 @@ export class WailsDesktopBridge implements DesktopAppBridge {
   RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse> {
     return this.call('RunLiveNativeProtectionDemo');
   }
+
+  GetAutoWorkspaceInfo(): Promise<AutoWorkspaceInfo> {
+    return this.call('GetAutoWorkspaceInfo');
+  }
+
+  PickLocalPHPFiles(mode: string): Promise<string[]> {
+    return this.call('PickLocalPHPFiles', mode);
+  }
+
+  AutoImportAndEncrypt(req: AutoEncryptRequest): Promise<AutoEncryptResult> {
+    return this.call('AutoImportAndEncrypt', req);
+  }
+
+  ListAutoEncryptHistory(): Promise<AutoEncryptHistoryItem[]> {
+    return this.call('ListAutoEncryptHistory');
+  }
+
+  ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO> {
+    return this.call('ExportEncryptedBatchZip', batchId);
+  }
 }
 
 export interface WallphpClient {
@@ -1162,7 +1253,12 @@ export const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
   'VerifyManagedToolchains',
   'RemoveManagedToolchain',
   'GetNativeEngineStatus',
-  'RunLiveNativeProtectionDemo'
+  'RunLiveNativeProtectionDemo',
+  'GetAutoWorkspaceInfo',
+  'PickLocalPHPFiles',
+  'AutoImportAndEncrypt',
+  'ListAutoEncryptHistory',
+  'ExportEncryptedBatchZip'
 ];
 
 function buildDelegatedBridge(

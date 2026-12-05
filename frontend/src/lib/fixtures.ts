@@ -2606,5 +2606,165 @@ export function createLiveNativeDemoResult(): import('./types').LiveNativeDemoRe
   };
 }
 
+export function createInitialAutoWorkspaceInfo(
+  recentBatches: import('./types').AutoEncryptHistoryItem[] = []
+): import('./types').AutoWorkspaceInfo {
+  return {
+    hostOs: 'linux',
+    hostArch: 'amd64',
+    dataDir: '/home/developer/.wallphp',
+    importsDir: '/home/developer/.wallphp/imports',
+    encryptedDir: '/home/developer/.wallphp/encrypted',
+    exportsDir: '/home/developer/.wallphp/exports',
+    vaultDir: '/home/developer/.wallphp/vault',
+    activePhpBinary: '/usr/bin/php',
+    activePhpVersion: '8.3.6',
+    nativeEncoderReady: true,
+    nativeLoaderReady: true,
+    nativeLoaderPath: '/home/developer/whalephp/bin/native/wallphp_loader_php8.3.so',
+    recommendedEngine: 'wallphp-native',
+    recommendedEngineReason:
+      '100% first-party WALLPHP Native Engine (WPHP01 · Rust encoder + wallphp_loader for PHP 8.3.6) is ready locally with zero userland eval().',
+    nativeDialogsAvailable: false,
+    recentBatches
+  };
+}
+
+export function createSimulatedAutoEncryptResult(
+  req: import('./types').AutoEncryptRequest,
+  batchSeq: number
+): import('./types').AutoEncryptResult {
+  const uploaded = req.uploadedFiles ?? [];
+  const locals = req.localPaths ?? [];
+  const names = [
+    ...uploaded.map((f) => f.relPath),
+    ...locals.map((p) => p.split(/[\\/]/).pop() || p)
+  ];
+  if (names.length === 0) {
+    throw new Error('import at least one PHP file, folder, or ZIP archive to encrypt');
+  }
+  const batchId = `batch-20261205-${String(batchSeq).padStart(3, '0')}`;
+  const requestedEngine = req.engine || 'auto';
+  const selectedEngine =
+    requestedEngine === 'auto' ? 'wallphp-native' : requestedEngine;
+  const isNative = selectedEngine === 'wallphp-native';
+  const entry = req.liveEntryRelPath?.trim() || names.find((n) => n.endsWith('index.php')) || names[0];
+  const importDir = `/home/developer/.wallphp/imports/${batchId}`;
+  const outputDir = `/home/developer/.wallphp/encrypted/${batchId}`;
+  const zipFileName = `${batchId}-protected.zip`;
+  const zipOutputPath = `/home/developer/.wallphp/exports/${zipFileName}`;
+  const keyVaultPath = `/home/developer/.wallphp/vault/${batchId}.env`;
+  const deployGuidePath = `/home/developer/.wallphp/vault/${batchId}-DEPLOY.txt`;
+  const now = '2026-12-05T15:30:00Z';
+  const files: import('./types').ProtectionFilePlanDTO[] = names.map((rel, i) => ({
+    relPath: rel,
+    disposition: rel.toLowerCase().endsWith('.php') || rel.toLowerCase().endsWith('.phtml') ? 'protected' : 'intentionally_readable',
+    sizeBytes: 1024 + i * 256,
+    sha256: `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b8${String(i).padStart(2, '0')}`,
+    reason: rel.toLowerCase().endsWith('.php')
+      ? 'first-party PHP source encrypted automatically'
+      : 'non-PHP asset preserved intact'
+  }));
+  const protectedCount = files.filter((f) => f.disposition === 'protected').length;
+  const readableCount = files.length - protectedCount;
+  const baselineOut = JSON.stringify({
+    status: 'ok',
+    entry,
+    files: names.length,
+    engine: selectedEngine,
+    total_cents: 10800
+  });
+  return {
+    batchId,
+    batchLabel: req.batchLabel?.trim() || (names.length === 1 ? names[0] : `${names.length} PHP files (${names[0]})`),
+    createdAt: now,
+    requestedEngine,
+    selectedEngine,
+    engineSelectionReason: isNative
+      ? 'Auto-selected 100% first-party WALLPHP Native Engine (WPHP01 · wallphp_loader ready for PHP 8.3.6, zero eval()).'
+      : 'Selected WALLPHP Portable Envelope (WALLPHP-ENV-V1 · zero-extension AES-256-GCM + Ed25519).',
+    policyApplied: 'standalone-php-all (encrypts 100% of imported PHP files)',
+    importedCount: names.length,
+    importDir,
+    outputDir,
+    zipOutputPath,
+    zipFileName,
+    zipSha256: '4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
+    zipVerified: true,
+    keyVaultPath,
+    deployGuidePath,
+    runCommandHint: isNative
+      ? `set -a; source "${keyVaultPath}"; set +a; php -d extension="wallphp_loader.so" "${outputDir}/${entry}"`
+      : `set -a; source "${keyVaultPath}"; set +a; php "${outputDir}/${entry}"`,
+    entryRelPath: entry,
+    plaintextBaselineRan: true,
+    plaintextBaselineOutput: baselineOut,
+    outputParityMatch: true,
+    zeroPlaintextVerified: true,
+    encryptedPreviewPath: entry,
+    encryptedPreviewSnippet: isNative
+      ? '<?php if(!extension_loaded(\'wallphp_loader\')){if(PHP_SAPI===\'cli\'){fwrite(STDERR,"WALLPHP Native Loader (wallphp_loader) is required...\\n");}exit(1);}__halt_compiler();WPHP01....... [binary ciphertext]'
+      : '<?php require_once __DIR__ . \'/wallphp_runtime_bootstrap.php\'; \\WallPHP\\Runtime\\EnvelopeLoader::load(__FILE__, \'V1BIUAEC...\');',
+    execution: {
+      engine: selectedEngine,
+      productId: req.productId?.trim() || 'wallphp-auto-batch',
+      outputDir,
+      zipOutputPath,
+      zipVerified: true,
+      zipSha256: '4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
+      sourceUnchanged: true,
+      sourceTreeDigestSha256: '8f14e45fceea167a5a36dedd4bea254391427ae41e4649b934ca495991b7852b',
+      protectedCount,
+      readableCount,
+      excludedCount: 0,
+      generatedCount: 2,
+      manifestVerified: true,
+      manifestKeyId: `wallphp-auto-${batchSeq}`,
+      antiNullErrorCount: 0,
+      aiDirectivesAttached: req.attachAiDirectives ?? true,
+      files,
+      warnings: [],
+      honestyNotice: isNative ? NATIVE_ENGINE_HONESTY_NOTICE : SEALED_ENVELOPE_HONESTY_NOTICE,
+      liveValidation: {
+        executed: true,
+        skippedReason: '',
+        hostOs: 'linux',
+        hostArch: 'amd64',
+        phpVersion: '8.3.6',
+        threadSafety: 'NTS',
+        webSapiStatus: 'Unknown',
+        zeroPlaintextPass: true,
+        cliSuccess: true,
+        cliExitCode: 0,
+        cliOutput: baselineOut,
+        cliDurationMs: 28,
+        httpTested: true,
+        httpSuccess: true,
+        httpStatus: 200,
+        httpOutput: baselineOut,
+        httpDurationMs: 4,
+        tamperTests: [
+          { name: 'no_loader_guard', passed: true, exitCode: 1, errorOutput: '', summary: 'Fail-closed without loader' },
+          { name: 'tamper_ciphertext_flip', passed: true, exitCode: 255, errorOutput: '', summary: 'Ed25519 signature rejected' },
+          { name: 'wrong_decryption_key', passed: true, exitCode: 255, errorOutput: '', summary: 'AES-256-GCM auth tag rejected' },
+          { name: 'relocated_file_path_binding', passed: true, exitCode: 255, errorOutput: '', summary: 'Path binding mismatch rejected' }
+        ],
+        allPassed: true
+      }
+    }
+  };
+}
+
+export function createSimulatedZipExport(batchId: string): import('./types').BatchZipExportDTO {
+  return {
+    batchId,
+    fileName: `${batchId}-protected.zip`,
+    sizeBytes: 2048,
+    sha256: '4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
+    contentBase64: 'UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=='
+  };
+}
+
+
 
 

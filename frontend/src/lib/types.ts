@@ -838,6 +838,101 @@ export interface LiveNativeDemoResponse {
   honestyNotice: string;
 }
 
+export interface AutoWorkspaceInfo {
+  hostOs: string;
+  hostArch: string;
+  dataDir: string;
+  importsDir: string;
+  encryptedDir: string;
+  exportsDir: string;
+  vaultDir: string;
+  activePhpBinary: string;
+  activePhpVersion: string;
+  nativeEncoderReady: boolean;
+  nativeLoaderReady: boolean;
+  nativeLoaderPath: string;
+  recommendedEngine: string;
+  recommendedEngineReason: string;
+  nativeDialogsAvailable: boolean;
+  recentBatches: AutoEncryptHistoryItem[];
+}
+
+export interface UploadedFileDTO {
+  relPath: string;
+  contentBase64: string;
+}
+
+export type AutoEngineChoice = 'auto' | 'wallphp-native' | 'sealed-envelope';
+
+export interface AutoEncryptRequest {
+  batchLabel?: string;
+  uploadedFiles?: UploadedFileDTO[];
+  localPaths?: string[];
+  engine?: AutoEngineChoice;
+  productId?: string;
+  allowedDomain?: string;
+  expiresAtUnix?: number;
+  strictRuntime?: boolean;
+  attachAiDirectives?: boolean;
+  runLiveTest?: boolean;
+  runHttpTest?: boolean;
+  liveEntryRelPath?: string;
+}
+
+export interface AutoEncryptHistoryItem {
+  batchId: string;
+  batchLabel: string;
+  createdAt: string;
+  engine: string;
+  policyApplied: string;
+  importedCount: number;
+  protectedCount: number;
+  importDir: string;
+  outputDir: string;
+  zipOutputPath: string;
+  zipSha256: string;
+  keyVaultPath: string;
+  liveTested: boolean;
+  livePassed: boolean;
+  outputParityMatch: boolean;
+}
+
+export interface AutoEncryptResult {
+  batchId: string;
+  batchLabel: string;
+  createdAt: string;
+  requestedEngine: string;
+  selectedEngine: string;
+  engineSelectionReason: string;
+  policyApplied: string;
+  importedCount: number;
+  importDir: string;
+  outputDir: string;
+  zipOutputPath: string;
+  zipFileName: string;
+  zipSha256: string;
+  zipVerified: boolean;
+  keyVaultPath: string;
+  deployGuidePath: string;
+  runCommandHint: string;
+  entryRelPath: string;
+  plaintextBaselineRan: boolean;
+  plaintextBaselineOutput: string;
+  outputParityMatch: boolean;
+  zeroPlaintextVerified: boolean;
+  encryptedPreviewPath: string;
+  encryptedPreviewSnippet: string;
+  execution: ProtectionExecuteResult;
+}
+
+export interface BatchZipExportDTO {
+  batchId: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  contentBase64: string;
+}
+
 export interface DesktopAppBridge {
   GetOverview(): Promise<OverviewResponse>;
   ListProjects(): Promise<ProjectRecord[]>;
@@ -872,6 +967,11 @@ export interface DesktopAppBridge {
   RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse>;
   GetNativeEngineStatus(): Promise<NativeEngineStatusResponse>;
   RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse>;
+  GetAutoWorkspaceInfo(): Promise<AutoWorkspaceInfo>;
+  PickLocalPHPFiles(mode: string): Promise<string[]>;
+  AutoImportAndEncrypt(req: AutoEncryptRequest): Promise<AutoEncryptResult>;
+  ListAutoEncryptHistory(): Promise<AutoEncryptHistoryItem[]>;
+  ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO>;
 }
 
 export type RuntimeMode = 'wails' | 'live-rpc' | 'preview';

@@ -72,14 +72,6 @@
       <button
         type="button"
         class="btn btn-secondary"
-        onclick={() => onNavigate('protection')}
-      >
-        <Icon name="lock" size={14} />
-        <span>Protection Studio</span>
-      </button>
-      <button
-        type="button"
-        class="btn btn-secondary"
         onclick={() => onNavigate('inspect')}
       >
         <Icon name="scan" size={14} />
@@ -87,11 +79,19 @@
       </button>
       <button
         type="button"
-        class="btn btn-primary"
+        class="btn btn-secondary"
         onclick={() => onNavigate('projects', { openAddProject: true })}
       >
         <Icon name="plus" size={14} />
         <span>Add Project</span>
+      </button>
+      <button
+        type="button"
+        class="btn btn-primary"
+        onclick={() => onNavigate('protection')}
+      >
+        <Icon name="lock" size={14} />
+        <span>Protection Studio</span>
       </button>
     </div>
   </header>

@@ -257,6 +257,39 @@ jobs:
           Set-Content -Path bin/SHA256SUMS.txt -Value ($lines -join "`n") -Encoding UTF8
           Get-Content bin/SHA256SUMS.txt
 
+      - name: Build Rust WPHP01 Native Encoder for Windows Auto-Installer
+        shell: pwsh
+        run: |
+          $candidates = @(
+            @{ Lib = "C:\Program Files\OpenSSL\lib\VC\x64\MD";       Bin = "C:\Program Files\OpenSSL\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL-Win64\lib\VC\x64\MD"; Bin = "C:\Program Files\OpenSSL-Win64\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL\lib";                 Bin = "C:\Program Files\OpenSSL\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL-Win64\lib";           Bin = "C:\Program Files\OpenSSL-Win64\bin" },
+            @{ Lib = "C:\vcpkg\installed\x64-windows\lib";           Bin = "C:\vcpkg\installed\x64-windows\bin" }
+          )
+          $found = $null
+          foreach ($c in $candidates) {
+            if (Test-Path (Join-Path $c.Lib "libcrypto.lib")) { $found = $c; break }
+          }
+          if (-not $found) {
+            choco install openssl -y --no-progress
+            foreach ($c in $candidates) {
+              if (Test-Path (Join-Path $c.Lib "libcrypto.lib")) { $found = $c; break }
+            }
+          }
+          if ($found) {
+            $env:OPENSSL_LIB_DIR = $found.Lib
+            cargo build --manifest-path native/wallphp-crypto-rs/Cargo.toml --release --bin wallphp-encoder
+            New-Item -ItemType Directory -Force -Path bin/native | Out-Null
+            Copy-Item -Force native/wallphp-crypto-rs/target/release/wallphp-encoder.exe bin/native/wallphp-encoder.exe
+            if (Test-Path $found.Bin) {
+              Get-ChildItem -Path $found.Bin -Filter "libcrypto-*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+                Copy-Item -Force $_.FullName (Join-Path "bin/native" $_.Name)
+              }
+            }
+            Get-ChildItem bin/native
+          }
+
       - name: Build Windows Auto-Installer (WALLPHP-Setup-Windows-amd64.exe via NSIS)
         shell: pwsh
         run: |

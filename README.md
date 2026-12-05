@@ -71,7 +71,7 @@ After a local build, all three Windows executables live in **`.\bin\`**:
 ```powershell
 npm run setup                                                                       # installs frontend/package-lock.json
 npm run check                                                                       # svelte-check + TypeScript
-npm test                                                                            # 33 Vitest UI & a11y tests
+npm test                                                                            # 34 Vitest UI & a11y tests
 npm run build                                                                       # builds frontend/dist (required BEFORE go build!)
 New-Item -ItemType Directory -Force -Path bin | Out-Null
 go build -tags desktop,production -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o bin\wallphp.exe .\cmd\wallphp
@@ -99,26 +99,23 @@ sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-de
 
 ## Launching & Managing WALLPHP
 
-### 1. Desktop GUI (`wallphp.exe` / `wallphp`) & Automatic Runtime Bootstrapper
-- **Launch:** Double-click `WALLPHP Desktop` on your Desktop / Start Menu (or run `bin\wallphp.exe` / `./bin/wallphp`).
-- **Automatic Environment & Compiler Download (Optional & Verified):**
-  - On startup, `wallphp.exe` locally probes your system for **PHP CLI (8.3/8.4 + extensions)**, **Composer 2**, **Go Compiler**, **Node.js 22+ LTS**, and **Git** (zero network calls until opted in).
-  - Open **Runtime & Engines (`Alt+3`) → Environment & Compiler Auto-Bootstrapper** to preview and 1-click download any missing open-source runtimes/compilers into isolated **`%USERPROFILE%\.wallphp\toolchains\`** (or `~/.wallphp/toolchains/`) — verified with **mandatory SHA-256 checksums** over a strict HTTPS allowlist (`downloads.php.net`, `windows.php.net`, `getcomposer.org`, `go.dev`, `dl.google.com`, `nodejs.org`) and safe archive extraction, with portable `php.ini` auto-configured for Windows PHP!
-  - To auto-download missing portable components immediately whenever `wallphp.exe` starts, either toggle **Auto-Download Missing Portable Runtimes on Startup** in **Privacy & Settings (`Alt+0`)** or launch with **`.\bin\wallphp.exe --auto-bootstrap`**. *(Always blocked fail-closed when Strict Offline Mode is enabled; commercial PHPcube/ionCube encoders are never auto-downloaded or bypassed.)*
-- **Navigation:** 10 views accessible by sidebar or keyboard shortcuts **`Alt+1`** through **`Alt+9`** and **`Alt+0`**:
-  1. `Alt+1` Overview
-  2. `Alt+2` Projects (read-only registration & bounded scan)
-  3. `Alt+3` Runtime & Engines (Environment Auto-Bootstrapper, exact CLI vs Web/FPM ABI fingerprint & vendor preflight)
-  4. `Alt+4` Code Studio (Laravel 13 scaffolding, `LSG-001`–`LSG-012` Security Guard, Live Protected Laravel Lab)
-  5. `Alt+5` Protection Studio (isolated PHP encryption builds, zero-plaintext verification & anti-tamper lab)
-  6. `Alt+6` AI Policy & Integrity (`robots.txt`, `ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore`, anti-nulling scanner)
-  7. `Alt+7` Plugins & Skills (Ed25519-verified skill packs & capability guardrails)
-  8. `Alt+8` Jobs & Reports (SHA-256 verified JSON/Markdown audit reports)
-  9. `Alt+9` Licensing & Billing (offline Ed25519 license verification & MoR readiness)
-  10. `Alt+0` Privacy & Settings (local-first defaults, Startup Auto-Bootstrap toggle, Dark Neutral / Crisp Daylight themes)
-- **Local Data Storage:** Pure-Go SQLite database, managed portable toolchains, and generated reports are stored locally in:
-  - Windows: `%USERPROFILE%\.wallphp\wallphp.db`, `%USERPROFILE%\.wallphp\toolchains\`, and `%USERPROFILE%\.wallphp\reports\`
-  - Linux/macOS: `~/.wallphp/wallphp.db`, `~/.wallphp/toolchains/`, and `~/.wallphp/reports/`
+### 1. Fully Automated Multi-File PHP Import & 1-Click Encryption (GUI & CLI)
+- **Desktop GUI (`Protection Studio · Alt+5`):**
+  1. Drag & drop **one or multiple `.php` files**, an entire **project folder**, or a **`.zip` archive** into the drop zone (or click **Import PHP Files (Multi-Select)** / **1-Click Test: Encrypt Sample PHP Files**).
+  2. With **Auto-encrypt immediately** enabled (default), WALLPHP automatically stages immutable copies in `~/.wallphp/imports/<batch-id>/`, selects the best available first-party engine (`WALLPHP Native Engine WPHP01` when `wallphp_loader` is ready, or `WALLPHP Portable Envelope` for immediate Windows/Linux execution), encrypts all eligible PHP files into isolated `~/.wallphp/encrypted/<batch-id>/`, creates a SHA-256 verified archive at `~/.wallphp/exports/<batch-id>-protected.zip`, saves runtime keys into owner-only `0600` `~/.wallphp/vault/<batch-id>.env` (strictly outside webroot), and runs live PHP execution + plaintext-vs-encrypted parity proof!
+  3. Click **Download Verified ZIP** or **Copy Run Command** directly from the result card or **Recent Automated Encrypted Batches** history.
+- **1-Command Terminal CLI:**
+  ```bash
+  ./bin/wallphp-cli auto-encrypt file1.php file2.php index.php
+  # or encrypt a whole folder / ZIP archive automatically:
+  ./bin/wallphp-cli auto-encrypt ./my-php-project/
+  ```
+- **Desktop GUI (`wallphp.exe` / `wallphp`) & Automatic Runtime Bootstrapper:**
+  - **Launch:** Double-click `WALLPHP Desktop` on your Desktop / Start Menu (or run `bin\wallphp.exe` / `./bin/wallphp`).
+  - Open **Runtime & Engines (`Alt+8`) → Environment & Compiler Auto-Bootstrapper** to inspect **Go**, **Rust**, **WALLPHP Native Engine**, **PHP**, **Composer**, **Node.js**, and **Git**, and 1-click download any missing portable open-source toolchains into `%USERPROFILE%\.wallphp\toolchains\` (verified via mandatory SHA-256 checksums over strict official HTTPS allowlists).
+- **Local Data Storage (100% Automatic):**
+  - Windows: `%USERPROFILE%\.wallphp\{imports,encrypted,exports,vault,toolchains,reports,wallphp.db}`
+  - Linux / macOS: `~/.wallphp/{imports,encrypted,exports,vault,toolchains,reports,wallphp.db}`
 
 ### 2. Terminal CLI (`wallphp-cli.exe` / `wallphp-cli`)
 

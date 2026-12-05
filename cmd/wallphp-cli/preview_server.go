@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -180,8 +181,12 @@ func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 		writeRPCJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"mode":    "live-rpc",
-			"methods": 33,
+			"methods": 38,
 		})
+	})
+
+	mux.HandleFunc("/api/export/", func(w http.ResponseWriter, r *http.Request) {
+		handlePreviewZipExport(w, r, desktop)
 	})
 
 	mux.HandleFunc("/api/rpc/", func(w http.ResponseWriter, r *http.Request) {
@@ -203,6 +208,35 @@ func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 	}))
 }
 
+func handlePreviewZipExport(w http.ResponseWriter, r *http.Request, desktop *app.DesktopApp) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		writeRPCError(w, http.StatusMethodNotAllowed, "method not allowed; use GET")
+		return
+	}
+	if desktop == nil {
+		writeRPCError(w, http.StatusServiceUnavailable, "desktop core is not initialized")
+		return
+	}
+	batchID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/export/"), ".zip")
+	dto, err := desktop.ExportEncryptedBatchZip(batchID)
+	if err != nil {
+		writeRPCError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(dto.ContentBase64)
+	if err != nil {
+		writeRPCError(w, http.StatusInternalServerError, "failed to decode export archive")
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", dto.FileName))
+	w.Header().Set("X-WALLPHP-SHA256", dto.SHA256)
+	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+}
+
 func handlePreviewRPC(w http.ResponseWriter, r *http.Request, desktop *app.DesktopApp) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodPost {
@@ -220,12 +254,16 @@ func handlePreviewRPC(w http.ResponseWriter, r *http.Request, desktop *app.Deskt
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxPreviewRPCBodyBytes)
+	bodyCap := int64(maxPreviewRPCBodyBytes)
+	if method == "AutoImportAndEncrypt" {
+		bodyCap = 48 << 20 // 48 MiB cap strictly for multi-file base64 PHP uploads
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, bodyCap)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			writeRPCError(w, http.StatusRequestEntityTooLarge, "request body exceeds 1 MiB limit")
+			writeRPCError(w, http.StatusRequestEntityTooLarge, "request body exceeds size limit")
 			return
 		}
 		writeRPCError(w, http.StatusBadRequest, "failed to read request body")
@@ -557,6 +595,53 @@ func dispatchPreviewRPC(desktop *app.DesktopApp, method string, body []byte) (an
 			return nil, http.StatusBadRequest, err
 		}
 		res, err := desktop.RunLiveNativeProtectionDemo()
+		return res, http.StatusBadRequest, err
+
+	case "GetAutoWorkspaceInfo":
+		if err := validateZeroArgBody(body); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.GetAutoWorkspaceInfo()
+		return res, http.StatusInternalServerError, err
+
+	case "PickLocalPHPFiles":
+		var p struct {
+			Mode string `json:"mode"`
+		}
+		if err := decodeRPCJSON(body, &p); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.PickLocalPHPFiles(p.Mode)
+		return res, http.StatusBadRequest, err
+
+	case "AutoImportAndEncrypt":
+		var req app.AutoEncryptRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.AutoImportAndEncrypt(req)
+		return res, http.StatusBadRequest, err
+
+	case "ListAutoEncryptHistory":
+		if err := validateZeroArgBody(body); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.ListAutoEncryptHistory()
+		return res, http.StatusInternalServerError, err
+
+	case "ExportEncryptedBatchZip":
+		var p struct {
+			BatchID string `json:"batchId"`
+			ID      string `json:"id"`
+		}
+		if err := decodeRPCJSON(body, &p); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		id := strings.TrimSpace(p.BatchID)
+		if id == "" {
+			id = strings.TrimSpace(p.ID)
+		}
+		res, err := desktop.ExportEncryptedBatchZip(id)
 		return res, http.StatusBadRequest, err
 
 	default:

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"os"
@@ -366,10 +367,43 @@ func (a *DesktopApp) executeProtectionInternal(
 	result := mapBuildResultToDTO(buildRes, req.AttachAIDirectives)
 
 	if req.RunLiveTest {
-		if engine != protection.EngineSealedEnvelope {
+		if engine == protection.EngineWALLPHPNative {
+			resolvedEntry := liveEntry
+			if resolvedEntry == "" {
+				resolvedEntry = detectDefaultLiveEntry(buildRes.OutputDir, buildRes.Files)
+			}
+			protectedRels := make([]string, 0, len(buildRes.Files))
+			for _, f := range buildRes.Files {
+				if f.Disposition == protection.DispositionProtected {
+					protectedRels = append(protectedRels, f.RelPath)
+				}
+			}
+			effectivePHP := phpBin
+			if effectivePHP == "" {
+				effectivePHP = a.resolveEffectivePHPBinary(ctx)
+			}
+			pubKeyHex := fmt.Sprintf("%x", []byte(signPriv.Public().(ed25519.PublicKey)))
+			masterKeyHex := fmt.Sprintf("%x", aesKey)
+			nativeRep, nErr := nativeengine.ValidateLiveNativeBuild(ctx, nativeengine.LiveNativeValidationRequest{
+				WorkspaceRoot:     a.repoRoot,
+				PHPBinary:         effectivePHP,
+				OutputDir:         buildRes.OutputDir,
+				EntryRelPath:      resolvedEntry,
+				ProtectedRelPaths: protectedRels,
+				MasterKeyHex:      masterKeyHex,
+				PublicKeyHex:      pubKeyHex,
+				AllowedHost:       req.AllowedDomain,
+				TestHTTP:          req.RunHTTPTest,
+			})
+			if nErr != nil {
+				return ProtectionExecuteResult{}, nErr
+			}
+			mapped := mapNativeLiveReportToDTO(nativeRep)
+			result.LiveValidation = &mapped
+		} else if engine != protection.EngineSealedEnvelope {
 			skipped := LivePHPValidationResult{
 				Executed:      false,
-				SkippedReason: fmt.Sprintf("Live ephemeral-key PHP validation is supported for sealed-envelope builds; engine %q requires a customer-licensed ABI-matched native Zend loader in target PHP.", engine),
+				SkippedReason: fmt.Sprintf("Live ephemeral-key PHP validation is supported for first-party wallphp-native and sealed-envelope builds; external engine %q requires its own runtime loader.", engine),
 				HostOS:        runtime.GOOS,
 				HostArch:      runtime.GOARCH,
 				WebSAPIStatus: runtimephp.WebSAPIUnknownStatus,

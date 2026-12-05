@@ -859,3 +859,251 @@ func waitForTCP(ctx context.Context, addr string, maxWait time.Duration) error {
 	}
 	return fmt.Errorf("timeout waiting for %s", addr)
 }
+
+// LiveNativeValidationRequest configures live PHP verification of a user-encrypted WPHP01 output directory.
+type LiveNativeValidationRequest struct {
+	WorkspaceRoot     string
+	PHPBinary         string
+	OutputDir         string
+	EntryRelPath      string
+	ProtectedRelPaths []string
+	MasterKeyHex      string
+	PublicKeyHex      string
+	AllowedHost       string
+	TestHTTP          bool
+}
+
+// LiveNativeValidationReport captures real CLI, HTTP, and fail-closed security evidence for a WPHP01 build.
+type LiveNativeValidationReport struct {
+	Executed       bool                  `json:"executed"`
+	SkippedReason  string                `json:"skippedReason,omitempty"`
+	PHPVersion     string                `json:"phpVersion"`
+	ThreadSafety   string                `json:"threadSafety"`
+	LoaderPath     string                `json:"loaderPath"`
+	LoaderVersion  string                `json:"loaderVersion"`
+	CLISuccess     bool                  `json:"cliSuccess"`
+	CLIExitCode    int                   `json:"cliExitCode"`
+	CLIOutput      string                `json:"cliOutput"`
+	CLIDurationMs  int64                 `json:"cliDurationMs"`
+	HTTPTested     bool                  `json:"httpTested"`
+	HTTPSuccess    bool                  `json:"httpSuccess"`
+	HTTPStatus     int                   `json:"httpStatus"`
+	HTTPOutput     string                `json:"httpOutput"`
+	HTTPDurationMs int64                 `json:"httpDurationMs"`
+	SecurityChecks []NativeSecurityCheck `json:"securityChecks"`
+	AllPassed      bool                  `json:"allPassed"`
+}
+
+// ValidateLiveNativeBuild executes an encrypted WPHP01 output tree using WALLPHP's compiled
+// wallphp_loader Zend extension and proves 4 fail-closed native security checks without mutating OutputDir.
+func ValidateLiveNativeBuild(ctx context.Context, req LiveNativeValidationRequest) (LiveNativeValidationReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rep := LiveNativeValidationReport{
+		SecurityChecks: make([]NativeSecurityCheck, 0, 4),
+	}
+
+	status := Discover(ctx, req.WorkspaceRoot, req.PHPBinary)
+	rep.PHPVersion = status.PHPVersion
+	rep.ThreadSafety = status.ThreadSafety
+	rep.LoaderPath = status.LoaderPath
+	rep.LoaderVersion = status.LoaderVersion
+
+	if status.PHPBinary == "" {
+		rep.SkippedReason = "PHP CLI binary not found on this host; install PHP via Runtime & Engines Auto-Bootstrapper to run live native verification."
+		return rep, nil
+	}
+	if !status.LoaderReady {
+		rep.SkippedReason = fmt.Sprintf("Native wallphp_loader extension for host PHP %s is not installed locally (%s). Build artifacts are still valid WPHP01 files for Linux PHP 8.1–8.5 servers with wallphp_loader.so.", status.PHPVersion, status.Notes)
+		return rep, nil
+	}
+
+	entryRel := strings.TrimSpace(filepath.ToSlash(req.EntryRelPath))
+	if entryRel == "" {
+		rep.SkippedReason = "No runnable PHP entrypoint detected for live native verification."
+		return rep, nil
+	}
+	entryAbs := filepath.Join(req.OutputDir, filepath.FromSlash(entryRel))
+	if _, err := os.Stat(entryAbs); err != nil {
+		rep.SkippedReason = fmt.Sprintf("Entrypoint %q not found in output directory.", entryRel)
+		return rep, nil
+	}
+
+	allowedHost := strings.TrimSpace(req.AllowedHost)
+	if allowedHost == "" {
+		allowedHost = "127.0.0.1"
+	} else if idx := strings.Index(allowedHost, ","); idx >= 0 {
+		allowedHost = strings.TrimSpace(allowedHost[:idx])
+	}
+	allowedHost = strings.TrimPrefix(allowedHost, "*.")
+	if allowedHost == "" {
+		allowedHost = "127.0.0.1"
+	}
+
+	runtimeEnv := cleanEnv(map[string]string{
+		"WALLPHP_NATIVE_KEY":  req.MasterKeyHex,
+		"WALLPHP_PUBLIC_KEY":  req.PublicKeyHex,
+		"WALLPHP_SERVER_HOST": allowedHost,
+	})
+
+	rep.Executed = true
+
+	// 1. Live CLI execution via wallphp_loader
+	tCLI := time.Now()
+	cliOut, cliErr, cliCode, _ := runBounded(ctx, 12*time.Second, req.OutputDir, runtimeEnv, status.PHPBinary, "-d", "extension="+status.LoaderPath, entryAbs)
+	rep.CLIDurationMs = time.Since(tCLI).Milliseconds()
+	rep.CLIExitCode = cliCode
+	rep.CLISuccess = cliCode == 0
+	if strings.TrimSpace(cliOut) != "" {
+		rep.CLIOutput = strings.TrimSpace(cliOut)
+	} else {
+		rep.CLIOutput = strings.TrimSpace(cliErr)
+	}
+
+	// 2. Optional Live HTTP Server (php -S 127.0.0.1:<ephemeral>)
+	if req.TestHTTP {
+		rep.HTTPTested = true
+		ln, lnErr := net.Listen("tcp", "127.0.0.1:0")
+		if lnErr == nil {
+			addr := ln.Addr().String()
+			_ = ln.Close()
+
+			docRoot := req.OutputDir
+			reqPath := "/" + strings.TrimPrefix(entryRel, "/")
+			if strings.HasPrefix(entryRel, "public/") {
+				docRoot = filepath.Join(req.OutputDir, "public")
+				reqPath = "/" + strings.TrimPrefix(entryRel, "public/")
+			}
+
+			srvCtx, srvCancel := context.WithTimeout(ctx, 15*time.Second)
+			srvCmd := exec.CommandContext(srvCtx, status.PHPBinary, "-d", "extension="+status.LoaderPath, "-S", addr, "-t", docRoot)
+			srvCmd.Dir = req.OutputDir
+			srvCmd.Env = runtimeEnv
+			var srvStderr bytes.Buffer
+			srvCmd.Stderr = &srvStderr
+			if startErr := srvCmd.Start(); startErr == nil {
+				if waitForTCP(srvCtx, addr, 5*time.Second) == nil {
+					httpClient := &http.Client{Timeout: 5 * time.Second}
+					tHTTP := time.Now()
+					httpReq, reqErr := http.NewRequestWithContext(srvCtx, http.MethodGet, "http://"+addr+reqPath, nil)
+					var httpResp *http.Response
+					var httpErr error
+					if reqErr == nil {
+						if strings.TrimSpace(req.AllowedHost) != "" {
+							httpReq.Host = allowedHost
+						}
+						httpResp, httpErr = httpClient.Do(httpReq)
+					} else {
+						httpErr = reqErr
+					}
+					rep.HTTPDurationMs = time.Since(tHTTP).Milliseconds()
+					if httpErr == nil {
+						bodyBytes, _ := io.ReadAll(io.LimitReader(httpResp.Body, 128*1024))
+						_ = httpResp.Body.Close()
+						rep.HTTPStatus = httpResp.StatusCode
+						rep.HTTPOutput = strings.TrimSpace(string(bodyBytes))
+						rep.HTTPSuccess = httpResp.StatusCode >= 200 && httpResp.StatusCode < 400
+					}
+				}
+				srvCancel()
+				if srvCmd.Process != nil {
+					_ = srvCmd.Process.Kill()
+					_, _ = srvCmd.Process.Wait()
+				}
+			} else {
+				srvCancel()
+			}
+		}
+	}
+
+	// Select a real protected WPHP01 target file for isolated scratch tamper tests (never mutates OutputDir)
+	probeRel := entryRel
+	if len(req.ProtectedRelPaths) > 0 {
+		for _, p := range req.ProtectedRelPaths {
+			if filepath.ToSlash(p) == entryRel {
+				probeRel = entryRel
+				break
+			}
+		}
+		if probeBytes, err := os.ReadFile(filepath.Join(req.OutputDir, filepath.FromSlash(probeRel))); err != nil || !bytes.Contains(probeBytes, []byte("WPHP01")) {
+			probeRel = filepath.ToSlash(req.ProtectedRelPaths[0])
+		}
+	}
+	probeAbs := filepath.Join(req.OutputDir, filepath.FromSlash(probeRel))
+	probeBytes, probeErr := os.ReadFile(probeAbs)
+	if probeErr == nil && bytes.Contains(probeBytes, []byte("WPHP01")) {
+		scratchDir, mkErr := os.MkdirTemp("", "wallphp-native-verify-*")
+		if mkErr == nil {
+			defer os.RemoveAll(scratchDir)
+
+			// Check 1: Without wallphp_loader -> guard fails closed
+			noOut, noErr, noCode, _ := runBounded(ctx, 8*time.Second, req.OutputDir, cleanEnv(nil), status.PHPBinary, probeAbs)
+			noCombined := strings.TrimSpace(noOut + " " + noErr)
+			rep.SecurityChecks = append(rep.SecurityChecks, NativeSecurityCheck{
+				Name:     "no_loader_guard",
+				Passed:   noCode != 0 && strings.Contains(noCombined, "WALLPHP Native Loader"),
+				ExitCode: noCode,
+				Detail:   noCombined,
+			})
+
+			// Check 2: 1-bit ciphertext flip -> Ed25519 verify-before-decrypt rejects
+			tamperTarget := filepath.Join(scratchDir, filepath.FromSlash(probeRel))
+			_ = os.MkdirAll(filepath.Dir(tamperTarget), 0o755)
+			tampered := append([]byte(nil), probeBytes...)
+			if len(tampered) > 16 {
+				tampered[len(tampered)-8] ^= 0x55
+			}
+			_ = os.WriteFile(tamperTarget, tampered, 0o600)
+			tOut, tErr, tCode, _ := runBounded(ctx, 8*time.Second, scratchDir, runtimeEnv, status.PHPBinary, "-d", "extension="+status.LoaderPath, tamperTarget)
+			rep.SecurityChecks = append(rep.SecurityChecks, NativeSecurityCheck{
+				Name:     "tamper_ciphertext_flip",
+				Passed:   tCode != 0 && strings.Contains(tOut+tErr, "Ed25519"),
+				ExitCode: tCode,
+				Detail:   strings.TrimSpace(tOut + " " + tErr),
+			})
+
+			// Check 3: Wrong master decryption key -> AES-256-GCM rejects
+			wrongKey := req.MasterKeyHex
+			if len(wrongKey) >= 2 {
+				if strings.HasPrefix(wrongKey, "00") {
+					wrongKey = "ff" + wrongKey[2:]
+				} else {
+					wrongKey = "00" + wrongKey[2:]
+				}
+			}
+			wrongEnv := cleanEnv(map[string]string{
+				"WALLPHP_NATIVE_KEY":  wrongKey,
+				"WALLPHP_PUBLIC_KEY":  req.PublicKeyHex,
+				"WALLPHP_SERVER_HOST": allowedHost,
+			})
+			wkOut, wkErr, wkCode, _ := runBounded(ctx, 8*time.Second, req.OutputDir, wrongEnv, status.PHPBinary, "-d", "extension="+status.LoaderPath, probeAbs)
+			rep.SecurityChecks = append(rep.SecurityChecks, NativeSecurityCheck{
+				Name:     "wrong_decryption_key",
+				Passed:   wkCode != 0 && strings.Contains(wkOut+wkErr, "AES-256-GCM"),
+				ExitCode: wkCode,
+				Detail:   strings.TrimSpace(wkOut + " " + wkErr),
+			})
+
+			// Check 4: Relocated filename -> signed rel_path binding rejects
+			relocTarget := filepath.Join(scratchDir, "_wallphp_relocated_probe.php")
+			_ = os.WriteFile(relocTarget, probeBytes, 0o600)
+			rlOut, rlErr, rlCode, _ := runBounded(ctx, 8*time.Second, scratchDir, runtimeEnv, status.PHPBinary, "-d", "extension="+status.LoaderPath, relocTarget)
+			rep.SecurityChecks = append(rep.SecurityChecks, NativeSecurityCheck{
+				Name:     "relocated_file_path_binding",
+				Passed:   rlCode != 0 && strings.Contains(rlOut+rlErr, "relocated file rejected"),
+				ExitCode: rlCode,
+				Detail:   strings.TrimSpace(rlOut + " " + rlErr),
+			})
+		}
+	}
+
+	allTamperPass := len(rep.SecurityChecks) > 0
+	for _, sc := range rep.SecurityChecks {
+		if !sc.Passed {
+			allTamperPass = false
+		}
+	}
+	rep.AllPassed = rep.CLISuccess && (!rep.HTTPTested || rep.HTTPSuccess) && allTamperPass
+	return rep, nil
+}

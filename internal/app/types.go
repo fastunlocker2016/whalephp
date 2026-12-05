@@ -661,3 +661,103 @@ type LiveLaravelDemoResponse struct {
 	HonestQualityNotice         string                       `json:"honestQualityNotice"`
 	HonestProtectionBoundary    string                       `json:"honestProtectionBoundary"`
 }
+
+// AutoWorkspaceInfo describes WALLPHP's automatically managed local folders, detected PHP/native engine,
+// and persisted secret-free history so users never have to type manual paths.
+type AutoWorkspaceInfo struct {
+	HostOS                  string                   `json:"hostOs"`
+	HostArch                string                   `json:"hostArch"`
+	DataDir                 string                   `json:"dataDir"`
+	ImportsDir              string                   `json:"importsDir"`
+	EncryptedDir            string                   `json:"encryptedDir"`
+	ExportsDir              string                   `json:"exportsDir"`
+	VaultDir                string                   `json:"vaultDir"`
+	ActivePHPBinary         string                   `json:"activePhpBinary"`
+	ActivePHPVersion        string                   `json:"activePhpVersion"`
+	NativeEncoderReady      bool                     `json:"nativeEncoderReady"`
+	NativeLoaderReady       bool                     `json:"nativeLoaderReady"`
+	NativeLoaderPath        string                   `json:"nativeLoaderPath"`
+	RecommendedEngine       string                   `json:"recommendedEngine"`
+	RecommendedEngineReason string                   `json:"recommendedEngineReason"`
+	NativeDialogsAvailable  bool                     `json:"nativeDialogsAvailable"`
+	RecentBatches           []AutoEncryptHistoryItem `json:"recentBatches"`
+}
+
+// UploadedFileDTO represents a single file imported via drag-and-drop or multi-file picker.
+type UploadedFileDTO struct {
+	RelPath       string `json:"relPath"`
+	ContentBase64 string `json:"contentBase64"`
+}
+
+// AutoEncryptRequest configures 1-click automated multi-file PHP import and encryption.
+type AutoEncryptRequest struct {
+	BatchLabel         string            `json:"batchLabel,omitempty"`
+	UploadedFiles      []UploadedFileDTO `json:"uploadedFiles,omitempty"`
+	LocalPaths         []string          `json:"localPaths,omitempty"`
+	Engine             string            `json:"engine,omitempty"` // "auto" | "wallphp-native" | "sealed-envelope"
+	ProductID          string            `json:"productId,omitempty"`
+	AllowedDomain      string            `json:"allowedDomain,omitempty"`
+	ExpiresAtUnix      int64             `json:"expiresAtUnix,omitempty"`
+	StrictRuntime      *bool             `json:"strictRuntime,omitempty"`
+	AttachAIDirectives *bool             `json:"attachAiDirectives,omitempty"`
+	RunLiveTest        *bool             `json:"runLiveTest,omitempty"`
+	RunHTTPTest        *bool             `json:"runHttpTest,omitempty"`
+	LiveEntryRelPath   string            `json:"liveEntryRelPath,omitempty"`
+}
+
+// AutoEncryptHistoryItem stores a secret-free summary of a completed automated encryption batch.
+type AutoEncryptHistoryItem struct {
+	BatchID           string `json:"batchId"`
+	BatchLabel        string `json:"batchLabel"`
+	CreatedAt         string `json:"createdAt"`
+	Engine            string `json:"engine"`
+	PolicyApplied     string `json:"policyApplied"`
+	ImportedCount     int    `json:"importedCount"`
+	ProtectedCount    int    `json:"protectedCount"`
+	ImportDir         string `json:"importDir"`
+	OutputDir         string `json:"outputDir"`
+	ZipOutputPath     string `json:"zipOutputPath"`
+	ZipSHA256         string `json:"zipSha256"`
+	KeyVaultPath      string `json:"keyVaultPath"`
+	LiveTested        bool   `json:"liveTested"`
+	LivePassed        bool   `json:"livePassed"`
+	OutputParityMatch bool   `json:"outputParityMatch"`
+}
+
+// AutoEncryptResult returns full automated paths, verification proof, and deployment guidance.
+type AutoEncryptResult struct {
+	BatchID                 string                  `json:"batchId"`
+	BatchLabel              string                  `json:"batchLabel"`
+	CreatedAt               string                  `json:"createdAt"`
+	RequestedEngine         string                  `json:"requestedEngine"`
+	SelectedEngine          string                  `json:"selectedEngine"`
+	EngineSelectionReason   string                  `json:"engineSelectionReason"`
+	PolicyApplied           string                  `json:"policyApplied"`
+	ImportedCount           int                     `json:"importedCount"`
+	ImportDir               string                  `json:"importDir"`
+	OutputDir               string                  `json:"outputDir"`
+	ZipOutputPath           string                  `json:"zipOutputPath"`
+	ZipFileName             string                  `json:"zipFileName"`
+	ZipSHA256               string                  `json:"zipSha256"`
+	ZipVerified             bool                    `json:"zipVerified"`
+	KeyVaultPath            string                  `json:"keyVaultPath"`
+	DeployGuidePath         string                  `json:"deployGuidePath"`
+	RunCommandHint          string                  `json:"runCommandHint"`
+	EntryRelPath            string                  `json:"entryRelPath"`
+	PlaintextBaselineRan    bool                    `json:"plaintextBaselineRan"`
+	PlaintextBaselineOutput string                  `json:"plaintextBaselineOutput"`
+	OutputParityMatch       bool                    `json:"outputParityMatch"`
+	ZeroPlaintextVerified   bool                    `json:"zeroPlaintextVerified"`
+	EncryptedPreviewPath    string                  `json:"encryptedPreviewPath"`
+	EncryptedPreviewSnippet string                  `json:"encryptedPreviewSnippet"`
+	Execution               ProtectionExecuteResult `json:"execution"`
+}
+
+// BatchZipExportDTO returns a verified encrypted ZIP archive for 1-click UI download.
+type BatchZipExportDTO struct {
+	BatchID       string `json:"batchId"`
+	FileName      string `json:"fileName"`
+	SizeBytes     int64  `json:"sizeBytes"`
+	SHA256        string `json:"sha256"`
+	ContentBase64 string `json:"contentBase64"`
+}

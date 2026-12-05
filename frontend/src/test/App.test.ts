@@ -561,4 +561,52 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(autoSwitch).toBeDisabled();
     expect(autoSwitch).toHaveAttribute('aria-checked', 'false');
   });
+
+  it('imports multiple PHP files at once, runs 1-click automated encryption with live parity proof, and records recent encrypted batches', async () => {
+    const user = userEvent.setup();
+    mountApp('protection');
+
+    // Auto-managed workspace folders are populated dynamically
+    await screen.findByText('/home/developer/.wallphp/imports');
+    expect(screen.getByText('/home/developer/.wallphp/encrypted')).toBeInTheDocument();
+    expect(screen.getByText('/home/developer/.wallphp/exports')).toBeInTheDocument();
+    expect(screen.getByText('/home/developer/.wallphp/vault')).toBeInTheDocument();
+
+    // 1. Auto-encrypt immediately when multiple PHP files are uploaded via multi-file input
+    const multiInput = document.getElementById('input-php-files') as HTMLInputElement;
+    expect(multiInput).toBeTruthy();
+    expect(multiInput.multiple).toBe(true);
+
+    const fileA = new File(['<?php final class A { public static function val() { return 42; } }'], 'A.php', {
+      type: 'application/x-httpd-php'
+    });
+    const fileB = new File(['<?php require_once __DIR__ . "/A.php"; echo A::val();'], 'index.php', {
+      type: 'application/x-httpd-php'
+    });
+    await user.upload(multiInput, [fileA, fileB]);
+
+    // Automated result panel renders immediately with live parity proof, zero plaintext, and Download ZIP CTA
+    await screen.findByText(/Automated Encryption Completed/i);
+    expect(screen.getByText('Plaintext == Encrypted Parity PASS')).toBeInTheDocument();
+    expect(screen.getAllByText('Zero Plaintext Verified').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/Download Verified ZIP/i)).toBeInTheDocument();
+    expect(screen.getByText('Recent Automated Encrypted Batches')).toBeInTheDocument();
+
+    // 2. Disable auto-encrypt-on-import, queue multiple files, remove one, then trigger 1-click Encrypt All
+    const autoOnImportToggle = document.getElementById('opt-auto-encrypt-on-import') as HTMLInputElement;
+    await user.click(autoOnImportToggle);
+    expect(autoOnImportToggle.checked).toBe(false);
+
+    const fileC = new File(['<?php echo "C";'], 'C.php', { type: 'application/x-httpd-php' });
+    const fileD = new File(['<?php echo "D";'], 'D.php', { type: 'application/x-httpd-php' });
+    await user.upload(multiInput, [fileC, fileD]);
+
+    await screen.findByText(/Queued Files \(2\)/i);
+    await user.click(screen.getByRole('button', { name: 'Remove C.php from queue' }));
+    await screen.findByText(/Queued Files \(1\)/i);
+
+    await user.click(screen.getByRole('button', { name: /Encrypt All 1 File\(s\) \(1-Click\)/i }));
+    await screen.findByText(/Automated Encryption Completed — D\.php/i);
+    expect(screen.getByText('2 saved locally')).toBeInTheDocument();
+  });
 });

@@ -95,11 +95,11 @@ func TestPreviewServerBootstrapRPCEndpoints(t *testing.T) {
 
 	handler := newPreviewHandler(desktop, distDir)
 
-	// 1. /api/health reports 33 methods.
+	// 1. /api/health reports 38 methods.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4173/api/health", nil)
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"methods":33`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"methods":38`) {
 		t.Fatalf("unexpected health response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
@@ -111,6 +111,37 @@ func TestPreviewServerBootstrapRPCEndpoints(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"format":"WPHP01`) {
 		t.Fatalf("unexpected GetNativeEngineStatus RPC: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 1c. /api/rpc/GetAutoWorkspaceInfo returns managed workspace directories.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4173/api/rpc/GetAutoWorkspaceInfo", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"importsDir"`) || !strings.Contains(rec.Body.String(), `"vaultDir"`) {
+		t.Fatalf("unexpected GetAutoWorkspaceInfo RPC: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 1d. /api/rpc/AutoImportAndEncrypt encrypts uploaded multi-file PHP and GET /api/export/<batchId>.zip serves verified ZIP.
+	rec = httptest.NewRecorder()
+	autoBody := `{"engine":"sealed-envelope","runLiveTest":false,"uploadedFiles":[{"relPath":"a.php","contentBase64":"PD9waHAgZWNobyAnQSc7"},{"relPath":"b.php","contentBase64":"PD9waHAgZWNobyAnQic7"}]}`
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4173/api/rpc/AutoImportAndEncrypt", strings.NewReader(autoBody))
+	req.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"importedCount":2`) || !strings.Contains(rec.Body.String(), `"zipVerified":true`) {
+		t.Fatalf("unexpected AutoImportAndEncrypt RPC: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var autoResp struct {
+		BatchID string `json:"batchId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &autoResp); err != nil || autoResp.BatchID == "" {
+		t.Fatalf("parse batchId from AutoImportAndEncrypt response: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4173/api/export/"+autoResp.BatchID+".zip", nil)
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "application/zip") || rec.Body.Len() < 64 {
+		t.Fatalf("unexpected GET /api/export ZIP response: code=%d ct=%s len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
 	}
 
 	// 2. /api/rpc/GetEnvironmentStatus returns valid JSON.
