@@ -1,0 +1,41 @@
+{
+  "spec_version": "1.0",
+  "standard": "draft-car-ai-txt-wellknown-00",
+  "effective_date": "2026-12-05",
+  "contact": "mailto:security@example.com",
+  "policy_url": "https://example.com/policies/ai-protection",
+  "default_policy": {
+    "agent": "*",
+    "training": "deny",
+    "scraping": "deny",
+    "indexing": "deny",
+    "caching": "deny"
+  },
+  "rules": [
+    {
+      "agent": "*",
+      "path": "/",
+      "training": "deny",
+      "scraping": "deny",
+      "indexing": "deny",
+      "caching": "deny"
+    }
+  ],
+  "aipref": {
+    "vocab_draft": "draft-ietf-aipref-vocab-08",
+    "attach_draft": "draft-ietf-aipref-attach-05",
+    "robots_signal_draft": "draft-kelley-aipref-training-preference-signal",
+    "robots_token": "__usage_ai-training",
+    "http_headers": {
+      "Content-Usage": "train-ai=n, ai-use=n",
+      "X-Robots-Tag": "noai, noimageai, noindex"
+    }
+  },
+  "tdm_reservation": {
+    "protocol": "W3C TDM Reservation Protocol",
+    "legal_basis": "EU Directive 2019/790 Art. 4(3)",
+    "tdm-reservation": 1,
+    "well_known_path": "/.well-known/tdmrep.json"
+  },
+  "compliance_notice": "Machine-readable opt-out policy directive for compliant AI systems, crawlers, and indexing services. Not a physical access control or guarantee against non-compliant actors. Replace example.com placeholders before production deployment."
+}

@@ -1,0 +1,31 @@
+# ==============================================================================
+# WALLPHP Static AI Opt-Out Declaration — /.well-known/ai.txt
+# ==============================================================================
+# Specification: draft-car-ai-txt-wellknown-00
+# Reference: docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md
+#
+# Deployment instructions:
+#   1. Serve this file at https://<your-domain>/.well-known/ai.txt
+#      with Content-Type: text/plain; charset=utf-8
+#   2. Replace the placeholder Contact and Policy-URL values with your
+#      organization's verified domain and contact address before deployment.
+#   3. Pair with /.well-known/ai.json, /.well-known/tdmrep.json, /robots.txt,
+#      and HTTP headers:
+#        Content-Usage: train-ai=n, ai-use=n
+#        X-Robots-Tag: noai, noimageai, noindex
+#
+# Compliance notice:
+#   This file declares machine-readable usage restrictions for compliant AI
+#   systems. It is not a cryptographic control or substitute for authentication.
+# ==============================================================================
+
+Spec-Version: 1.0
+Effective-Date: 2026-12-05
+Contact: mailto:security@example.com
+Policy-URL: https://example.com/policies/ai-protection
+
+Agent: *
+Training: deny
+Scraping: deny
+Indexing: deny
+Caching: deny

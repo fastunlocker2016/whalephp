@@ -1,0 +1,98 @@
+# ==============================================================================
+# WALLPHP Static AI Opt-Out Policy Template — robots.txt
+# ==============================================================================
+# Reference: docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md
+#
+# Companion HTTP response headers (configure at web server / reverse proxy / API):
+#   Content-Usage: train-ai=n, ai-use=n
+#     (IETF AIPREF: draft-ietf-aipref-vocab-08 / draft-ietf-aipref-attach-05)
+#   X-Robots-Tag: noai, noimageai, noindex
+#   tdm-reservation: 1
+#     (W3C TDM Reservation Protocol — EU Directive 2019/790 Art. 4(3))
+#
+# Companion well-known declarations:
+#   /.well-known/ai.txt
+#   /.well-known/ai.json
+#   /.well-known/tdmrep.json
+#
+# IMPORTANT COMPLIANCE NOTICE:
+# robots.txt is a voluntary/legal compliance directive obeyed by compliant
+# crawlers and AI providers. It is NOT an access control mechanism and does not
+# physically prevent unauthorized scrapers or privileged host actors from
+# reading publicly reachable files. Protect private artifacts with server-side
+# authentication and deny-by-default web server rules.
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Unified IETF AIPREF AI-Training Opt-Out Signal (Oct 30, 2026)
+# Spec: draft-kelley-aipref-training-preference-signal
+# Honored by compliant systems including OpenAI, Google, Microsoft, Anthropic.
+# ------------------------------------------------------------------------------
+User-agent: __usage_ai-training
+Disallow: /
+
+# ------------------------------------------------------------------------------
+# Explicit Disallow Rules for Named AI Crawlers, Scrapers & Assistant Agents
+# ------------------------------------------------------------------------------
+User-agent: GPTBot
+Disallow: /
+
+User-agent: OAI-SearchBot
+Disallow: /
+
+User-agent: ChatGPT-User
+Disallow: /
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: Claude-Web
+Disallow: /
+
+User-agent: anthropic-ai
+Disallow: /
+
+User-agent: Google-Extended
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: PerplexityBot
+Disallow: /
+
+User-agent: Applebot-Extended
+Disallow: /
+
+User-agent: Meta-ExternalAgent
+Disallow: /
+
+User-agent: Amazonbot
+Disallow: /
+
+User-agent: Diffbot
+Disallow: /
+
+User-agent: cohere-ai
+Disallow: /
+
+# ------------------------------------------------------------------------------
+# Default Crawler Guardrails for Sensitive Deployment Paths
+# For private APIs or non-public portals, replace the rules below with:
+#   User-agent: *
+#   Disallow: /
+# ------------------------------------------------------------------------------
+User-agent: *
+Disallow: /api/
+Disallow: /build/
+Disallow: /dist/
+Disallow: /licenses/
+Disallow: /manifests/
+Disallow: /protected/
+Disallow: /storage/
+Disallow: /vendor/
+Disallow: /.env
+Disallow: /.git/
