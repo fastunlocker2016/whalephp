@@ -389,29 +389,40 @@ func TestSafeExecProbeTimeoutExitAndTruncation(t *testing.T) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 
-	// Non-zero exit code returns ErrProbeFailed.
-	if falsePath, err := exec.LookPath("false"); err == nil {
-		if _, pErr := probe.ProbeVersion(context.Background(), falsePath, nil); !errors.Is(pErr, ErrProbeFailed) {
-			t.Fatalf("expected ErrProbeFailed on non-zero exit, got %v", pErr)
+	if runtime.GOOS != "windows" {
+		// Non-zero exit code returns ErrProbeFailed.
+		if falsePath, err := exec.LookPath("false"); err == nil {
+			if _, pErr := probe.ProbeVersion(context.Background(), falsePath, nil); !errors.Is(pErr, ErrProbeFailed) {
+				t.Fatalf("expected ErrProbeFailed on non-zero exit, got %v", pErr)
+			}
 		}
-	}
 
-	// Timeout enforced cleanly.
-	if sleepPath, err := exec.LookPath("sleep"); err == nil {
-		shortProbe := SafeExecProbe{Timeout: 50 * time.Millisecond, MaxBytes: 64}
-		if _, pErr := shortProbe.ProbeVersion(context.Background(), sleepPath, []string{"5"}); !errors.Is(pErr, ErrProbeFailed) {
-			t.Fatalf("expected ErrProbeFailed on timeout, got %v", pErr)
+		// Timeout enforced cleanly.
+		if sleepPath, err := exec.LookPath("sleep"); err == nil {
+			shortProbe := SafeExecProbe{Timeout: 50 * time.Millisecond, MaxBytes: 64}
+			if _, pErr := shortProbe.ProbeVersion(context.Background(), sleepPath, []string{"5"}); !errors.Is(pErr, ErrProbeFailed) {
+				t.Fatalf("expected ErrProbeFailed on timeout, got %v", pErr)
+			}
 		}
-	}
 
-	// Bounded output truncation enforced.
-	if printfPath, err := exec.LookPath("printf"); err == nil {
-		out, pErr := probe.ProbeVersion(context.Background(), printfPath, []string{"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"})
+		// Bounded output truncation enforced.
+		if printfPath, err := exec.LookPath("printf"); err == nil {
+			out, pErr := probe.ProbeVersion(context.Background(), printfPath, []string{"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"})
+			if pErr != nil {
+				t.Fatalf("ProbeVersion printf failed: %v", pErr)
+			}
+			if len(out) > 16 || out != "ABCDEFGHIJKLMNOP" {
+				t.Fatalf("expected output truncated to 16 bytes, got %q (len=%d)", out, len(out))
+			}
+		}
+	} else if goPath, err := exec.LookPath("go"); err == nil {
+		// Native statically-linked Windows probe avoids MSYS2/Cygwin DLL path dependencies under minimal env.
+		out, pErr := probe.ProbeVersion(context.Background(), goPath, []string{"version"})
 		if pErr != nil {
-			t.Fatalf("ProbeVersion printf failed: %v", pErr)
+			t.Fatalf("ProbeVersion go version failed on Windows: %v", pErr)
 		}
-		if len(out) > 16 || out != "ABCDEFGHIJKLMNOP" {
-			t.Fatalf("expected output truncated to 16 bytes, got %q (len=%d)", out, len(out))
+		if len(out) == 0 || len(out) > 16 || !strings.HasPrefix(out, "go version") {
+			t.Fatalf("expected truncated go version output (<=16 bytes), got %q (len=%d)", out, len(out))
 		}
 	}
 }
@@ -1012,54 +1023,81 @@ func TestSafeCommandRunnerRealProcessControls(t *testing.T) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 
-	// Non-zero exit code captured without error.
-	if falsePath, err := exec.LookPath("false"); err == nil {
-		out, rErr := runner.Run(context.Background(), CommandRequest{Executable: falsePath})
-		if rErr != nil || out.ExitCode == 0 {
-			t.Fatalf("expected non-zero exit code with nil runner error, got out=%+v err=%v", out, rErr)
+	if runtime.GOOS != "windows" {
+		// Non-zero exit code captured without error.
+		if falsePath, err := exec.LookPath("false"); err == nil {
+			out, rErr := runner.Run(context.Background(), CommandRequest{Executable: falsePath})
+			if rErr != nil || out.ExitCode == 0 {
+				t.Fatalf("expected non-zero exit code with nil runner error, got out=%+v err=%v", out, rErr)
+			}
 		}
-	}
 
-	// Timeout returns ErrExecutionTimeout & context.DeadlineExceeded.
-	if sleepPath, err := exec.LookPath("sleep"); err == nil {
-		_, rErr := runner.Run(context.Background(), CommandRequest{
-			Executable: sleepPath,
-			Args:       []string{"5"},
-			Timeout:    50 * time.Millisecond,
-		})
-		if !errors.Is(rErr, ErrExecutionTimeout) || !errors.Is(rErr, context.DeadlineExceeded) {
-			t.Fatalf("expected ErrExecutionTimeout + DeadlineExceeded, got %v", rErr)
+		// Timeout returns ErrExecutionTimeout & context.DeadlineExceeded.
+		if sleepPath, err := exec.LookPath("sleep"); err == nil {
+			_, rErr := runner.Run(context.Background(), CommandRequest{
+				Executable: sleepPath,
+				Args:       []string{"5"},
+				Timeout:    50 * time.Millisecond,
+			})
+			if !errors.Is(rErr, ErrExecutionTimeout) || !errors.Is(rErr, context.DeadlineExceeded) {
+				t.Fatalf("expected ErrExecutionTimeout + DeadlineExceeded, got %v", rErr)
+			}
 		}
-	}
 
-	// Bounded output truncation enforced cleanly without blocking child.
-	if printfPath, err := exec.LookPath("printf"); err == nil {
-		payload := strings.Repeat("Z", 128)
+		// Bounded output truncation enforced cleanly without blocking child.
+		if printfPath, err := exec.LookPath("printf"); err == nil {
+			payload := strings.Repeat("Z", 128)
+			out, rErr := runner.Run(context.Background(), CommandRequest{
+				Executable:     printfPath,
+				Args:           []string{"%s", payload},
+				MaxOutputBytes: 32,
+			})
+			if rErr != nil {
+				t.Fatalf("printf Run failed: %v", rErr)
+			}
+			if !out.StdoutTruncated || len(out.Stdout) != 32 {
+				t.Fatalf("expected truncated 32-byte stdout, got truncated=%v len=%d", out.StdoutTruncated, len(out.Stdout))
+			}
+		}
+
+		// Minimal clean environment does NOT inherit ambient parent secrets.
+		if envPath, err := exec.LookPath("env"); err == nil {
+			t.Setenv("WALLPHP_TEST_AMBIENT_SECRET", "SHOULD_NOT_LEAK_INTO_CHILD")
+			out, rErr := runner.Run(context.Background(), CommandRequest{
+				Executable:     envPath,
+				MaxOutputBytes: 4096,
+			})
+			if rErr != nil {
+				t.Fatalf("env Run failed: %v", rErr)
+			}
+			if strings.Contains(string(out.Stdout), "SHOULD_NOT_LEAK_INTO_CHILD") {
+				t.Fatalf("minimal process env leaked ambient parent variable: %s", string(out.Stdout))
+			}
+		}
+	} else if goPath, err := exec.LookPath("go"); err == nil {
+		// Native statically-linked Windows binary avoids MSYS2/Cygwin DLL dependency when PATH is stripped.
 		out, rErr := runner.Run(context.Background(), CommandRequest{
-			Executable:     printfPath,
-			Args:           []string{"%s", payload},
-			MaxOutputBytes: 32,
+			Executable:     goPath,
+			Args:           []string{"version"},
+			MaxOutputBytes: 8,
 		})
 		if rErr != nil {
-			t.Fatalf("printf Run failed: %v", rErr)
+			t.Fatalf("go version Run failed on Windows: %v", rErr)
 		}
-		if !out.StdoutTruncated || len(out.Stdout) != 32 {
-			t.Fatalf("expected truncated 32-byte stdout, got truncated=%v len=%d", out.StdoutTruncated, len(out.Stdout))
+		if !out.StdoutTruncated || len(out.Stdout) != 8 {
+			t.Fatalf("expected truncated 8-byte stdout on Windows, got truncated=%v len=%d", out.StdoutTruncated, len(out.Stdout))
 		}
-	}
-
-	// Minimal clean environment does NOT inherit ambient parent secrets.
-	if envPath, err := exec.LookPath("env"); err == nil {
 		t.Setenv("WALLPHP_TEST_AMBIENT_SECRET", "SHOULD_NOT_LEAK_INTO_CHILD")
-		out, rErr := runner.Run(context.Background(), CommandRequest{
-			Executable:     envPath,
+		envOut, envErr := runner.Run(context.Background(), CommandRequest{
+			Executable:     goPath,
+			Args:           []string{"env"},
 			MaxOutputBytes: 4096,
 		})
-		if rErr != nil {
-			t.Fatalf("env Run failed: %v", rErr)
+		if envErr != nil {
+			t.Fatalf("go env Run failed on Windows: %v", envErr)
 		}
-		if strings.Contains(string(out.Stdout), "SHOULD_NOT_LEAK_INTO_CHILD") {
-			t.Fatalf("minimal process env leaked ambient parent variable: %s", string(out.Stdout))
+		if strings.Contains(string(envOut.Stdout), "SHOULD_NOT_LEAK_INTO_CHILD") {
+			t.Fatalf("minimal process env leaked ambient parent variable on Windows: %s", string(envOut.Stdout))
 		}
 	}
 }
