@@ -19,6 +19,7 @@ import (
 
 	"github.com/fastunlocker2016/whalephp/internal/aipolicy"
 	"github.com/fastunlocker2016/whalephp/internal/billing"
+	"github.com/fastunlocker2016/whalephp/internal/bootstrap"
 	"github.com/fastunlocker2016/whalephp/internal/clock"
 	"github.com/fastunlocker2016/whalephp/internal/config"
 	"github.com/fastunlocker2016/whalephp/internal/jobs"
@@ -54,12 +55,14 @@ type projectScanStats struct {
 type Option func(*desktopOptions)
 
 type desktopOptions struct {
-	clk          clock.Clock
-	ids          clock.IDGenerator
-	keyRing      *licensing.KeyRing
-	phpInspector *runtimephp.Inspector
-	phpcube      vendoradapter.Adapter
-	ioncube      vendoradapter.Adapter
+	clk                  clock.Clock
+	ids                  clock.IDGenerator
+	keyRing              *licensing.KeyRing
+	phpInspector         *runtimephp.Inspector
+	phpcube              vendoradapter.Adapter
+	ioncube              vendoradapter.Adapter
+	bootstrapMgr         *bootstrap.Manager
+	startupAutoBootstrap bool
 }
 
 // WithClock injects a deterministic Clock.
@@ -130,21 +133,24 @@ type DesktopApp struct {
 	ioncube      vendoradapter.Adapter
 	keyRing      *licensing.KeyRing
 	billingReg   *billing.Registry
+	bootstrapMgr *bootstrap.Manager
 
-	mu               sync.RWMutex
-	ctx              context.Context
-	closed           bool
-	consent          ConsentPreferences
-	lastRuntime      *PHPRuntimeResponse
-	lastFingerprint  *runtimephp.RuntimeFingerprint
-	jobReports       map[string]*InspectionReport
-	projectStats     map[string]projectScanStats
-	skillPackStates  map[string]bool
-	loadedSkillPacks []skills.LoadedSkillPack
-	verifiedLicense  *licensing.Entitlement
-	deviceHashPrefix string
-	ephemeralKeys    map[string]ephemeralBuildKey
-	ephemeralOrder   []string
+	mu                   sync.RWMutex
+	ctx                  context.Context
+	closed               bool
+	startupAutoBootstrap bool
+	bootstrapCancel      context.CancelFunc
+	consent              ConsentPreferences
+	lastRuntime          *PHPRuntimeResponse
+	lastFingerprint      *runtimephp.RuntimeFingerprint
+	jobReports           map[string]*InspectionReport
+	projectStats         map[string]projectScanStats
+	skillPackStates      map[string]bool
+	loadedSkillPacks     []skills.LoadedSkillPack
+	verifiedLicense      *licensing.Entitlement
+	deviceHashPrefix     string
+	ephemeralKeys        map[string]ephemeralBuildKey
+	ephemeralOrder       []string
 }
 
 // NewDesktopApp initializes WALLPHP's local-first desktop core with SQLite storage and all core services.
@@ -219,35 +225,47 @@ func NewDesktopAppWithOptions(cfg config.DesktopConfig, repoRoot string, opts ..
 	devHash := licensing.HashDeviceID(host+"|"+runtime.GOOS+"|"+runtime.GOARCH, "wallphp-local-desktop-v1")
 	devPrefix := "sha256:" + devHash[:12] + "..."
 
+	if dOpts.bootstrapMgr == nil {
+		dOpts.bootstrapMgr = bootstrap.NewManager(bootstrap.Options{
+			ToolchainsDir: filepath.Join(cfg.DataDir, "toolchains"),
+			Clock:         dOpts.clk,
+		})
+	}
+
 	app := &DesktopApp{
-		cfg:              cfg,
-		repoRoot:         resolvedRepoRoot,
-		clk:              dOpts.clk,
-		ids:              dOpts.ids,
-		db:               db,
-		projects:         project.NewService(db.Projects(), dOpts.clk, dOpts.ids),
-		scanner:          scanner.New(dOpts.clk),
-		phpInspector:     dOpts.phpInspector,
-		jobs:             jobs.NewManager(db.Jobs(), dOpts.clk, dOpts.ids),
-		reports:          report.NewWriter(),
-		egressGuard:      aipolicy.NewDefaultEgressGuard(),
-		plugins:          plugins.NewRegistry(trustedPluginKeys),
-		phpcube:          dOpts.phpcube,
-		ioncube:          dOpts.ioncube,
-		keyRing:          dOpts.keyRing,
-		billingReg:       billing.NewRegistry(),
-		ctx:              initCtx,
-		consent:          defaultConsentPreferences(cfg),
-		jobReports:       make(map[string]*InspectionReport),
-		projectStats:     make(map[string]projectScanStats),
-		skillPackStates:  make(map[string]bool),
-		deviceHashPrefix: devPrefix,
-		ephemeralKeys:    make(map[string]ephemeralBuildKey),
+		cfg:                  cfg,
+		repoRoot:             resolvedRepoRoot,
+		clk:                  dOpts.clk,
+		ids:                  dOpts.ids,
+		db:                   db,
+		projects:             project.NewService(db.Projects(), dOpts.clk, dOpts.ids),
+		scanner:              scanner.New(dOpts.clk),
+		phpInspector:         dOpts.phpInspector,
+		jobs:                 jobs.NewManager(db.Jobs(), dOpts.clk, dOpts.ids),
+		reports:              report.NewWriter(),
+		egressGuard:          aipolicy.NewDefaultEgressGuard(),
+		plugins:              plugins.NewRegistry(trustedPluginKeys),
+		phpcube:              dOpts.phpcube,
+		ioncube:              dOpts.ioncube,
+		keyRing:              dOpts.keyRing,
+		billingReg:           billing.NewRegistry(),
+		bootstrapMgr:         dOpts.bootstrapMgr,
+		ctx:                  initCtx,
+		startupAutoBootstrap: dOpts.startupAutoBootstrap,
+		consent:              defaultConsentPreferences(cfg),
+		jobReports:           make(map[string]*InspectionReport),
+		projectStats:         make(map[string]projectScanStats),
+		skillPackStates:      make(map[string]bool),
+		deviceHashPrefix:     devPrefix,
+		ephemeralKeys:        make(map[string]ephemeralBuildKey),
 	}
 
 	app.loadPersistedPreferences(initCtx)
 	app.refreshSkillPacksLocked()
 	app.loadPersistedPluginStates(initCtx)
+	if activePHP := app.bootstrapMgr.ResolveActivePHPPath(initCtx); activePHP != "" {
+		app.syncManagedPHPPath(activePHP)
+	}
 
 	return app, nil
 }
@@ -255,10 +273,16 @@ func NewDesktopAppWithOptions(cfg config.DesktopConfig, repoRoot string, opts ..
 // Startup is invoked by Wails v2 when the desktop application starts.
 func (a *DesktopApp) Startup(ctx context.Context) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if ctx != nil {
 		a.ctx = ctx
 	}
+	effectiveCtx := a.ctx
+	a.mu.Unlock()
+
+	if effectiveCtx == nil {
+		effectiveCtx = context.Background()
+	}
+	a.maybeStartAutoBootstrap(effectiveCtx)
 }
 
 // Shutdown is invoked by Wails v2 when the desktop application terminates.
@@ -269,6 +293,8 @@ func (a *DesktopApp) Shutdown(_ context.Context) {
 		return
 	}
 	a.closed = true
+	cancelBoot := a.bootstrapCancel
+	a.bootstrapCancel = nil
 	for k, entry := range a.ephemeralKeys {
 		clear(entry.aesKey)
 		delete(a.ephemeralKeys, k)
@@ -277,6 +303,9 @@ func (a *DesktopApp) Shutdown(_ context.Context) {
 	db := a.db
 	a.mu.Unlock()
 
+	if cancelBoot != nil {
+		cancelBoot()
+	}
 	if db != nil {
 		_ = db.Close()
 	}
@@ -340,8 +369,12 @@ func (a *DesktopApp) GetOverview() (OverviewResponse, error) {
 		licenseStatus = "Active"
 	}
 
-	warnings := []WorkspaceWarning{
-		{
+	warnings := make([]WorkspaceWarning, 0, 3)
+	if envWarn := a.buildEnvironmentWarning(a.baseContext()); envWarn != nil {
+		warnings = append(warnings, *envWarn)
+	}
+	warnings = append(warnings,
+		WorkspaceWarning{
 			ID:          "warn-web-sapi-unknown",
 			Severity:    "warning",
 			Title:       "Web/FPM SAPI: Unknown / not inspected",
@@ -349,7 +382,7 @@ func (a *DesktopApp) GetOverview() (OverviewResponse, error) {
 			ActionLabel: "Open Runtime & Engines",
 			TargetView:  "runtime",
 		},
-		{
+		WorkspaceWarning{
 			ID:          "warn-vendor-not-detected",
 			Severity:    "info",
 			Title:       "Licensed vendor encoders in read-only preflight mode",
@@ -357,7 +390,7 @@ func (a *DesktopApp) GetOverview() (OverviewResponse, error) {
 			ActionLabel: "Review Vendor Preflight",
 			TargetView:  "runtime",
 		},
-	}
+	)
 
 	recentProjects := projects
 	if len(recentProjects) > 5 {
@@ -1369,6 +1402,7 @@ func (a *DesktopApp) UpdateConsentPreferences(prefs ConsentPreferences) (Consent
 
 	if prefs.OfflineMode {
 		prefs.OptionalLicenseSync = false
+		prefs.AutoBootstrapOnStartup = false
 	}
 
 	if prefs.MaxScanFiles <= 0 || prefs.MaxScanFiles > 500000 {
@@ -1506,6 +1540,7 @@ func (a *DesktopApp) loadPersistedPreferences(ctx context.Context) {
 	loaded.TelemetryEnabled = false
 	if loaded.OfflineMode {
 		loaded.OptionalLicenseSync = false
+		loaded.AutoBootstrapOnStartup = false
 	}
 	if loaded.MaxScanFiles <= 0 {
 		loaded.MaxScanFiles = a.cfg.DefaultScanLimits.MaxFiles

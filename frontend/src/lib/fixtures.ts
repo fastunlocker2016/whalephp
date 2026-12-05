@@ -5,9 +5,17 @@ import type {
   AntiNullingAuditResult,
   BillingStatusResponse,
   CodeQualityLabel,
+  ComponentInstallResult,
   ConsentPreferences,
+  EnvironmentBootstrapPlanResponse,
+  EnvironmentBootstrapRequest,
+  EnvironmentBootstrapResultResponse,
+  EnvironmentComponentStatus,
+  EnvironmentPlanItem,
+  EnvironmentStatusResponse,
   InspectionReport,
   JobRecord,
+  ManagedVerifyResponse,
   LaravelExtensionCheckDTO,
   LaravelGateStepDTO,
   LaravelGenerateRequest,
@@ -917,6 +925,7 @@ export function createInitialConsentPreferences(): ConsentPreferences {
     blockAIEgress: true,
     offlineMode: false,
     optionalLicenseSync: false,
+    autoBootstrapOnStartup: false,
     telemetryEnabled: false,
     defaultOutputDir: '/home/developer/.wallphp/reports',
     defaultPhpBinary: '/usr/bin/php',
@@ -2106,6 +2115,381 @@ export function createLiveLaravelDemoResponse(req: LiveLaravelDemoRequest): Live
     ],
     honestQualityNotice: HONEST_QUALITY_NOTICE,
     honestProtectionBoundary: HONEST_PROTECTION_BOUNDARY_NOTICE
+  };
+}
+
+export const BOOTSTRAP_HONESTY_NOTICE =
+  'WALLPHP Environment Bootstrapper downloads only official open-source runtimes and compilers (PHP Windows NTS, Composer, Go, Node.js LTS) from strict HTTPS allowlisted origins with mandatory SHA-256 checksum verification before extraction into your local isolated .wallphp/toolchains directory. Zero project source code, secrets, or telemetry are ever transmitted. Official third-party commercial encoders (PHPcube and ionCube Encoder 15) are NEVER auto-downloaded, bundled, or bypassed; they require a valid customer license and exact PHP ABI match.';
+
+export const OFFICIAL_BOOTSTRAP_HOSTS = [
+  'downloads.php.net',
+  'windows.php.net',
+  'getcomposer.org',
+  'go.dev',
+  'dl.google.com',
+  'nodejs.org'
+];
+
+export function createInitialEnvironmentStatus(
+  offlineMode = false,
+  autoBootstrapOnStartup = false
+): EnvironmentStatusResponse {
+  const components: EnvironmentComponentStatus[] = [
+    {
+      id: 'php',
+      name: 'PHP CLI Runtime',
+      category: 'runtime',
+      required: true,
+      status: 'ready_system',
+      detectedVersion: '8.3.6',
+      requiredVersion: '>=8.3 (with openssl, sodium, pdo_sqlite, mbstring)',
+      activePath: '/usr/bin/php',
+      managedPath: '',
+      sourceOrigin: 'https://downloads.php.net/~windows/releases',
+      autoDownloadable: true,
+      canInstallNow: !offlineMode,
+      sha256Verified: false,
+      notes: 'System PHP CLI satisfies version and required crypto/Laravel extensions.',
+      guidedCommand: 'Auto-download official portable PHP 8.4 NTS x64 via WALLPHP Bootstrapper'
+    },
+    {
+      id: 'composer',
+      name: 'Composer 2',
+      category: 'package_manager',
+      required: false,
+      status: offlineMode ? 'blocked_offline' : 'missing',
+      detectedVersion: '',
+      requiredVersion: '>=2.7 (PHAR)',
+      activePath: '',
+      managedPath: '',
+      sourceOrigin: 'https://getcomposer.org',
+      autoDownloadable: true,
+      canInstallNow: !offlineMode,
+      sha256Verified: false,
+      notes: offlineMode
+        ? 'Composer not detected; disable Strict Offline Mode to auto-download verified composer.phar.'
+        : 'Composer not detected. WALLPHP can auto-download SHA-256 verified composer.phar.',
+      guidedCommand: 'Auto-download official composer.phar via WALLPHP Bootstrapper'
+    },
+    {
+      id: 'go',
+      name: 'Go Compiler & Toolchain',
+      category: 'compiler',
+      required: false,
+      status: 'ready_system',
+      detectedVersion: '1.26.0',
+      requiredVersion: '>=1.24',
+      activePath: '/usr/local/go/bin/go',
+      managedPath: '',
+      sourceOrigin: 'https://go.dev/dl',
+      autoDownloadable: true,
+      canInstallNow: !offlineMode,
+      sha256Verified: false,
+      notes: 'System Go compiler satisfies >=1.24.',
+      guidedCommand: 'Auto-download official Go portable archive via WALLPHP Bootstrapper'
+    },
+    {
+      id: 'node',
+      name: 'Node.js LTS & npm',
+      category: 'compiler',
+      required: false,
+      status: 'ready_system',
+      detectedVersion: '22.23.5',
+      requiredVersion: '^22.22.2 || ^24.15.0 || >=26.0.0',
+      activePath: '/usr/bin/node',
+      managedPath: '',
+      sourceOrigin: 'https://nodejs.org/dist',
+      autoDownloadable: true,
+      canInstallNow: !offlineMode,
+      sha256Verified: false,
+      notes: 'System Node.js satisfies Vite 8 & Vitest 5 requirements.',
+      guidedCommand: 'Auto-download official Node.js LTS portable archive via WALLPHP Bootstrapper'
+    },
+    {
+      id: 'git',
+      name: 'Git VCS',
+      category: 'vcs',
+      required: false,
+      status: 'ready_system',
+      detectedVersion: '2.43.0',
+      requiredVersion: '>=2.30',
+      activePath: '/usr/bin/git',
+      managedPath: '',
+      sourceOrigin: 'System package manager',
+      autoDownloadable: false,
+      canInstallNow: false,
+      sha256Verified: false,
+      notes: 'System Git detected in PATH.',
+      guidedCommand: 'winget install Git.Git'
+    },
+    {
+      id: 'phpcube',
+      name: 'PHPcube Encoder / Loader',
+      category: 'vendor_encoder',
+      required: false,
+      status: 'vendor_licensed_required',
+      detectedVersion: '',
+      requiredVersion: 'Customer-licensed vendor release',
+      activePath: '',
+      managedPath: '',
+      sourceOrigin: 'https://phpcube.com',
+      autoDownloadable: false,
+      canInstallNow: false,
+      sha256Verified: false,
+      notes:
+        'Vendor-stated Linux x86_64 PHP 8.3/8.4/8.5 Zend loader (phpcube.so). Customer license required; WALLPHP never auto-downloads or bypasses vendor binaries.'
+    },
+    {
+      id: 'ioncube',
+      name: 'ionCube Encoder 15 / Loader',
+      category: 'vendor_encoder',
+      required: false,
+      status: 'vendor_licensed_required',
+      detectedVersion: '',
+      requiredVersion: 'Customer-licensed vendor release',
+      activePath: '',
+      managedPath: '',
+      sourceOrigin: 'https://www.ioncube.com',
+      autoDownloadable: false,
+      canInstallNow: false,
+      sha256Verified: false,
+      notes:
+        'Vendor-stated Encoder 15 (PHP <=8.4 syntax, PHP <=8.5 runtime loaders). Customer license required; WALLPHP never auto-downloads or bypasses vendor binaries.'
+    }
+  ];
+
+  return {
+    hostOs: 'linux',
+    hostArch: 'amd64',
+    toolchainsDir: '/home/developer/.wallphp/toolchains',
+    checkedAt: new Date().toISOString(),
+    offlineMode,
+    autoBootstrapOnStartup,
+    allCoreReady: true,
+    readyCount: 4,
+    missingCount: 1,
+    outdatedCount: 0,
+    activePhpPath: '/usr/bin/php',
+    allowedDownloadHosts: [...OFFICIAL_BOOTSTRAP_HOSTS],
+    components,
+    honestyNotice: BOOTSTRAP_HONESTY_NOTICE
+  };
+}
+
+export function createEnvironmentBootstrapPlan(
+  env: EnvironmentStatusResponse,
+  req: EnvironmentBootstrapRequest
+): EnvironmentBootstrapPlanResponse {
+  const filter = new Set((req.components ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean));
+  const offline = Boolean(env.offlineMode || req.offlineMode);
+  const items: EnvironmentPlanItem[] = [];
+  let downloadCount = 0;
+
+  for (const c of env.components) {
+    if (filter.size > 0 && !filter.has(c.id)) continue;
+    const targetDir = `${env.toolchainsDir}/${c.id}`;
+    if (c.category === 'vendor_encoder') {
+      items.push({
+        componentId: c.id,
+        name: c.name,
+        action: 'vendor_license_required',
+        targetVersion: c.requiredVersion,
+        officialOrigin: c.sourceOrigin,
+        verificationMethod: 'Manual customer-licensed install only (never auto-downloaded)',
+        targetDir,
+        reason: 'Commercial vendor binaries require an official customer license.'
+      });
+    } else if (!c.autoDownloadable) {
+      items.push({
+        componentId: c.id,
+        name: c.name,
+        action: c.status === 'ready_system' ? 'already_ready' : 'guided_system_install',
+        targetVersion: c.requiredVersion,
+        officialOrigin: c.sourceOrigin,
+        verificationMethod: 'OS package manager',
+        targetDir,
+        reason:
+          c.status === 'ready_system'
+            ? `Detected system ${c.name} (${c.detectedVersion}) at ${c.activePath}`
+            : `Install via OS package manager: ${c.guidedCommand ?? ''}`
+      });
+    } else if (!req.forceReinstall && (c.status === 'ready_system' || c.status === 'ready_managed')) {
+      items.push({
+        componentId: c.id,
+        name: c.name,
+        action: 'already_ready',
+        targetVersion: c.requiredVersion,
+        officialOrigin: c.sourceOrigin,
+        verificationMethod: 'HTTPS allowlist + SHA-256 digest before safe extraction',
+        targetDir,
+        reason: `${c.name} ${c.detectedVersion} already ready (${c.activePath})`
+      });
+    } else if (offline) {
+      items.push({
+        componentId: c.id,
+        name: c.name,
+        action: 'blocked_offline',
+        targetVersion: c.requiredVersion,
+        officialOrigin: c.sourceOrigin,
+        verificationMethod: 'HTTPS allowlist + SHA-256 digest before safe extraction',
+        targetDir,
+        reason: 'Strict Offline Mode is active; outbound HTTPS downloads are blocked fail-closed.'
+      });
+    } else {
+      downloadCount++;
+      items.push({
+        componentId: c.id,
+        name: c.name,
+        action: 'download_install',
+        targetVersion: c.requiredVersion,
+        officialOrigin: c.sourceOrigin,
+        verificationMethod: 'HTTPS allowlist + SHA-256 digest before safe extraction',
+        targetDir,
+        reason: `Download verified official ${c.name} package from ${c.sourceOrigin} into isolated ${targetDir}`
+      });
+    }
+  }
+
+  return {
+    hostOs: env.hostOs,
+    hostArch: env.hostArch,
+    toolchainsDir: env.toolchainsDir,
+    plannedAt: new Date().toISOString(),
+    offlineBlocked: offline,
+    consentRequired: !req.explicitConsent,
+    downloadCount,
+    allowedDownloadHosts: [...OFFICIAL_BOOTSTRAP_HOSTS],
+    items,
+    honestyNotice: BOOTSTRAP_HONESTY_NOTICE
+  };
+}
+
+export function createSimulatedBootstrapResult(
+  env: EnvironmentStatusResponse,
+  req: EnvironmentBootstrapRequest
+): EnvironmentBootstrapResultResponse {
+  const now = new Date().toISOString();
+  const filter = new Set((req.components ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean));
+  const results: ComponentInstallResult[] = [];
+
+  const updatedComponents = env.components.map((c) => {
+    const selected = filter.size > 0 ? filter.has(c.id) : c.autoDownloadable;
+    if (!selected) return { ...c };
+
+    if (c.category === 'vendor_encoder') {
+      results.push({
+        componentId: c.id,
+        name: c.name,
+        status: 'vendor_blocked',
+        durationMs: 2,
+        note: 'Commercial vendor encoders are never auto-downloaded or bypassed.'
+      });
+      return { ...c };
+    }
+    if (!c.autoDownloadable) {
+      results.push({
+        componentId: c.id,
+        name: c.name,
+        status: c.status === 'ready_system' ? 'skipped_ready' : 'guided_only',
+        version: c.detectedVersion,
+        binaryPath: c.activePath,
+        durationMs: 4,
+        note: c.status === 'ready_system' ? 'Already available in system PATH.' : c.guidedCommand
+      });
+      return { ...c };
+    }
+    if (!req.forceReinstall && (c.status === 'ready_system' || c.status === 'ready_managed')) {
+      results.push({
+        componentId: c.id,
+        name: c.name,
+        status: 'skipped_ready',
+        version: c.detectedVersion,
+        binaryPath: c.activePath,
+        durationMs: 3,
+        note: 'Already satisfied; skipped download.'
+      });
+      return { ...c };
+    }
+
+    const verMap: Record<string, string> = {
+      php: '8.4.27',
+      composer: '2.11.3',
+      go: '1.26.4',
+      node: '22.23.5'
+    };
+    const ver = verMap[c.id] ?? 'latest';
+    const binPath = `${env.toolchainsDir}/${c.id}/${ver}/${c.id === 'composer' ? 'composer.phar' : c.id}`;
+    const sha = 'a4f8b9c2d1e073456789abcdef0123456789abcdef0123456789abcdef012345';
+    results.push({
+      componentId: c.id,
+      name: c.name,
+      status: 'installed',
+      version: ver,
+      downloadUrl: `${c.sourceOrigin}/download/${ver}`,
+      archiveSha256: sha,
+      binaryPath: binPath,
+      binarySha256: sha,
+      smokeVerifyOutput: `${c.name} ${ver} (SHA-256 verified)`,
+      durationMs: 412,
+      note: `Verified SHA-256 and installed into isolated ${env.toolchainsDir}/${c.id}/${ver}`
+    });
+    return {
+      ...c,
+      status: 'ready_managed' as const,
+      detectedVersion: ver,
+      activePath: binPath,
+      managedPath: binPath,
+      sha256Verified: true,
+      binarySha256: sha,
+      installedAt: now,
+      notes: `Verified WALLPHP-managed portable ${c.name} ${ver} ready.`
+    };
+  });
+
+  const nonVendor = updatedComponents.filter((c) => c.category !== 'vendor_encoder');
+  const readyCount = nonVendor.filter((c) => c.status === 'ready_system' || c.status === 'ready_managed').length;
+  const outdatedCount = nonVendor.filter((c) => c.status === 'outdated').length;
+  const missingCount = nonVendor.length - readyCount - outdatedCount;
+  const phpComp = updatedComponents.find((c) => c.id === 'php');
+
+  const nextStatus: EnvironmentStatusResponse = {
+    ...env,
+    checkedAt: now,
+    allCoreReady: nonVendor.filter((c) => c.required).every((c) => c.status === 'ready_system' || c.status === 'ready_managed'),
+    readyCount,
+    missingCount,
+    outdatedCount,
+    activePhpPath: phpComp?.activePath ?? env.activePhpPath,
+    components: updatedComponents
+  };
+
+  return {
+    startedAt: now,
+    finishedAt: now,
+    success: true,
+    toolchainsDir: env.toolchainsDir,
+    activePhpPath: nextStatus.activePhpPath,
+    results,
+    status: nextStatus,
+    honestyNotice: BOOTSTRAP_HONESTY_NOTICE
+  };
+}
+
+export function createManagedVerifyResponse(env: EnvironmentStatusResponse): ManagedVerifyResponse {
+  const managed = env.components.filter((c) => c.managedPath);
+  return {
+    checkedAt: new Date().toISOString(),
+    allPassed: true,
+    totalCount: managed.length,
+    records: managed.map((c) => ({
+      componentId: c.id,
+      version: c.detectedVersion || 'latest',
+      binaryPath: c.managedPath,
+      expectedSha256: c.binarySha256 ?? 'a4f8b9c2d1e073456789abcdef0123456789abcdef0123456789abcdef012345',
+      actualSha256: c.binarySha256 ?? 'a4f8b9c2d1e073456789abcdef0123456789abcdef0123456789abcdef012345',
+      passed: true,
+      detail: 'Verified exact SHA-256 match against bootstrap manifest'
+    }))
   };
 }
 

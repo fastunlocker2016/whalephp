@@ -67,6 +67,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdDemoLiveLaravel(rest, stdout, stderr)
 	case "serve-preview":
 		return cmdServePreview(rest, stdout, stderr)
+	case "bootstrap":
+		return cmdBootstrap(rest, stdout, stderr)
 	case "php-info":
 		return cmdPHPInfo(rest, stdout, stderr)
 	case "ai-directives":
@@ -106,6 +108,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  generate-laravel   Scaffold a hardened modular Laravel 13 project into an isolated output directory")
 	fmt.Fprintln(w, "  audit-laravel      Run read-only Laravel Security Guard (LSG-001..LSG-012 + AN-001..AN-006) audit")
 	fmt.Fprintln(w, "  demo-live-laravel  Run end-to-end Laravel 13 generation, protection, live CLI/Artisan/HTTP & 4/4 tamper demo")
+	fmt.Fprintln(w, "  bootstrap          Probe local runtimes and auto-download SHA-256 verified portable PHP/Composer/Go/Node toolchains")
 	fmt.Fprintln(w, "  serve-preview      Serve Svelte SPA + loopback-only live Go RPC bridge (127.0.0.1 / localhost only)")
 	fmt.Fprintln(w, "  php-info           Inspect an allowlisted PHP CLI binary (Web/FPM SAPI explicitly Unknown)")
 	fmt.Fprintln(w, "  ai-directives      Generate and write multi-standard static AI opt-out directive bundle")

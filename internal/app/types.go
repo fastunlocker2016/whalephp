@@ -343,15 +343,16 @@ type PrivacyPolicySection struct {
 
 // ConsentPreferences mirrors frontend/src/lib/types.ts ConsentPreferences.
 type ConsentPreferences struct {
-	LocalFirstOnly      bool   `json:"localFirstOnly"`
-	BlockAIEgress       bool   `json:"blockAIEgress"`
-	OfflineMode         bool   `json:"offlineMode"`
-	OptionalLicenseSync bool   `json:"optionalLicenseSync"`
-	TelemetryEnabled    bool   `json:"telemetryEnabled"`
-	DefaultOutputDir    string `json:"defaultOutputDir"`
-	DefaultPHPBinary    string `json:"defaultPhpBinary"`
-	MaxScanFiles        int    `json:"maxScanFiles"`
-	MaxScanDepth        int    `json:"maxScanDepth"`
+	LocalFirstOnly         bool   `json:"localFirstOnly"`
+	BlockAIEgress          bool   `json:"blockAIEgress"`
+	OfflineMode            bool   `json:"offlineMode"`
+	OptionalLicenseSync    bool   `json:"optionalLicenseSync"`
+	AutoBootstrapOnStartup bool   `json:"autoBootstrapOnStartup"`
+	TelemetryEnabled       bool   `json:"telemetryEnabled"`
+	DefaultOutputDir       string `json:"defaultOutputDir"`
+	DefaultPHPBinary       string `json:"defaultPhpBinary"`
+	MaxScanFiles           int    `json:"maxScanFiles"`
+	MaxScanDepth           int    `json:"maxScanDepth"`
 }
 
 // PrivacyPolicyResponse mirrors frontend/src/lib/types.ts PrivacyPolicyResponse.

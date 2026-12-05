@@ -188,6 +188,7 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
       blockAIEgress: true,
       offlineMode: true,
       optionalLicenseSync: false,
+      autoBootstrapOnStartup: true,
       telemetryEnabled: false,
       defaultOutputDir: '/tmp/out',
       defaultPhpBinary: '/usr/bin/php',
@@ -195,6 +196,7 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
       maxScanDepth: 16
     });
     expect(saved.telemetryEnabled).toBe(false);
+    expect(saved.autoBootstrapOnStartup).toBe(false);
     expect(saved.offlineMode).toBe(true);
   });
 
@@ -533,8 +535,8 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     expect(fallbackAudit.passed).toBe(true);
   });
 
-  it('routes all 26 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
-    expect(ALL_BRIDGE_METHODS).toHaveLength(26);
+  it('routes all 31 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
+    expect(ALL_BRIDGE_METHODS).toHaveLength(31);
 
     const seenMethods: string[] = [];
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -583,6 +585,7 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
       blockAIEgress: true,
       offlineMode: false,
       optionalLicenseSync: false,
+      autoBootstrapOnStartup: false,
       telemetryEnabled: false,
       defaultOutputDir: '/tmp/out',
       defaultPhpBinary: '/usr/bin/php',
@@ -631,6 +634,11 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
       layerProfile: 'enterprise',
       runHttpTest: true
     });
+    await rpc.GetEnvironmentStatus();
+    await rpc.PlanEnvironmentBootstrap({ components: ['composer'], explicitConsent: false });
+    await rpc.RunEnvironmentBootstrap({ components: ['composer'], explicitConsent: true });
+    await rpc.VerifyManagedToolchains();
+    await rpc.RemoveManagedToolchain('composer');
 
     expect(seenMethods).toEqual([...ALL_BRIDGE_METHODS]);
   });

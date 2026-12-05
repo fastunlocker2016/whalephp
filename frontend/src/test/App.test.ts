@@ -493,4 +493,63 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(screen.getByText('cross_file_aad_swap')).toBeInTheDocument();
     expect(screen.getByText('4 / 4 vectors failed closed')).toBeInTheDocument();
   });
+
+  it('previews, enforces consent on, executes, verifies, and removes Environment Auto-Bootstrapper toolchains with ConfirmModal', async () => {
+    const user = userEvent.setup();
+    mountApp('runtime');
+
+    // Environment & Compiler Auto-Bootstrapper renders with official HTTPS allowlist
+    await screen.findByRole('heading', { name: 'Environment & Compiler Auto-Bootstrapper' });
+    expect(screen.getByText('downloads.php.net')).toBeInTheDocument();
+    expect(screen.getByText('getcomposer.org')).toBeInTheDocument();
+    expect(screen.getByText('go.dev')).toBeInTheDocument();
+    expect(screen.getByText('nodejs.org')).toBeInTheDocument();
+    expect(screen.getByText('Composer 2')).toBeInTheDocument();
+
+    // 1. Dry-Run Preview
+    await user.click(screen.getByRole('button', { name: 'Preview Download Plan' }));
+    await screen.findByText('Dry-Run Bootstrap Plan');
+
+    // 2. Negative: Auto-download without explicit consent fails closed
+    await user.click(screen.getByRole('button', { name: 'Auto-Download & Install Missing' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/explicit user consent/i);
+
+    // 3. Positive: Grant explicit consent, auto-download & verify SHA-256
+    const consentCheckbox = screen.getByRole('checkbox', {
+      name: /Allow SHA-256 verified HTTPS downloads/i
+    });
+    await user.click(consentCheckbox);
+    await user.click(screen.getByRole('button', { name: 'Auto-Download & Install Missing' }));
+    await screen.findByText('Latest Bootstrap Execution');
+    expect(screen.getByText('Ready (Managed SHA-256)')).toBeInTheDocument();
+
+    // 4. Verify SHA-256 Checksums
+    await user.click(screen.getByRole('button', { name: 'Verify SHA-256 Checksums' }));
+    await screen.findByText('Managed Toolchain Integrity Verification');
+    expect(screen.getByText('1/1 SHA-256 Match')).toBeInTheDocument();
+
+    // 5. Destructive remove requires ConfirmModal confirmation
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Remove Managed Toolchain' }));
+    await screen.findByText('Missing');
+
+    // 6. Settings: Auto-bootstrap startup switch disables automatically in Strict Offline Mode
+    await user.click(screen.getByRole('button', { name: /Privacy & Settings/i }));
+    await screen.findByRole('heading', { name: 'Privacy & Settings' });
+    const autoSwitch = screen.getByRole('switch', {
+      name: 'Toggle Auto-Download Missing Portable Runtimes on Startup'
+    });
+    expect(autoSwitch).toHaveAttribute('aria-checked', 'false');
+    await user.click(autoSwitch);
+    expect(autoSwitch).toHaveAttribute('aria-checked', 'true');
+
+    const offlineSwitch = screen.getByRole('switch', {
+      name: 'Toggle Strict Air-Gapped Offline Mode'
+    });
+    await user.click(offlineSwitch);
+    expect(autoSwitch).toBeDisabled();
+    expect(autoSwitch).toHaveAttribute('aria-checked', 'false');
+  });
 });

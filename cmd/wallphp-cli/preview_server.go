@@ -159,7 +159,7 @@ func validateLoopbackAddr(rawAddr string) error {
 }
 
 // newPreviewHandler constructs the hardened HTTP handler serving GET /api/health,
-// POST /api/rpc/<MethodName> for all 26 DesktopApp methods, and static SPA assets from distDir.
+// POST /api/rpc/<MethodName> for all 31 DesktopApp methods, and static SPA assets from distDir.
 func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 	canonicalDist := distDir
 	if abs, err := filepath.Abs(distDir); err == nil {
@@ -180,7 +180,7 @@ func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 		writeRPCJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"mode":    "live-rpc",
-			"methods": 26,
+			"methods": 31,
 		})
 	})
 
@@ -413,6 +413,51 @@ func dispatchPreviewRPC(desktop *app.DesktopApp, method string, body []byte) (an
 			return nil, http.StatusBadRequest, err
 		}
 		res, err := desktop.RunLiveLaravelProtectionDemo(req)
+		return res, http.StatusBadRequest, err
+
+	case "GetEnvironmentStatus":
+		if err := validateZeroArgBody(body); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.GetEnvironmentStatus()
+		return res, http.StatusBadRequest, err
+
+	case "VerifyManagedToolchains":
+		if err := validateZeroArgBody(body); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.VerifyManagedToolchains()
+		return res, http.StatusBadRequest, err
+
+	case "PlanEnvironmentBootstrap":
+		var req app.EnvironmentBootstrapRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.PlanEnvironmentBootstrap(req)
+		return res, http.StatusBadRequest, err
+
+	case "RunEnvironmentBootstrap":
+		var req app.EnvironmentBootstrapRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.RunEnvironmentBootstrap(req)
+		return res, http.StatusBadRequest, err
+
+	case "RemoveManagedToolchain":
+		var p struct {
+			ComponentID string `json:"componentId"`
+			ID          string `json:"id"`
+		}
+		if err := decodeRPCJSON(body, &p); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		compID := strings.TrimSpace(p.ComponentID)
+		if compID == "" {
+			compID = strings.TrimSpace(p.ID)
+		}
+		res, err := desktop.RemoveManagedToolchain(compID)
 		return res, http.StatusBadRequest, err
 
 	// Primitive / multi-argument methods (6)

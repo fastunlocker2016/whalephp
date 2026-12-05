@@ -92,28 +92,38 @@ sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-de
 
 ## Launching & Managing WALLPHP
 
-### 1. Desktop GUI (`wallphp.exe` / `wallphp`)
+### 1. Desktop GUI (`wallphp.exe` / `wallphp`) & Automatic Runtime Bootstrapper
 - **Launch:** Double-click `bin\wallphp.exe` (or run `.\bin\wallphp.exe` in PowerShell / `./bin/wallphp` on Linux).
+- **Automatic Environment & Compiler Download (Optional & Verified):**
+  - On startup, `wallphp.exe` locally probes your system for **PHP CLI (8.3/8.4 + extensions)**, **Composer 2**, **Go Compiler**, **Node.js 22+ LTS**, and **Git** (zero network calls until opted in).
+  - Open **Runtime & Engines (`Alt+3`) → Environment & Compiler Auto-Bootstrapper** to preview and 1-click download any missing open-source runtimes/compilers into isolated **`%USERPROFILE%\.wallphp\toolchains\`** (or `~/.wallphp/toolchains/`) — verified with **mandatory SHA-256 checksums** over a strict HTTPS allowlist (`downloads.php.net`, `windows.php.net`, `getcomposer.org`, `go.dev`, `dl.google.com`, `nodejs.org`) and safe archive extraction, with portable `php.ini` auto-configured for Windows PHP!
+  - To auto-download missing portable components immediately whenever `wallphp.exe` starts, either toggle **Auto-Download Missing Portable Runtimes on Startup** in **Privacy & Settings (`Alt+0`)** or launch with **`.\bin\wallphp.exe --auto-bootstrap`**. *(Always blocked fail-closed when Strict Offline Mode is enabled; commercial PHPcube/ionCube encoders are never auto-downloaded or bypassed.)*
 - **Navigation:** 10 views accessible by sidebar or keyboard shortcuts **`Alt+1`** through **`Alt+9`** and **`Alt+0`**:
   1. `Alt+1` Overview
   2. `Alt+2` Projects (read-only registration & bounded scan)
-  3. `Alt+3` Runtime & PHP (exact CLI vs Web/FPM ABI fingerprint)
+  3. `Alt+3` Runtime & Engines (Environment Auto-Bootstrapper, exact CLI vs Web/FPM ABI fingerprint & vendor preflight)
   4. `Alt+4` Code Studio (Laravel 13 scaffolding, `LSG-001`–`LSG-012` Security Guard, Live Protected Laravel Lab)
   5. `Alt+5` Protection Studio (isolated PHP encryption builds, zero-plaintext verification & anti-tamper lab)
   6. `Alt+6` AI Policy & Integrity (`robots.txt`, `ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore`, anti-nulling scanner)
   7. `Alt+7` Plugins & Skills (Ed25519-verified skill packs & capability guardrails)
   8. `Alt+8` Jobs & Reports (SHA-256 verified JSON/Markdown audit reports)
   9. `Alt+9` Licensing & Billing (offline Ed25519 license verification & MoR readiness)
-  10. `Alt+0` Privacy & Settings (local-first defaults, Dark Neutral / Crisp Daylight themes)
-- **Local Data Storage:** Pure-Go SQLite database and generated reports are stored locally in:
-  - Windows: `%USERPROFILE%\.wallphp\wallphp.db` and `%USERPROFILE%\.wallphp\reports\`
-  - Linux/macOS: `~/.wallphp/wallphp.db` and `~/.wallphp/reports/`
+  10. `Alt+0` Privacy & Settings (local-first defaults, Startup Auto-Bootstrap toggle, Dark Neutral / Crisp Daylight themes)
+- **Local Data Storage:** Pure-Go SQLite database, managed portable toolchains, and generated reports are stored locally in:
+  - Windows: `%USERPROFILE%\.wallphp\wallphp.db`, `%USERPROFILE%\.wallphp\toolchains\`, and `%USERPROFILE%\.wallphp\reports\`
+  - Linux/macOS: `~/.wallphp/wallphp.db`, `~/.wallphp/toolchains/`, and `~/.wallphp/reports/`
 
 ### 2. Terminal CLI (`wallphp-cli.exe` / `wallphp-cli`)
 
 ```powershell
 # List all CLI commands
 .\bin\wallphp-cli.exe --help
+
+# Inspect local runtimes/compilers & auto-download missing SHA-256 verified portable components
+.\bin\wallphp-cli.exe bootstrap --status
+.\bin\wallphp-cli.exe bootstrap --dry-run
+.\bin\wallphp-cli.exe bootstrap --auto --accept-official-downloads
+.\bin\wallphp-cli.exe bootstrap --verify
 
 # Run complete live PHP encryption + HTTP 200 + zero-plaintext + 4-vector tamper verification
 .\bin\wallphp-cli.exe demo-live-php

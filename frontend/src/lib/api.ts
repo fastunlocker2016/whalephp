@@ -1,7 +1,9 @@
 import {
   createAntiNullingAudit,
+  createEnvironmentBootstrapPlan,
   createInitialBillingStatus,
   createInitialConsentPreferences,
+  createInitialEnvironmentStatus,
   createInitialJobs,
   createInitialPHPRuntime,
   createInitialPluginsAndSkills,
@@ -14,10 +16,12 @@ import {
   createLiveLaravelDemoResponse,
   createLivePHPValidationResult,
   createLiveProtectionDemoResult,
+  createManagedVerifyResponse,
   createPrivacyPolicyResponse,
   createProtectionExecuteResult,
   createProtectionPlan,
   createSampleReport,
+  createSimulatedBootstrapResult,
   generateAIDirectiveBundle
 } from './fixtures';
 import type {
@@ -29,6 +33,10 @@ import type {
   BillingStatusResponse,
   ConsentPreferences,
   DesktopAppBridge,
+  EnvironmentBootstrapPlanResponse,
+  EnvironmentBootstrapRequest,
+  EnvironmentBootstrapResultResponse,
+  EnvironmentStatusResponse,
   JobRecord,
   LaravelGenerateRequest,
   LaravelGenerateResponse,
@@ -40,6 +48,7 @@ import type {
   LiveLaravelDemoResponse,
   LivePHPValidationRequest,
   LivePHPValidationResult,
+  ManagedVerifyResponse,
   OverviewResponse,
   PHPRuntimeResponse,
   PluginItem,
@@ -139,6 +148,7 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
   private billing: BillingStatusResponse = createInitialBillingStatus();
   private consent: ConsentPreferences = createInitialConsentPreferences();
   private vendorPreflight: VendorPreflightResponse = createInitialVendorPreflight();
+  private environmentStatus: EnvironmentStatusResponse = createInitialEnvironmentStatus(false, false);
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   dispose(): void {
@@ -518,9 +528,18 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
     if (prefs.maxScanFiles <= 0 || prefs.maxScanDepth <= 0) {
       throw new Error('Scan default limits must be strictly positive.');
     }
+    const offline = Boolean(prefs.offlineMode);
     this.consent = {
       ...prefs,
+      offlineMode: offline,
+      optionalLicenseSync: offline ? false : Boolean(prefs.optionalLicenseSync),
+      autoBootstrapOnStartup: offline ? false : Boolean(prefs.autoBootstrapOnStartup),
       telemetryEnabled: false // Strictly disabled invariant
+    };
+    this.environmentStatus = {
+      ...this.environmentStatus,
+      offlineMode: this.consent.offlineMode,
+      autoBootstrapOnStartup: this.consent.autoBootstrapOnStartup
     };
     return { ...this.consent };
   }
@@ -683,6 +702,74 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
     }
     return createLiveLaravelDemoResponse(req ?? {});
   }
+
+  async GetEnvironmentStatus(): Promise<EnvironmentStatusResponse> {
+    return {
+      ...this.environmentStatus,
+      offlineMode: this.consent.offlineMode,
+      autoBootstrapOnStartup: this.consent.autoBootstrapOnStartup,
+      allowedDownloadHosts: [...this.environmentStatus.allowedDownloadHosts],
+      components: this.environmentStatus.components.map((c) => ({ ...c }))
+    };
+  }
+
+  async PlanEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapPlanResponse> {
+    const status = await this.GetEnvironmentStatus();
+    return createEnvironmentBootstrapPlan(status, req);
+  }
+
+  async RunEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapResultResponse> {
+    const offline = Boolean(this.consent.offlineMode || req.offlineMode);
+    if (offline) {
+      throw new Error('bootstrap: outbound toolchain downloads are blocked while strict offline mode is enabled');
+    }
+    if (!req.explicitConsent) {
+      throw new Error('bootstrap: explicit user consent is required before downloading external runtimes');
+    }
+    const status = await this.GetEnvironmentStatus();
+    const res = createSimulatedBootstrapResult(status, req);
+    this.environmentStatus = res.status;
+    return res;
+  }
+
+  async VerifyManagedToolchains(): Promise<ManagedVerifyResponse> {
+    return createManagedVerifyResponse(this.environmentStatus);
+  }
+
+  async RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse> {
+    const id = componentId.trim().toLowerCase();
+    if (!['php', 'composer', 'go', 'node'].includes(id)) {
+      throw new Error(`bootstrap: unknown or non-removable component identifier: ${componentId}`);
+    }
+    const updatedComponents = this.environmentStatus.components.map((c) => {
+      if (c.id !== id) return { ...c };
+      return {
+        ...c,
+        status: (this.consent.offlineMode ? 'blocked_offline' : 'missing') as EnvironmentStatusResponse['components'][number]['status'],
+        detectedVersion: '',
+        activePath: '',
+        managedPath: '',
+        sha256Verified: false,
+        binarySha256: undefined,
+        installedAt: undefined,
+        notes: `${c.name} managed installation removed; ready for fresh SHA-256 verified install.`
+      };
+    });
+    const nonVendor = updatedComponents.filter((c) => c.category !== 'vendor_encoder');
+    const readyCount = nonVendor.filter((c) => c.status === 'ready_system' || c.status === 'ready_managed').length;
+    const outdatedCount = nonVendor.filter((c) => c.status === 'outdated').length;
+    const missingCount = nonVendor.length - readyCount - outdatedCount;
+    this.environmentStatus = {
+      ...this.environmentStatus,
+      checkedAt: new Date().toISOString(),
+      readyCount,
+      missingCount,
+      outdatedCount,
+      allCoreReady: nonVendor.filter((c) => c.required).every((c) => c.status === 'ready_system' || c.status === 'ready_managed'),
+      components: updatedComponents
+    };
+    return this.GetEnvironmentStatus();
+  }
 }
 
 export class HttpRpcDesktopBridge implements DesktopAppBridge {
@@ -831,6 +918,26 @@ export class HttpRpcDesktopBridge implements DesktopAppBridge {
   RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse> {
     return this.invoke<LiveLaravelDemoResponse>('RunLiveLaravelProtectionDemo', req ?? {});
   }
+
+  GetEnvironmentStatus(): Promise<EnvironmentStatusResponse> {
+    return this.invoke<EnvironmentStatusResponse>('GetEnvironmentStatus', {});
+  }
+
+  PlanEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapPlanResponse> {
+    return this.invoke<EnvironmentBootstrapPlanResponse>('PlanEnvironmentBootstrap', req);
+  }
+
+  RunEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapResultResponse> {
+    return this.invoke<EnvironmentBootstrapResultResponse>('RunEnvironmentBootstrap', req);
+  }
+
+  VerifyManagedToolchains(): Promise<ManagedVerifyResponse> {
+    return this.invoke<ManagedVerifyResponse>('VerifyManagedToolchains', {});
+  }
+
+  RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse> {
+    return this.invoke<EnvironmentStatusResponse>('RemoveManagedToolchain', { componentId });
+  }
 }
 
 export class WailsDesktopBridge implements DesktopAppBridge {
@@ -957,6 +1064,26 @@ export class WailsDesktopBridge implements DesktopAppBridge {
   RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse> {
     return this.call('RunLiveLaravelProtectionDemo', req);
   }
+
+  GetEnvironmentStatus(): Promise<EnvironmentStatusResponse> {
+    return this.call('GetEnvironmentStatus');
+  }
+
+  PlanEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapPlanResponse> {
+    return this.call('PlanEnvironmentBootstrap', req);
+  }
+
+  RunEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapResultResponse> {
+    return this.call('RunEnvironmentBootstrap', req);
+  }
+
+  VerifyManagedToolchains(): Promise<ManagedVerifyResponse> {
+    return this.call('VerifyManagedToolchains');
+  }
+
+  RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse> {
+    return this.call('RemoveManagedToolchain', componentId);
+  }
 }
 
 export interface WallphpClient {
@@ -1000,7 +1127,12 @@ export const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
   'PlanLaravelGeneration',
   'GenerateLaravelApp',
   'AuditLaravelSecurity',
-  'RunLiveLaravelProtectionDemo'
+  'RunLiveLaravelProtectionDemo',
+  'GetEnvironmentStatus',
+  'PlanEnvironmentBootstrap',
+  'RunEnvironmentBootstrap',
+  'VerifyManagedToolchains',
+  'RemoveManagedToolchain'
 ];
 
 function buildDelegatedBridge(

@@ -341,6 +341,7 @@ export interface ConsentPreferences {
   blockAIEgress: boolean;
   offlineMode: boolean;
   optionalLicenseSync: boolean;
+  autoBootstrapOnStartup: boolean;
   telemetryEnabled: false; // Strictly off in WALLPHP desktop
   defaultOutputDir: string;
   defaultPhpBinary: string;
@@ -649,6 +650,133 @@ export interface LiveLaravelDemoResponse {
   honestProtectionBoundary: string;
 }
 
+export type EnvironmentComponentState =
+  | 'ready_system'
+  | 'ready_managed'
+  | 'outdated'
+  | 'missing'
+  | 'guided_system_only'
+  | 'vendor_licensed_required'
+  | 'blocked_offline';
+
+export interface EnvironmentComponentStatus {
+  id: string;
+  name: string;
+  category: 'runtime' | 'compiler' | 'package_manager' | 'vcs' | 'vendor_encoder';
+  required: boolean;
+  status: EnvironmentComponentState;
+  detectedVersion: string;
+  requiredVersion: string;
+  activePath: string;
+  managedPath: string;
+  sourceOrigin: string;
+  autoDownloadable: boolean;
+  canInstallNow: boolean;
+  missingExtensions?: string[];
+  sha256Verified: boolean;
+  binarySha256?: string;
+  installedAt?: string;
+  notes: string;
+  guidedCommand?: string;
+}
+
+export interface EnvironmentStatusResponse {
+  hostOs: string;
+  hostArch: string;
+  toolchainsDir: string;
+  checkedAt: string;
+  offlineMode: boolean;
+  autoBootstrapOnStartup: boolean;
+  allCoreReady: boolean;
+  readyCount: number;
+  missingCount: number;
+  outdatedCount: number;
+  activePhpPath: string;
+  allowedDownloadHosts: string[];
+  components: EnvironmentComponentStatus[];
+  honestyNotice: string;
+}
+
+export interface EnvironmentBootstrapRequest {
+  components?: string[];
+  forceReinstall?: boolean;
+  explicitConsent: boolean;
+  offlineMode?: boolean;
+}
+
+export interface EnvironmentPlanItem {
+  componentId: string;
+  name: string;
+  action:
+    | 'download_install'
+    | 'already_ready'
+    | 'guided_system_install'
+    | 'vendor_license_required'
+    | 'blocked_offline';
+  targetVersion: string;
+  officialOrigin: string;
+  verificationMethod: string;
+  targetDir: string;
+  reason: string;
+}
+
+export interface EnvironmentBootstrapPlanResponse {
+  hostOs: string;
+  hostArch: string;
+  toolchainsDir: string;
+  plannedAt: string;
+  offlineBlocked: boolean;
+  consentRequired: boolean;
+  downloadCount: number;
+  allowedDownloadHosts: string[];
+  items: EnvironmentPlanItem[];
+  honestyNotice: string;
+}
+
+export interface ComponentInstallResult {
+  componentId: string;
+  name: string;
+  status: 'installed' | 'skipped_ready' | 'guided_only' | 'vendor_blocked' | 'failed';
+  version?: string;
+  downloadUrl?: string;
+  archiveSha256?: string;
+  binaryPath?: string;
+  binarySha256?: string;
+  configPath?: string;
+  smokeVerifyOutput?: string;
+  durationMs: number;
+  error?: string;
+  note?: string;
+}
+
+export interface EnvironmentBootstrapResultResponse {
+  startedAt: string;
+  finishedAt: string;
+  success: boolean;
+  toolchainsDir: string;
+  activePhpPath: string;
+  results: ComponentInstallResult[];
+  status: EnvironmentStatusResponse;
+  honestyNotice: string;
+}
+
+export interface VerifiedComponentRecord {
+  componentId: string;
+  version: string;
+  binaryPath: string;
+  expectedSha256: string;
+  actualSha256: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ManagedVerifyResponse {
+  checkedAt: string;
+  allPassed: boolean;
+  totalCount: number;
+  records: VerifiedComponentRecord[];
+}
+
 export interface DesktopAppBridge {
   GetOverview(): Promise<OverviewResponse>;
   ListProjects(): Promise<ProjectRecord[]>;
@@ -676,6 +804,11 @@ export interface DesktopAppBridge {
   GenerateLaravelApp(req: LaravelGenerateRequest): Promise<LaravelGenerateResponse>;
   AuditLaravelSecurity(req: LaravelSecurityAuditRequest): Promise<LaravelSecurityAuditResponse>;
   RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse>;
+  GetEnvironmentStatus(): Promise<EnvironmentStatusResponse>;
+  PlanEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapPlanResponse>;
+  RunEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapResultResponse>;
+  VerifyManagedToolchains(): Promise<ManagedVerifyResponse>;
+  RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse>;
 }
 
 export type RuntimeMode = 'wails' | 'live-rpc' | 'preview';
