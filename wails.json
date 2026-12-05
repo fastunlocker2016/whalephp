@@ -1,0 +1,20 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "wallphp",
+  "outputfilename": "wallphp",
+  "frontend:install": "npm ci",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "WALLPHP Engineering",
+    "email": "security@wallphp.invalid"
+  },
+  "info": {
+    "companyName": "WALLPHP",
+    "productName": "WALLPHP Desktop",
+    "productVersion": "0.1.0",
+    "copyright": "Copyright (c) 2026 WALLPHP",
+    "comments": "Local-first secure code generation, PHP inspection, AI policy guardrails & protection orchestration platform."
+  }
+}

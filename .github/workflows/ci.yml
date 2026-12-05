@@ -1,0 +1,222 @@
+name: WALLPHP CI
+
+on:
+  push:
+    branches: ["main", "feat/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Ubuntu and Windows Go test/build gates are tracked independently per AGENTS.md
+  # and .agents/rules/testing.md. Passing on one OS is never evidence for the other.
+  go-ubuntu:
+    name: Go Test, Fuzz & Build (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Prepare placeholder frontend dist for embed
+        run: |
+          mkdir -p frontend/dist
+          printf '<!doctype html>\n<title>WALLPHP CI placeholder</title>\n' > frontend/dist/index.html
+
+      - name: Verify gofmt formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files found:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run Go tests with race detector
+        run: go test -race -count=1 ./...
+
+      - name: Run security fuzz smoke tests (scanner, aipolicy, billing)
+        run: |
+          go test -fuzz=FuzzValidateRelativePath -fuzztime=5s ./internal/scanner
+          go test -fuzz=FuzzScanForNullingIndicators -fuzztime=5s ./internal/aipolicy
+          go test -fuzz=FuzzVerifyWebhookSignatures -fuzztime=5s ./internal/billing
+
+      - name: Build wallphp-cli and wallphp-api (Ubuntu)
+        run: |
+          mkdir -p bin
+          go build -o bin/wallphp-cli ./cmd/wallphp-cli
+          go build -o bin/wallphp-api ./cmd/wallphp-api
+
+  go-windows:
+    name: Go Test & Build (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Prepare placeholder frontend dist for embed
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path frontend/dist | Out-Null
+          Set-Content -Path frontend/dist/index.html -Value "<!doctype html><title>WALLPHP CI placeholder</title>"
+
+      - name: Run go vet (Windows)
+        run: go vet ./...
+
+      - name: Run Go tests (Windows)
+        run: go test -count=1 ./...
+
+      - name: Build wallphp-cli and wallphp-api (Windows)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          go build -o bin/wallphp-cli.exe ./cmd/wallphp-cli
+          go build -o bin/wallphp-api.exe ./cmd/wallphp-api
+
+  frontend:
+    name: Frontend Typecheck, Tests & Production Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run Svelte & TypeScript check
+        run: npm run check
+
+      - name: Run Vitest unit & component tests
+        run: npm test
+
+      - name: Build frontend production bundle
+        run: npm run build
+
+  desktop-ubuntu:
+    name: Wails Desktop Build (Ubuntu WebKit2GTK 4.1)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend assets
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install GTK3 and WebKit2GTK 4.1 development libraries
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
+      - name: Vet and build Wails desktop binary (Ubuntu)
+        run: |
+          go vet -tags webkit2_41 ./cmd/wallphp
+          mkdir -p bin
+          go build -tags webkit2_41 -o bin/wallphp ./cmd/wallphp
+
+  desktop-windows:
+    name: Wails Desktop Build (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend assets
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Vet and build Wails desktop binary (Windows)
+        shell: pwsh
+        run: |
+          go vet ./cmd/wallphp
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          go build -o bin/wallphp.exe ./cmd/wallphp
+
+  hygiene-security:
+    name: Repository Hygiene, Manifests & Security Policy Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify zero committed native binaries, private keys, or vendor loaders
+        run: |
+          forbidden="$(git ls-files | grep -E '\.(so|dll|dylib|exe|pem|key|p12|pfx|db|sqlite|sqlite3)$|(^|/)(phpcube|ioncube)[^/]*\.(so|dll|dylib|exe|bin|tar\.gz|tgz|zip|phar)$|(^|/)ioncube_(loader|encoder)[^/]*$' || true)"
+          if [ -n "$forbidden" ]; then
+            echo "Forbidden binary/key/vendor files tracked in git:"
+            echo "$forbidden"
+            exit 1
+          fi
+
+      - name: Validate JSON manifests and policy artifacts
+        run: |
+          shopt -s nullglob
+          files=(wails.json .agents/environment.json skills/*/skill.manifest.json policies/ai-directives/well-known/*.json)
+          if [ "${#files[@]}" -lt 8 ]; then
+            echo "Expected at least 8 JSON manifests/policy files, found ${#files[@]}"
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            jq -e . "$f" >/dev/null
+            echo "JSON OK: $f"
+          done
+
+      - name: Validate YAML workflow syntax
+        run: |
+          ruby -ryaml -e 'Dir.glob(".github/workflows/*.yml").each { |p| YAML.load_file(p); puts "YAML OK: #{p}" }'

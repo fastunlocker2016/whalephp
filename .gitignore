@@ -1,0 +1,51 @@
+# Build outputs
+/bin/
+/build/bin/
+/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+
+# Local databases & runtime workspaces
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+.wallphp/
+
+# Frontend dependencies & build (retain .gitkeep for fresh-clone go:embed)
+frontend/node_modules/
+frontend/dist/*
+!frontend/dist/.gitkeep
+frontend/.svelte-kit/
+
+# Secrets, private keys & vendor binaries (NEVER commit)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+phpcube*.so
+phpcube*.dll
+phpcube*.exe
+phpcube*.tar.gz
+phpcube*.zip
+ioncube_loader*
+ioncube_encoder*
+ioncube*.so
+ioncube*.dll
+ioncube*.exe
+ioncube*.tar.gz
+ioncube*.zip
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
