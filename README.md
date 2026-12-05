@@ -119,15 +119,15 @@ sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-de
 .\bin\wallphp-cli.exe demo-live-php
 
 # Encrypt your own PHP project into an isolated output folder (source is NEVER modified)
-.\bin\wallphp-cli.exe protect --source C:\path\to\my-php-app --out C:\path\to\protected-out --engine sealed-envelope --verify-php
+.\bin\wallphp-cli.exe protect --src "C:\path\to\my-php-app" --out "C:\path\to\protected-out" --engine sealed-envelope --live-test
 
 # Generate a modular Laravel 13 project, run Security Guard audit (LSG-001..LSG-012), or run the full Laravel lab
-.\bin\wallphp-cli.exe generate-laravel --name acme-portal --out C:\path\to\acme-out
-.\bin\wallphp-cli.exe audit-laravel --root C:\path\to\acme-out
+.\bin\wallphp-cli.exe generate-laravel --name "Acme Portal" --out "C:\path\to\acme-out"
+.\bin\wallphp-cli.exe audit-laravel --path "C:\path\to\acme-out"
 .\bin\wallphp-cli.exe demo-live-laravel
 
 # Inspect local PHP CLI ABI fingerprint (Web/FPM SAPI explicitly reported Unknown unless probed separately)
-.\bin\wallphp-cli.exe php-info --php-bin php
+.\bin\wallphp-cli.exe php-info --bin php
 ```
 
 ### 3. Owner API (`wallphp-api.exe` / `wallphp-api`)

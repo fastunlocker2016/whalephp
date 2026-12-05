@@ -105,24 +105,29 @@ if ($CleanNpm -and (Test-Path $nodeModulesPath)) {
     Remove-Item -Recurse -Force $nodeModulesPath
 }
 
-& $npmExe --prefix $FrontendDir ci --no-audit --no-fund
-if ($LASTEXITCODE -ne 0) {
-    throw "npm ci failed (exit $LASTEXITCODE). Try re-running with -CleanNpm or verify Node.js >=22.22.2."
+Push-Location $FrontendDir
+try {
+    & $npmExe ci --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) {
+        throw "npm ci failed (exit $LASTEXITCODE). Try re-running with -CleanNpm or verify Node.js >=22.22.2."
+    }
+
+    Write-Step "3/6 Typechecking, testing, and building Svelte 5 frontend bundle"
+    & $npmExe run check
+    if ($LASTEXITCODE -ne 0) { throw "npm run check failed (exit $LASTEXITCODE)" }
+
+    if (-not $SkipTests) {
+        & $npmExe test
+        if ($LASTEXITCODE -ne 0) { throw "npm test failed (exit $LASTEXITCODE)" }
+    } else {
+        Write-Host "  Skipping frontend Vitest suite (-SkipTests)."
+    }
+
+    & $npmExe run build
+    if ($LASTEXITCODE -ne 0) { throw "npm run build failed (exit $LASTEXITCODE)" }
+} finally {
+    Pop-Location
 }
-
-Write-Step "3/6 Typechecking, testing, and building Svelte 5 frontend bundle"
-& $npmExe --prefix $FrontendDir run check
-if ($LASTEXITCODE -ne 0) { throw "npm run check failed (exit $LASTEXITCODE)" }
-
-if (-not $SkipTests) {
-    & $npmExe --prefix $FrontendDir test
-    if ($LASTEXITCODE -ne 0) { throw "npm test failed (exit $LASTEXITCODE)" }
-} else {
-    Write-Host "  Skipping frontend Vitest suite (-SkipTests)."
-}
-
-& $npmExe --prefix $FrontendDir run build
-if ($LASTEXITCODE -ne 0) { throw "npm run build failed (exit $LASTEXITCODE)" }
 
 $distIndex = Join-Path $FrontendDir "dist\index.html"
 if (-not (Test-Path $distIndex)) {
