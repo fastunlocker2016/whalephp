@@ -4,34 +4,174 @@
 **Repository:** fastunlocker2016/whalephp (slug retained pending approval)  
 **Tagline:** Generate. Protect. Validate. Deploy.
 
-WALLPHP is the proposed evolution of WHALE PHP PROTECT into a local-first, multi-language application generation, PHP protection orchestration, AI-policy/anti-nulling verification, Merchant-of-Record licensing, and deployment-validation platform.
+WALLPHP is a local-first, multi-language application generation, PHP protection orchestration, AI-policy/anti-nulling verification, Merchant-of-Record licensing, and deployment-validation platform built with **Go 1.24+**, **Wails v2**, **Svelte 5**, pure-Go **SQLite**, and a **MySQL 8.x** Owner API.
 
-> **Status:** This repository currently contains the canonical architecture, security, privacy, UX, billing, skill/plugin, and implementation specifications. Application code (`cmd/wallphp`, `cmd/wallphp-api`, `frontend/`) is not yet implemented, and this repository is not yet a production encoder, proprietary runtime loader, or guarantee of production-ready generated applications.
+> **Delivery & Honesty Notice:** Phases 1–4 are implemented (`cmd/wallphp`, `cmd/wallphp-cli`, `cmd/wallphp-api`, `frontend/`, and modular Go services under `internal/`) with independent Ubuntu and Windows CI checks. WALLPHP **does not** promise 100% compatibility, 100% security, 100% AI undetectability, or guaranteed production readiness. Official third-party encoders (PHPcube / ionCube) are integrated only through licensed vendor CLIs and are never bundled or bypassed.
+
+---
+
+## Quickstart: Where to Find the Executables (`.exe` / Linux)
+
+Compiled binaries (`wallphp.exe`, `wallphp-cli.exe`, `wallphp-api.exe`) are **intentionally excluded from git** (`.gitignore` and CI security hygiene disallow tracking native executables, private keys, or vendor loaders in source control). You have **two ways** to get the executables:
+
+### Option A — Download Ready-to-Run `.exe` (No Build Required)
+
+Every successful **WALLPHP CI** workflow run on GitHub Actions uploads compiled, checksummed executables (retained 14 days):
+
+1. Open the repository's **Actions** tab on GitHub (`WALLPHP CI` workflow) and click the latest green run.
+2. Scroll to **Artifacts** at the bottom of the run page and download:
+   - **`wallphp-desktop-windows-amd64`** → extract **`wallphp.exe`** (Desktop GUI, double-click to launch) + `SHA256SUMS.txt`
+   - **`wallphp-cli-api-windows-amd64`** → extract **`wallphp-cli.exe`** (Terminal CLI & Live PHP/Laravel Lab) and **`wallphp-api.exe`** (Owner API) + `SHA256SUMS.txt`
+   - *(Ubuntu equivalents: `wallphp-desktop-ubuntu-amd64` and `wallphp-cli-api-ubuntu-amd64`)*
+3. Verify the checksum on Windows PowerShell before launching:
+   ```powershell
+   Get-FileHash .\wallphp.exe -Algorithm SHA256
+   Get-Content .\SHA256SUMS.txt
+   ```
+4. Double-click **`wallphp.exe`** (requires Windows 10/11 Microsoft Edge WebView2 Runtime, preinstalled on Windows 11 and modern Windows 10).
+
+### Option B — Build Locally on Windows (Produces `bin\wallphp.exe`)
+
+**Prerequisites:**
+- **Node.js 22 LTS (`>=22.22.2`)** — required for Vite 8 + Vitest 5 + jsdom 31 (`winget install OpenJS.NodeJS.LTS`)
+- **Go 1.24+** (`winget install GoLang.Go`)
+- **Optional PHP 8.3+ CLI** with `openssl`, `sodium`, `pdo_sqlite`, `mbstring`, `fileinfo`, `curl`, `dom`, `xml` (needed only to execute live PHP / Laravel 13 encryption demos locally; the Desktop GUI builds and runs without PHP)
+
+**One-command setup, test, build & launch (Windows PowerShell):**
+
+```powershell
+# 1. Allow this session's PowerShell script (safe, process-only)
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
+# 2. Check environment prerequisites
+npm run doctor
+
+# 3. Install frontend deps, run checks/tests, compile .\bin\wallphp*.exe, and launch the GUI
+.\scripts\windows-setup-and-run.ps1 -LaunchGui
+```
+
+After the script finishes, all three Windows executables live in **`.\bin\`**:
+
+| Executable | Location after local build | Purpose |
+|---|---|---|
+| **Desktop GUI** | `bin\wallphp.exe` | Native Wails v2 + Svelte 5 Desktop Application (10 views, WebView2, no console window) |
+| **Headless CLI** | `bin\wallphp-cli.exe` | Terminal inspection, PHP encryption, Laravel 13 Code Studio, live tests, loopback preview |
+| **Owner API** | `bin\wallphp-api.exe` | HTTPS/MySQL licensing & Merchant-of-Record webhook backend |
+| **Checksums** | `bin\SHA256SUMS.txt` | SHA-256 verification digests for all three binaries |
+
+**Manual Windows build commands** (if you prefer running each step yourself):
+
+```powershell
+npm run setup                                                                       # installs frontend/package-lock.json
+npm run check                                                                       # svelte-check + TypeScript
+npm test                                                                            # 32 Vitest UI & a11y tests
+npm run build                                                                       # builds frontend/dist (required BEFORE go build!)
+New-Item -ItemType Directory -Force -Path bin | Out-Null
+go build -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o bin\wallphp.exe .\cmd\wallphp
+go build -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp-cli.exe .\cmd\wallphp-cli
+go build -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp-api.exe .\cmd\wallphp-api
+```
+
+### Option C — Build Locally on Ubuntu 24.04 / Linux (Produces `bin/wallphp`)
+
+```bash
+# Install GTK3 + WebKit2GTK 4.1 development libraries (Ubuntu 24.04)
+sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config jq
+
+# Install deps, run checks/tests, compile ./bin/{wallphp,wallphp-cli,wallphp-api}, and run live PHP demo
+./scripts/unix-setup-and-run.sh --run-cli-demo
+
+# Launch the native Desktop GUI (on a desktop Linux session):
+./bin/wallphp
+
+# Or launch the loopback browser preview (works on headless/remote machines too):
+./bin/wallphp-cli serve-preview --addr 127.0.0.1:4173 --dist frontend/dist
+```
+
+---
+
+## Launching & Managing WALLPHP
+
+### 1. Desktop GUI (`wallphp.exe` / `wallphp`)
+- **Launch:** Double-click `bin\wallphp.exe` (or run `.\bin\wallphp.exe` in PowerShell / `./bin/wallphp` on Linux).
+- **Navigation:** 10 views accessible by sidebar or keyboard shortcuts **`Alt+1`** through **`Alt+9`** and **`Alt+0`**:
+  1. `Alt+1` Overview
+  2. `Alt+2` Projects (read-only registration & bounded scan)
+  3. `Alt+3` Runtime & PHP (exact CLI vs Web/FPM ABI fingerprint)
+  4. `Alt+4` Code Studio (Laravel 13 scaffolding, `LSG-001`–`LSG-012` Security Guard, Live Protected Laravel Lab)
+  5. `Alt+5` Protection Studio (isolated PHP encryption builds, zero-plaintext verification & anti-tamper lab)
+  6. `Alt+6` AI Policy & Integrity (`robots.txt`, `ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore`, anti-nulling scanner)
+  7. `Alt+7` Plugins & Skills (Ed25519-verified skill packs & capability guardrails)
+  8. `Alt+8` Jobs & Reports (SHA-256 verified JSON/Markdown audit reports)
+  9. `Alt+9` Licensing & Billing (offline Ed25519 license verification & MoR readiness)
+  10. `Alt+0` Privacy & Settings (local-first defaults, Dark Neutral / Crisp Daylight themes)
+- **Local Data Storage:** Pure-Go SQLite database and generated reports are stored locally in:
+  - Windows: `%USERPROFILE%\.wallphp\wallphp.db` and `%USERPROFILE%\.wallphp\reports\`
+  - Linux/macOS: `~/.wallphp/wallphp.db` and `~/.wallphp/reports/`
+
+### 2. Terminal CLI (`wallphp-cli.exe` / `wallphp-cli`)
+
+```powershell
+# List all CLI commands
+.\bin\wallphp-cli.exe --help
+
+# Run complete live PHP encryption + HTTP 200 + zero-plaintext + 4-vector tamper verification
+.\bin\wallphp-cli.exe demo-live-php
+
+# Encrypt your own PHP project into an isolated output folder (source is NEVER modified)
+.\bin\wallphp-cli.exe protect --source C:\path\to\my-php-app --out C:\path\to\protected-out --engine sealed-envelope --verify-php
+
+# Generate a modular Laravel 13 project, run Security Guard audit (LSG-001..LSG-012), or run the full Laravel lab
+.\bin\wallphp-cli.exe generate-laravel --name acme-portal --out C:\path\to\acme-out
+.\bin\wallphp-cli.exe audit-laravel --root C:\path\to\acme-out
+.\bin\wallphp-cli.exe demo-live-laravel
+
+# Inspect local PHP CLI ABI fingerprint (Web/FPM SAPI explicitly reported Unknown unless probed separately)
+.\bin\wallphp-cli.exe php-info --php-bin php
+```
+
+### 3. Owner API (`wallphp-api.exe` / `wallphp-api`)
+- Binds `127.0.0.1:8090` by default (reads signing keys, webhook secrets, and MySQL DSN exclusively from environment variables — never hardcoded or stored in desktop clients).
+
+---
+
+## NPM & Windows Troubleshooting
+
+| Symptom / Error | Cause | Exact Fix |
+|---|---|---|
+| `npm error code ENOENT: Could not read package.json` | Older clones only had `frontend/package.json`, not a root `package.json`. | Pull latest branch (includes root `package.json`) and run `npm run setup` (or `npm --prefix frontend ci`). |
+| `npm warn EBADENGINE` / `ERR_REQUIRE_ESM` / `SyntaxError` during `npm ci` or `npm test` | Node.js is older than `22.22.2` (required by Vitest 5 + jsdom 31; Vite 8 needs `>=20.19.0` or `>=22.12.0`). | Upgrade to Node.js 22 LTS (`winget install OpenJS.NodeJS.LTS` or `nvm install 22 && nvm use 22`), then re-open terminal and run `npm run doctor`. |
+| `npm.ps1 cannot be loaded because running scripts is disabled` (`PSSecurityException`) | Default Windows PowerShell execution policy blocks `.ps1` shims. | Run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in PowerShell, or run `npm.cmd` / Command Prompt (`cmd.exe`). |
+| `Cannot find module '@rolldown/binding-win32-x64-msvc'` or `lightningcss` native binding error | `frontend/node_modules` was copied from WSL/Linux or interrupted mid-install. | Run `.\scripts\windows-setup-and-run.ps1 -CleanNpm` (or delete `frontend\node_modules` and run `npm --prefix frontend ci --no-audit --no-fund`). |
+| `wallphp.exe` opens a blank white window | `go build ./cmd/wallphp` was run before building `frontend/dist/`. | Run `npm run build` first (confirm `frontend\dist\index.html` exists), then rebuild `bin\wallphp.exe`. |
+| Cannot find `.exe` anywhere in cloned repository | `.exe` files are excluded from git by `.gitignore` and CI security policy. | Download from GitHub Actions Artifacts (**Option A**) or build into `bin\wallphp.exe` (**Option B**). |
+
+---
 
 ## Product pillars
 
-1. **Code Studio:** generate editable Laravel/PHP, Go and Rust application projects with 10–20 logical layer profiles and language-native quality gates.
-2. **Protection Studio:** integrate official, licensed PHPcube and ionCube Encoder 15 CLI workflows via isolated workspaces and hardened archive handling.
-3. **AI Policy & Anti-Nulling Guard:** emit standardized static AI opt-out directives (`robots.txt` with `__usage_ai-training`, `Content-Usage`, `/.well-known/ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore` pack) and enforce fail-closed Ed25519 `manifest.sig` + SHA-256 + static anti-nulling checks.
+1. **Code Studio:** generate editable Laravel 13/PHP (and planned Go/Rust) application projects with modular profiles, Laravel Security Guard (`LSG-001`–`LSG-012`), and language-native quality gates.
+2. **Protection Studio:** orchestrate isolated PHP protection workspaces (sealed-envelope AES-256-GCM + Ed25519 manifest integrity verification and licensed PHPcube / ionCube Encoder 15 CLI adapters) with hardened archive handling.
+3. **AI Policy & Anti-Nulling Guard:** emit standardized static AI opt-out directives (`robots.txt` with `__usage_ai-training`, `Content-Usage`, `/.well-known/ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore` pack) and enforce fail-closed Ed25519 `manifest.sig` + SHA-256 + static anti-nulling checks (`AN-001`–`AN-006`).
 4. **Runtime & Extension Manager:** inspect exact PHP ABI and CLI vs. Web/FPM prerequisites; block mismatched combinations cleanly and stage only vendor-authorized runtime files.
 5. **Validation Lab:** test generated and protected applications on independent Ubuntu and Windows environments and cPanel/Hostinger preflight profiles.
 6. **Owner Console & MoR Billing:** manage customers, plans, provider-agnostic Merchant-of-Record webhooks (Paddle Billing, Polar.sh, Stripe), Ed25519-signed license entitlements, activations, and audit logs.
 
-Code generation and source protection are separate pipelines. Generated Laravel, Go or Rust code is not automatically encrypted. PHP protection requires a compatible licensed runtime engine.
+Code generation and source protection are separate pipelines. Generated Laravel, Go or Rust code is not automatically encrypted. Third-party native PHP bytecode encoding requires a compatible licensed vendor runtime engine.
 
 ## Technology direction
 
 | Layer | Baseline |
 |---|---|
-| Primary application language | Go 1.24 (modular monolith) |
-| Desktop shell | Wails v2 (`v2.17.x`; Ubuntu 24.04 `-tags webkit2_41`, Windows WebView2; Wails v3 / Go 1.26 tracked via future ADR) |
-| Desktop UI | Svelte 5 + TypeScript + Vite (presentational only; 8 views; Dark Neutral & Crisp Daylight themes) |
+| Primary application language | Go 1.24+ (modular monolith) |
+| Desktop shell | Wails v2 (`v2.12.x`; Ubuntu 24.04 `-tags webkit2_41`, Windows WebView2) |
+| Desktop UI | Svelte 5 + TypeScript + Vite 8 (presentational only; 10 views; Dark Neutral & Crisp Daylight themes) |
 | Local desktop database | SQLite via pure-Go `modernc.org/sqlite` (zero CGO) |
-| Owner API & database | Single modular Go 1.24 HTTPS service (`cmd/wallphp-api`) + MySQL 8.x |
+| Owner API & database | Single modular Go HTTPS service (`cmd/wallphp-api`) + MySQL 8.x |
 | Billing & MoR | Provider-agnostic `PaymentProvider` — Paddle Billing (primary), Polar.sh (secondary), Stripe (enterprise); hosted checkout/portals only (PCI-DSS SAQ-A); Lemon Squeezy excluded (Nov 2026 / Mar 2027 sunset) |
 | Skills & plugins | Workspace Agent Skills (`.agents/skills/`, `agentskills.io`) + Tier-1 compiled Go / Ed25519-signed declarative Skill Packs + Tier-2 planned pure-Go `wazero` Wasm (Go native `.so` rejected) |
 | AI policy & anti-nulling | IETF `__usage_ai-training` & `Content-Usage`, `draft-car-ai-txt-wellknown-00`, W3C `tdmrep.json`, `.aiignore` pack + Ed25519 `manifest.sig` & static tamper scanner |
-| PHP protection | Official licensed PHPcube / ionCube Encoder 15 adapters |
+| PHP protection | Isolated sealed-envelope verification + official licensed PHPcube / ionCube Encoder 15 adapters |
 | Native PHP ABI work | C/C++ or Rust with narrow C ABI, only if justified by ADR |
 
 Go executables are not PHP Zend extensions. A real PHP extension must match the exact PHP ABI, OS, architecture, thread-safety mode, debug mode, compiler/runtime and libc combination.
@@ -75,6 +215,7 @@ Go executables are not PHP Zend extensions. A real PHP extension must match the 
 - [ADR-0001: Platform boundaries](docs/11-decisions/ADR-0001-platform-boundaries.md)
 - [ADR-0002: Payments, plugins, tooling, and AI policy](docs/11-decisions/ADR-0002-payments-plugins-ai-policy.md)
 - [Antigravity instructions](AGENTS.md) and [cloud environment setup](.agents/environment.json)
+- [Windows setup & build script](scripts/windows-setup-and-run.ps1) and [Unix setup & build script](scripts/unix-setup-and-run.sh)
 
 ## Non-negotiable engineering rules
 
@@ -86,7 +227,3 @@ Go executables are not PHP Zend extensions. A real PHP extension must match the 
 - Never overwrite source during a protection build.
 - Never label generated code production-ready until it passes required gates.
 - Never store signing private keys in desktop clients, MySQL tables, or public repositories.
-
-## Current delivery status
-
-Wave 1 architecture, security, privacy, AI-policy, billing, skill/plugin, UX/design-system, engineering plans, cloud setup, and workspace agent skills are documented. The desktop application, scanner, database implementation, Owner API, and UI are not yet implemented. Roadmap items remain planned until code is merged and independent Ubuntu and Windows CI/test evidence exists.

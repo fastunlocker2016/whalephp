@@ -18,7 +18,9 @@ coverage.txt
 *.sqlite3
 .wallphp/
 
-# Frontend dependencies & build (retain .gitkeep for fresh-clone go:embed)
+# Frontend dependencies & build (retain .gitkeep for fresh-clone go:embed; keep frontend/package-lock.json tracked)
+/node_modules/
+/package-lock.json
 frontend/node_modules/
 frontend/dist/*
 !frontend/dist/.gitkeep

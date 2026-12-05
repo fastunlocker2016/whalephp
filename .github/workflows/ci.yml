@@ -60,6 +60,19 @@ jobs:
           mkdir -p bin
           go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp-cli ./cmd/wallphp-cli
           go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp-api ./cmd/wallphp-api
+          (cd bin && sha256sum wallphp-cli wallphp-api > SHA256SUMS.txt)
+          cat bin/SHA256SUMS.txt
+
+      - name: Upload Ubuntu CLI & API binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-cli-api-ubuntu-amd64
+          path: |
+            bin/wallphp-cli
+            bin/wallphp-api
+            bin/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
 
   go-windows:
     name: Go Test & Build (Windows)
@@ -99,6 +112,23 @@ jobs:
           New-Item -ItemType Directory -Force -Path bin | Out-Null
           go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp-cli.exe ./cmd/wallphp-cli
           go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp-api.exe ./cmd/wallphp-api
+          $lines = @("bin/wallphp-cli.exe", "bin/wallphp-api.exe") | ForEach-Object {
+            $h = (Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $(Split-Path -Leaf $_)"
+          }
+          Set-Content -Path bin/SHA256SUMS.txt -Value ($lines -join "`n") -Encoding UTF8
+          Get-Content bin/SHA256SUMS.txt
+
+      - name: Upload Windows CLI & API executables (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-cli-api-windows-amd64
+          path: |
+            bin/wallphp-cli.exe
+            bin/wallphp-api.exe
+            bin/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
 
   frontend:
     name: Frontend Typecheck, Tests & Production Build
@@ -165,6 +195,18 @@ jobs:
           go vet -tags webkit2_41 ./cmd/wallphp
           mkdir -p bin
           go build -trimpath -buildvcs=false -ldflags="-s -w" -tags webkit2_41 -o bin/wallphp ./cmd/wallphp
+          (cd bin && sha256sum wallphp > SHA256SUMS.txt)
+          cat bin/SHA256SUMS.txt
+
+      - name: Upload Ubuntu Desktop GUI binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-desktop-ubuntu-amd64
+          path: |
+            bin/wallphp
+            bin/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
 
   desktop-windows:
     name: Wails Desktop Build (Windows)
@@ -196,7 +238,20 @@ jobs:
         run: |
           go vet ./cmd/wallphp
           New-Item -ItemType Directory -Force -Path bin | Out-Null
-          go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp.exe ./cmd/wallphp
+          go build -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o bin/wallphp.exe ./cmd/wallphp
+          $h = (Get-FileHash -Path bin/wallphp.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path bin/SHA256SUMS.txt -Value "$h  wallphp.exe" -Encoding UTF8
+          Get-Content bin/SHA256SUMS.txt
+
+      - name: Upload Windows Desktop GUI executable (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-desktop-windows-amd64
+          path: |
+            bin/wallphp.exe
+            bin/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
 
   hygiene-security:
     name: Repository Hygiene, Manifests & Security Policy Audit
@@ -221,9 +276,9 @@ jobs:
       - name: Validate JSON manifests and policy artifacts
         run: |
           shopt -s nullglob
-          files=(wails.json .agents/environment.json skills/*/skill.manifest.json policies/ai-directives/well-known/*.json)
-          if [ "${#files[@]}" -lt 8 ]; then
-            echo "Expected at least 8 JSON manifests/policy files, found ${#files[@]}"
+          files=(package.json frontend/package.json wails.json .agents/environment.json skills/*/skill.manifest.json policies/ai-directives/well-known/*.json)
+          if [ "${#files[@]}" -lt 10 ]; then
+            echo "Expected at least 10 JSON manifests/policy files, found ${#files[@]}"
             exit 1
           fi
           for f in "${files[@]}"; do

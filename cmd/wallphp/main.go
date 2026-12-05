@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	desktopApp, err := app.NewDesktopApp(config.DefaultDesktopConfig(""), ".")
+	desktopApp, err := app.NewDesktopApp(config.DefaultDesktopConfig(""), resolveWorkspaceRoot())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "WALLPHP desktop initialization failed: %v\n", err)
 		os.Exit(1)

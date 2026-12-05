@@ -1,0 +1,22 @@
+{
+  "name": "wallphp-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "description": "WALLPHP root convenience wrapper forwarding npm commands into frontend/ (frontend/package-lock.json is the single source of truth).",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "doctor": "node scripts/check-env.mjs",
+    "postinstall": "node scripts/root-postinstall.mjs",
+    "setup": "npm --prefix frontend ci --no-audit --no-fund",
+    "install:frontend": "npm --prefix frontend install --no-audit --no-fund",
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "check": "npm --prefix frontend run check",
+    "test": "npm --prefix frontend test",
+    "preview": "npm --prefix frontend run preview",
+    "audit:frontend": "npm --prefix frontend audit"
+  }
+}
