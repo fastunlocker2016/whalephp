@@ -346,6 +346,7 @@ textarea:focus:not(:focus-visible) {
 /* View Header (One Clear Primary Action) */
 .view-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
@@ -354,6 +355,7 @@ textarea:focus:not(:focus-visible) {
 }
 
 .view-header-text {
+  flex: 1 1 320px;
   min-width: 0;
 }
 

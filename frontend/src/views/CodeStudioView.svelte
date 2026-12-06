@@ -1,6 +1,7 @@
 <script lang="ts">
   import type {
     CodeQualityLabel,
+    CodeStudioLanguage,
     DesktopAppBridge,
     LaravelGenerateRequest,
     LaravelGenerateResponse,
@@ -8,11 +9,15 @@
     LaravelPlanResponse,
     LaravelScaffoldMode,
     LaravelSecurityAuditResponse,
-    LiveLaravelDemoResponse
+    LiveLaravelDemoResponse,
+    MultiLangGenerateRequest,
+    MultiLangGenerateResponse,
+    MultiLangPlanResponse
   } from '../lib/types';
   import {
     CODE_QUALITY_LADDER,
     createDefaultLaravelGenerateRequest,
+    createDefaultMultiLangGenerateRequest,
     HONEST_PROTECTION_BOUNDARY_NOTICE,
     HONEST_QUALITY_NOTICE
   } from '../lib/fixtures';
@@ -28,12 +33,20 @@
 
   let { bridge, onToast }: Props = $props();
 
-  type CodeStudioTab = 'generator' | 'security' | 'live-lab';
+  type CodeStudioTab = 'generator' | 'security' | 'live-lab' | 'multi-lang';
 
   const TABS: ReadonlyArray<{ id: CodeStudioTab; label: string }> = [
     { id: 'generator', label: 'Laravel 13 Generator & Dry-Run Plan' },
     { id: 'security', label: 'Laravel Security Guard (LSG-001–LSG-012)' },
-    { id: 'live-lab', label: 'Live Protected Laravel Lab' }
+    { id: 'live-lab', label: 'Live Protected Laravel Lab' },
+    { id: 'multi-lang', label: 'Multi-Language Studio (PHP · Go · Rust · Laravel)' }
+  ];
+
+  const LANGUAGES: ReadonlyArray<{ id: CodeStudioLanguage; title: string; subtitle: string; badge: string }> = [
+    { id: 'php', title: 'Pure Modern PHP', subtitle: 'PHP 8.3–8.5 · strict_types · PSR-4', badge: 'WPHP02 Bytecode' },
+    { id: 'go', title: 'Go Service', subtitle: 'Go 1.24–1.26 · net/http · slog · -race', badge: 'Native Binary' },
+    { id: 'rust', title: 'Rust Service', subtitle: 'Rust 2021 · forbid(unsafe_code) · 0 crates', badge: 'Clippy -D warnings' },
+    { id: 'laravel', title: 'Laravel 13', subtitle: 'Laravel ^13.0 · 14-Layer · LSG-001..012', badge: 'WPHP02 Bytecode' }
   ];
 
   let activeTab = $state<CodeStudioTab>('generator');
@@ -81,14 +94,35 @@
   let demoError = $state<string | null>(null);
   let demoResult = $state<LiveLaravelDemoResponse | null>(null);
 
+  // Tab 4: 4-Language Proprietary Code Studio state (PHP, Go, Rust, Laravel)
+  const mlDefaults = createDefaultMultiLangGenerateRequest('php');
+  let mlLanguage = $state<CodeStudioLanguage>(mlDefaults.language);
+  let mlProjectName = $state(mlDefaults.projectName);
+  let mlVendorName = $state(mlDefaults.vendorName);
+  let mlPackageSlug = $state(mlDefaults.packageSlug);
+  let mlModulePath = $state(mlDefaults.modulePath);
+  let mlDomainEntity = $state(mlDefaults.domainEntity);
+  let mlOutputDir = $state(mlDefaults.outputDir);
+  let mlIncludeDocker = $state(mlDefaults.includeDocker);
+  let mlIncludeCi = $state(mlDefaults.includeCi);
+  let mlIncludeAi = $state(mlDefaults.includeAiDirectives);
+  let mlRunNativeGates = $state(mlDefaults.runNativeGates);
+  let mlAutoProtect = $state(mlDefaults.autoProtectBytecode);
+  let mlBusy = $state(false);
+  let mlError = $state<string | null>(null);
+  let mlPlan = $state<MultiLangPlanResponse | null>(null);
+  let mlResult = $state<MultiLangGenerateResponse | null>(null);
+
   // Live screen-reader announcement
   let statusNotice = $state<string | null>(null);
 
-  const busy = $derived(planning || generating || auditing || runningDemo);
+  const busy = $derived(planning || generating || auditing || runningDemo || mlBusy);
 
   const activePlan = $derived<LaravelPlanResponse | null>(generateResult?.plan ?? planResult);
 
   const activeQualityLabel = $derived.by((): CodeQualityLabel | null => {
+    if (activeTab === 'multi-lang' && mlResult) return mlResult.qualityLabel;
+    if (activeTab === 'multi-lang' && mlPlan) return mlPlan.qualityLabel;
     if (activeTab === 'live-lab' && demoResult) return demoResult.qualityLabel;
     if (generateResult) return generateResult.qualityLabel;
     if (planResult) return planResult.qualityLabel;
@@ -301,6 +335,70 @@
       runningDemo = false;
     }
   }
+
+  function selectMultiLang(lang: CodeStudioLanguage) {
+    mlLanguage = lang;
+    mlPackageSlug = `commerce-${lang}`;
+    mlModulePath = `github.com/${mlVendorName.trim() || 'wallphp'}/commerce-${lang}`;
+    mlAutoProtect = lang === 'php' || lang === 'laravel';
+    mlError = null;
+  }
+
+  function buildMultiLangRequest(): MultiLangGenerateRequest {
+    return {
+      language: mlLanguage,
+      projectName: mlProjectName.trim() || 'WALLPHP Commerce Vault',
+      vendorName: mlVendorName.trim().toLowerCase() || 'wallphp',
+      packageSlug: mlPackageSlug.trim().toLowerCase() || `commerce-${mlLanguage}`,
+      modulePath: mlModulePath.trim() || `github.com/wallphp/commerce-${mlLanguage}`,
+      domainEntity: mlDomainEntity.trim() || 'LicenseOrder',
+      layerProfile: mlLanguage === 'laravel' ? 'enterprise' : 'standard',
+      outputDir: mlOutputDir.trim(),
+      includeDocker: mlIncludeDocker,
+      includeCi: mlIncludeCi,
+      includeAiDirectives: mlIncludeAi,
+      runNativeGates: mlRunNativeGates,
+      autoProtectBytecode: mlAutoProtect && (mlLanguage === 'php' || mlLanguage === 'laravel'),
+      registerProject: false
+    };
+  }
+
+  async function handlePlanMultiLang() {
+    mlBusy = true;
+    mlError = null;
+    statusNotice = `Computing dry-run plan for ${mlLanguage.toUpperCase()} project...`;
+    try {
+      const res = await bridge.PlanProjectGeneration(buildMultiLangRequest());
+      mlPlan = res;
+      mlResult = null;
+      statusNotice = `${res.language.toUpperCase()} dry-run plan ready (${res.plannedFiles.length} planned files).`;
+      onToast(`${res.language.toUpperCase()} plan computed (${res.plannedFiles.length} files)`);
+    } catch (err) {
+      mlError = err instanceof Error ? err.message : 'Unable to compute multi-language plan.';
+      statusNotice = null;
+    } finally {
+      mlBusy = false;
+    }
+  }
+
+  async function handleGenerateMultiLang(event?: SubmitEvent) {
+    event?.preventDefault();
+    mlBusy = true;
+    mlError = null;
+    statusNotice = `Generating and verifying ${mlLanguage.toUpperCase()} project...`;
+    try {
+      const res = await bridge.GenerateMultiLangProject(buildMultiLangRequest());
+      mlResult = res;
+      mlPlan = res.plan;
+      statusNotice = `Generated ${res.filesWrittenCount} ${res.language.toUpperCase()} files (${res.qualityLabel}) in ${res.outputDir}.`;
+      onToast(`Generated ${res.language.toUpperCase()} project (${res.qualityLabel})`);
+    } catch (err) {
+      mlError = err instanceof Error ? err.message : 'Multi-language project generation blocked.';
+      statusNotice = null;
+    } finally {
+      mlBusy = false;
+    }
+  }
 </script>
 
 <div class="workspace-container">
@@ -308,7 +406,7 @@
     <div class="view-header-text">
       <h1 class="view-title">Code Studio</h1>
       <p class="view-subtitle">
-        Laravel 13 (^13.0, PHP 8.3–8.5) modular generator, Laravel Security Guard (LSG-001–LSG-012), and live protected Laravel validation.
+        Multi-language source studio (Laravel 13 · Pure Modern PHP 8.3–8.5 · Go · Rust), Security Guard (LSG-001–LSG-012), native compiler gates, and 1-click WPHP02 bytecode protection.
       </p>
     </div>
     <div class="view-actions">
@@ -1002,7 +1100,7 @@
   <!-- ====================================================================== -->
   <!-- TAB 3: LIVE PROTECTED LARAVEL LAB                                      -->
   <!-- ====================================================================== -->
-  {:else}
+  {:else if activeTab === 'live-lab'}
     <div
       id="cs-panel-live-lab"
       role="tabpanel"
@@ -1372,6 +1470,209 @@
                     <td class="mono tabular text-secondary">{test.exitCode}</td>
                     <td class="mono text-secondary">{test.errorOutput}</td>
                     <td class="text-secondary">{test.summary}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      {/if}
+    </div>
+  {/if}
+
+  <!-- ====================================================================== -->
+  <!-- TAB 4: MULTI-LANGUAGE STUDIO (PHP · GO · RUST · LARAVEL + WPHP02)      -->
+  <!-- ====================================================================== -->
+  {#if activeTab === 'multi-lang'}
+    <div
+      id="cs-panel-multi-lang"
+      role="tabpanel"
+      aria-labelledby="cs-tab-multi-lang"
+      style="display: flex; flex-direction: column; gap: 16px;"
+    >
+      {#if mlError}
+        <Banner variant="error" title="Multi-language generation or plan blocked" message={mlError} />
+      {/if}
+
+      <section class="panel" aria-labelledby="cs-multilang-heading">
+        <div class="section-header">
+          <h2 id="cs-multilang-heading" class="section-title">
+            Proprietary 4-Language Generator &amp; Native Gate Runner
+          </h2>
+          <StatusBadge
+            status={mlPlan?.toolchainReady === false ? 'Warning' : 'Verified'}
+            label={mlPlan ? `${mlPlan.toolchainName}: ${mlPlan.toolchainVersion || 'ready'}` : 'PHP · Go · Rust · Laravel'}
+          />
+        </div>
+
+        <div
+          role="radiogroup"
+          aria-label="Target programming language"
+          style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 16px;"
+        >
+          {#each LANGUAGES as lang (lang.id)}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mlLanguage === lang.id}
+              class="panel"
+              style={`text-align: left; cursor: pointer; padding: 12px; border: 1px solid ${
+                mlLanguage === lang.id ? 'var(--accent)' : 'var(--border-subtle)'
+              }; background: ${mlLanguage === lang.id ? 'var(--surface-elevated)' : 'var(--surface-base)'};`}
+              onclick={() => selectMultiLang(lang.id)}
+            >
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px;">
+                <strong style="color: var(--text-primary); font-size: 0.9rem;">{lang.title}</strong>
+                <span class="mono text-caption" style="color: var(--accent-text);">{lang.badge}</span>
+              </div>
+              <div class="text-caption text-muted">{lang.subtitle}</div>
+            </button>
+          {/each}
+        </div>
+
+        <form onsubmit={handleGenerateMultiLang} novalidate style="display: flex; flex-direction: column; gap: 14px;">
+          <div class="form-grid">
+            <div class="field">
+              <label for="ml-project-name" class="field-label">Project Name</label>
+              <input id="ml-project-name" type="text" class="input" bind:value={mlProjectName} />
+            </div>
+            <div class="field">
+              <label for="ml-package-slug" class="field-label">Package / Crate / Binary Slug</label>
+              <input id="ml-package-slug" type="text" class="input mono" bind:value={mlPackageSlug} />
+            </div>
+            <div class="field">
+              <label for="ml-domain-entity" class="field-label">Primary Domain Entity</label>
+              <input id="ml-domain-entity" type="text" class="input mono" bind:value={mlDomainEntity} />
+            </div>
+            {#if mlLanguage === 'go'}
+              <div class="field">
+                <label for="ml-module-path" class="field-label">Go Module Path</label>
+                <input id="ml-module-path" type="text" class="input mono" bind:value={mlModulePath} />
+              </div>
+            {:else}
+              <div class="field">
+                <label for="ml-output-dir" class="field-label">Isolated Output Directory (blank = auto ~/.wallphp/generated)</label>
+                <input
+                  id="ml-output-dir"
+                  type="text"
+                  class="input mono"
+                  bind:value={mlOutputDir}
+                  placeholder="Leave blank for automatic managed output path"
+                />
+              </div>
+            {/if}
+          </div>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 16px;">
+            <label class="checkbox-row">
+              <input type="checkbox" bind:checked={mlRunNativeGates} />
+              <span>Run Real Native Compiler, Formatter, Test &amp; AN-001..AN-007 Gates</span>
+            </label>
+            {#if mlLanguage === 'php' || mlLanguage === 'laravel'}
+              <label class="checkbox-row">
+                <input type="checkbox" bind:checked={mlAutoProtect} />
+                <span>Auto-Protect Output with WALLPHP Native Bytecode (WPHP02) &amp; Verified ZIP</span>
+              </label>
+            {/if}
+            <label class="checkbox-row">
+              <input type="checkbox" bind:checked={mlIncludeDocker} />
+              <span>Include Dockerfile</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" bind:checked={mlIncludeCi} />
+              <span>Include GitHub Actions CI</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" bind:checked={mlIncludeAi} />
+              <span>Include Static AI Opt-Out Pack</span>
+            </label>
+          </div>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+            <button type="button" class="btn btn-secondary" disabled={busy} onclick={handlePlanMultiLang}>
+              Preview Multi-Language Plan
+            </button>
+            <button type="submit" class="btn btn-primary" disabled={busy}>
+              {mlBusy ? 'Generating & Verifying...' : `Generate & Verify ${mlLanguage.toUpperCase()} Project`}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {#if mlResult}
+        <section class="panel" aria-labelledby="cs-multilang-result-heading">
+          <div class="section-header">
+            <h3 id="cs-multilang-result-heading" class="section-title">
+              Generated {mlResult.language.toUpperCase()} Output &amp; Native Gate Report
+            </h3>
+            <StatusBadge status={mlResult.qualityLabel} label={`Quality: ${mlResult.qualityLabel}`} />
+          </div>
+          <p class="text-caption mono text-secondary" style="margin-bottom: 12px;">
+            Output: {mlResult.outputDir} · {mlResult.filesWrittenCount} files written
+          </p>
+
+          {#if mlResult.verification}
+            <div class="table-wrap" style="margin-bottom: 12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Gate</th>
+                    <th>Command</th>
+                    <th>Status</th>
+                    <th>Duration</th>
+                    <th>Detail</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each mlResult.verification.gates as gate (gate.name)}
+                    <tr>
+                      <td class="mono" style="font-weight: 500;">{gate.name}</td>
+                      <td class="mono text-secondary">{gate.command}</td>
+                      <td>
+                        <StatusBadge status={gate.skipped ? 'Unknown' : gate.passed ? 'PASS' : 'FAIL'} />
+                      </td>
+                      <td class="mono tabular text-secondary">{gate.durationMs} ms</td>
+                      <td class="mono text-secondary">{gate.detail}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
+
+          {#if mlResult.autoProtection}
+            <Banner
+              variant="success"
+              title={`1-Click Automated Bytecode Protection Complete (${mlResult.autoProtection.selectedEngine})`}
+              message={`Encrypted Dir: ${mlResult.autoProtection.outputDir} · Verified ZIP: ${mlResult.autoProtection.zipOutputPath} · 0600 Key Vault: ${mlResult.autoProtection.keyVaultPath} · Zero Plaintext: ${mlResult.autoProtection.zeroPlaintextVerified ? 'PASS' : 'CHECK'}`}
+            />
+          {/if}
+        </section>
+      {:else if mlPlan}
+        <section class="panel" aria-labelledby="cs-multilang-plan-heading">
+          <div class="section-header">
+            <h3 id="cs-multilang-plan-heading" class="section-title">
+              {mlPlan.language.toUpperCase()} Dry-Run Plan ({mlPlan.plannedFiles.length} Files)
+            </h3>
+            <span class="text-caption text-muted">{mlPlan.runtimeTarget}</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Relative Path</th>
+                  <th>Layer</th>
+                  <th>Protection Disposition</th>
+                  <th>Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each mlPlan.plannedFiles as f (f.relPath)}
+                  <tr>
+                    <td class="mono">{f.relPath}</td>
+                    <td class="text-secondary">{f.layer}</td>
+                    <td><StatusBadge status={f.protectionDisposition} label={formatDispositionLabel(f.protectionDisposition)} /></td>
+                    <td class="text-secondary">{f.purpose}</td>
                   </tr>
                 {/each}
               </tbody>

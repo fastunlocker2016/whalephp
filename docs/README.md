@@ -1,6 +1,6 @@
-# WALLPHP Documentation (`v0.8.0`)
+# WALLPHP Documentation (`v0.9.0`)
 
-This is the canonical product, architecture, UX, security, privacy, billing, skill/plugin, native PHP engine, version control, implementation, and release specification index for **WALLPHP**.
+This is the canonical product, architecture, UX, security, privacy, billing, skill/plugin, native PHP bytecode engine, 4-language code generation, version control, implementation, and release specification index for **WALLPHP**.
 
 ## Release Governance, Version Control & Security Policy
 
@@ -32,8 +32,8 @@ This is the canonical product, architecture, UX, security, privacy, billing, ski
 
 ## Pipelines, Platforms & Testing
 
-- [Code generation](02-code-generation/CODE-GENERATION.md)
-- [Protection pipeline](03-protection/PROTECTION-PIPELINE.md)
+- [Code generation (Laravel 13, Pure Modern PHP, Go, Rust)](02-code-generation/CODE-GENERATION.md)
+- [Protection pipeline (`WPHP02` Binary Bytecode, `WPHP01`, `WALLPHP-ENV-V1`)](03-protection/PROTECTION-PIPELINE.md)
 - [Platform compatibility matrix](04-platforms/COMPATIBILITY-MATRIX.md)
 - [Engine compatibility evidence registry](07-REFERENCES/ENGINE-COMPATIBILITY.md)
 - [Testing strategy](06-testing/TEST-STRATEGY.md)
@@ -42,7 +42,7 @@ This is the canonical product, architecture, UX, security, privacy, billing, ski
 
 - [Threat model](05-security/THREAT-MODEL.md)
 - [Security engineering requirements](06-SECURITY/SECURITY.md)
-- [AI protection and anti-nulling specification](05-security/AI-PROTECTION-AND-ANTI-NULLING.md)
+- [AI protection and anti-nulling specification (`AN-001`–`AN-007`)](05-security/AI-PROTECTION-AND-ANTI-NULLING.md)
 - [Formal privacy policy (GDPR & 2026 CCPA/CPRA)](05-security/PRIVACY-POLICY.md)
 - [Public privacy summary](../PRIVACY.md)
 - [Repository AI ignore policy](../.aiignore)
@@ -58,6 +58,7 @@ This is the canonical product, architecture, UX, security, privacy, billing, ski
 - [Engineering mind map](07-implementation/ENGINEERING-MIND-MAP.md)
 - [Phase 1 implementation blueprint](07-implementation/PHASE-1-IMPLEMENTATION-BLUEPRINT.md)
 - [Canonical Roadmap](08-roadmap/ROADMAP.md) & [Roadmap summary](ROADMAP.md)
+- [Phase M01 — Foundation (Completed)](01-PHASE-M01-FOUNDATION/README.md)
 - [Phase M02 — First-Party & Adapter Engine Contracts](02-PHASE-M02-ENGINE-ADAPTERS/README.md)
 - [Phase M03 — Isolated Protected Builds](03-PHASE-M03-PROTECTED-BUILDS/README.md)
 - [Phase M04 — PHP Compatibility Matrix](04-PHASE-M04-PHP-COMPATIBILITY/README.md) & [PHP 8.x Compatibility Plan](04-PHASE-M04-PHP-COMPATIBILITY/MVP-PLAN.md)
@@ -71,6 +72,7 @@ This is the canonical product, architecture, UX, security, privacy, billing, ski
 - [ADR-0001: Platform boundaries](11-decisions/ADR-0001-platform-boundaries.md)
 - [ADR-0002: Payments, plugins, tooling, and AI policy](11-decisions/ADR-0002-payments-plugins-ai-policy.md)
 - [ADR-0003: First-party native PHP encryption engine & Rust core](11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)
+- [ADR-0004: Native binary PHP bytecode (`WPHP02`) & multi-language Code Studio](11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)
 
 ## Antigravity Rules, Environment & Workspace Skills
 

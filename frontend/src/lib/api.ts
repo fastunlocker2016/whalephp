@@ -26,6 +26,9 @@ import {
   createSampleReport,
   createSimulatedAutoEncryptResult,
   createSimulatedBootstrapResult,
+  createSimulatedMultiLangGenerate,
+  createSimulatedMultiLangPlan,
+  createSimulatedMultiLangVerify,
   createSimulatedZipExport,
   generateAIDirectiveBundle
 } from './fixtures';
@@ -60,6 +63,11 @@ import type {
   LivePHPValidationRequest,
   LivePHPValidationResult,
   ManagedVerifyResponse,
+  MultiLangGenerateRequest,
+  MultiLangGenerateResponse,
+  MultiLangPlanResponse,
+  MultiLangVerifyRequest,
+  MultiLangVerifyResponse,
   NativeEngineStatusResponse,
   OverviewResponse,
   PHPRuntimeResponse,
@@ -184,14 +192,14 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
       localFirstOnly: this.consent.localFirstOnly,
       aiEgressBlocked: this.consent.blockAIEgress,
       offlineMode: this.consent.offlineMode,
-      appVersion: '0.8.0',
+      appVersion: '0.9.0',
       projectCount: this.projects.length,
       activeJobCount,
       lastInspectionAt: latestJob?.finishedAt ?? latestJob?.startedAt ?? null,
       lastInspectionStatus: latestJob?.state ?? 'Unknown',
       phpCliVersion: `${this.phpRuntime.cli.phpVersion} (${this.phpRuntime.cli.threadSafety})`,
       webSapiStatus: this.phpRuntime.webSapi.status,
-      vendorStatusSummary: 'WALLPHP Native Engine (WPHP01): Verified · Zero Third-Party Licenses',
+      vendorStatusSummary: 'WALLPHP Native Engine (WPHP02 Bytecode): Verified · Zero Third-Party Licenses',
       licenseStatus: this.billing.licenseStatus,
       warnings: createInitialWarnings(),
       recentProjects: this.projects.slice(0, 5).map((p) => ({ ...p })),
@@ -833,6 +841,35 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
   async ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO> {
     return createSimulatedZipExport(batchId);
   }
+
+  async PlanProjectGeneration(req: MultiLangGenerateRequest): Promise<MultiLangPlanResponse> {
+    const entity = req.domainEntity?.trim();
+    if (entity && !/^[A-Z][A-Za-z0-9]{1,39}$/.test(entity)) {
+      throw new Error('Domain entity must be PascalCase alphanumeric (2..40 chars, e.g. LicenseOrder).');
+    }
+    if (req.outputDir && (req.outputDir.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(req.outputDir))) {
+      throw new Error('Unsafe outputDir rejected: path traversal (..) is not allowed.');
+    }
+    return createSimulatedMultiLangPlan(req);
+  }
+
+  async GenerateMultiLangProject(req: MultiLangGenerateRequest): Promise<MultiLangGenerateResponse> {
+    const entity = req.domainEntity?.trim();
+    if (entity && !/^[A-Z][A-Za-z0-9]{1,39}$/.test(entity)) {
+      throw new Error('Domain entity must be PascalCase alphanumeric (2..40 chars, e.g. LicenseOrder).');
+    }
+    if (req.outputDir && (req.outputDir.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(req.outputDir))) {
+      throw new Error('Unsafe outputDir rejected: path traversal (..) is not allowed.');
+    }
+    return createSimulatedMultiLangGenerate(req, this.autoBatchSeq++);
+  }
+
+  async VerifyGeneratedProject(req: MultiLangVerifyRequest): Promise<MultiLangVerifyResponse> {
+    if (!req.targetDir.trim() || /(^|[\\/])\.\.([\\/]|$)/.test(req.targetDir)) {
+      throw new Error('Provide a safe target directory without path traversal.');
+    }
+    return createSimulatedMultiLangVerify(req);
+  }
 }
 
 export class HttpRpcDesktopBridge implements DesktopAppBridge {
@@ -1029,6 +1066,18 @@ export class HttpRpcDesktopBridge implements DesktopAppBridge {
   ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO> {
     return this.invoke<BatchZipExportDTO>('ExportEncryptedBatchZip', { batchId });
   }
+
+  PlanProjectGeneration(req: MultiLangGenerateRequest): Promise<MultiLangPlanResponse> {
+    return this.invoke<MultiLangPlanResponse>('PlanProjectGeneration', req);
+  }
+
+  GenerateMultiLangProject(req: MultiLangGenerateRequest): Promise<MultiLangGenerateResponse> {
+    return this.invoke<MultiLangGenerateResponse>('GenerateMultiLangProject', req);
+  }
+
+  VerifyGeneratedProject(req: MultiLangVerifyRequest): Promise<MultiLangVerifyResponse> {
+    return this.invoke<MultiLangVerifyResponse>('VerifyGeneratedProject', req);
+  }
 }
 
 export class WailsDesktopBridge implements DesktopAppBridge {
@@ -1203,6 +1252,18 @@ export class WailsDesktopBridge implements DesktopAppBridge {
   ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO> {
     return this.call('ExportEncryptedBatchZip', batchId);
   }
+
+  PlanProjectGeneration(req: MultiLangGenerateRequest): Promise<MultiLangPlanResponse> {
+    return this.call('PlanProjectGeneration', req);
+  }
+
+  GenerateMultiLangProject(req: MultiLangGenerateRequest): Promise<MultiLangGenerateResponse> {
+    return this.call('GenerateMultiLangProject', req);
+  }
+
+  VerifyGeneratedProject(req: MultiLangVerifyRequest): Promise<MultiLangVerifyResponse> {
+    return this.call('VerifyGeneratedProject', req);
+  }
 }
 
 export interface WallphpClient {
@@ -1258,7 +1319,10 @@ export const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
   'PickLocalPHPFiles',
   'AutoImportAndEncrypt',
   'ListAutoEncryptHistory',
-  'ExportEncryptedBatchZip'
+  'ExportEncryptedBatchZip',
+  'PlanProjectGeneration',
+  'GenerateMultiLangProject',
+  'VerifyGeneratedProject'
 ];
 
 function buildDelegatedBridge(

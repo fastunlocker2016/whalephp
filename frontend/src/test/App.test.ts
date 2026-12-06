@@ -609,4 +609,47 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     await screen.findByText(/Automated Encryption Completed — D\.php/i);
     expect(screen.getByText('2 saved locally')).toBeInTheDocument();
   });
+
+  it('switches languages in Code Studio Tab 4 Multi-Language Studio, previews Go/Rust plans, and runs PHP generation with 1-click WPHP02 bytecode protection', async () => {
+    const user = userEvent.setup();
+    mountApp('code-studio');
+
+    // Open Tab 4: Multi-Language Studio (PHP · Go · Rust · Laravel)
+    const mlTab = screen.getByRole('tab', { name: /Multi-Language Studio/i });
+    await user.click(mlTab);
+    expect(mlTab).toHaveAttribute('aria-selected', 'true');
+
+    // 4 language radio cards rendered
+    const radios = screen.getAllByRole('radio');
+    expect(radios).toHaveLength(4);
+    const phpRadio = screen.getByRole('radio', { name: /Pure Modern PHP/i });
+    const goRadio = screen.getByRole('radio', { name: /Go Service/i });
+    const rustRadio = screen.getByRole('radio', { name: /Rust Service/i });
+    expect(phpRadio).toHaveAttribute('aria-checked', 'true');
+
+    // Switch to Go -> Go Module Path field appears, WPHP02 checkbox hides
+    await user.click(goRadio);
+    expect(goRadio).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText('Go Module Path')).toBeInTheDocument();
+    expect(screen.queryByText(/Auto-Protect Output with WALLPHP Native Bytecode/i)).not.toBeInTheDocument();
+
+    // Preview Go dry-run plan
+    await user.click(screen.getByRole('button', { name: 'Preview Multi-Language Plan' }));
+    await screen.findByRole('heading', { name: /GO Dry-Run Plan/i });
+    expect(screen.getByText('go.mod')).toBeInTheDocument();
+
+    // Switch to Rust and generate with native gates
+    await user.click(rustRadio);
+    await user.click(screen.getByRole('button', { name: /Generate & Verify RUST Project/i }));
+    await screen.findByText(/Generated RUST Output & Native Gate Report/i);
+    expect(screen.getByText('cargo_clippy')).toBeInTheDocument();
+    expect(screen.getByText('Quality: Security-reviewed')).toBeInTheDocument();
+
+    // Switch back to Pure Modern PHP and run Generate & Verify with 1-click WPHP02 bytecode auto-protect
+    await user.click(phpRadio);
+    expect(screen.getByText(/Auto-Protect Output with WALLPHP Native Bytecode \(WPHP02\)/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Generate & Verify PHP Project/i }));
+    await screen.findByText(/Generated PHP Output & Native Gate Report/i);
+    expect(screen.getByText(/1-Click Automated Bytecode Protection Complete/i)).toBeInTheDocument();
+  });
 });

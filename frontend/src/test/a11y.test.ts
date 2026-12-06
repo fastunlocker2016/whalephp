@@ -420,10 +420,10 @@ describe('WALLPHP Desktop Accessibility, Design System & WCAG 2.1 AA QA', () => 
   });
 
   it('supports full WAI-ARIA tablist keyboard navigation (ArrowRight, ArrowLeft, Home, End, roving tabindex, tabpanel wiring) across all 4 tab-bearing views', async () => {
-    // 1. CodeStudioView (1 tablist: 3 workspace tabs)
+    // 1. CodeStudioView (1 tablist: 4 workspace tabs including Multi-Language Studio)
     const cs = mountApp('code-studio');
     const csTablist = screen.getByRole('tablist', { name: 'Code Studio workspaces' });
-    await assertWaiAriaTablistKeyboard(csTablist, 3);
+    await assertWaiAriaTablistKeyboard(csTablist, 4);
     cs.unmount();
 
     // 2. AIPolicyView (2 tablists: primary section tabs + generated directive file tabs)

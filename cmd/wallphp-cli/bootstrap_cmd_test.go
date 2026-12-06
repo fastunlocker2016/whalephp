@@ -95,22 +95,31 @@ func TestPreviewServerBootstrapRPCEndpoints(t *testing.T) {
 
 	handler := newPreviewHandler(desktop, distDir)
 
-	// 1. /api/health reports 38 methods.
+	// 1. /api/health reports 41 methods.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4173/api/health", nil)
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"methods":38`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"methods":41`) {
 		t.Fatalf("unexpected health response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 1b. /api/rpc/GetNativeEngineStatus returns valid JSON.
+	// 1b. /api/rpc/GetNativeEngineStatus returns valid WPHP02/WPHP01 JSON.
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4173/api/rpc/GetNativeEngineStatus", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://127.0.0.1:4173")
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"format":"WPHP01`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"format":"WPHP02`) {
 		t.Fatalf("unexpected GetNativeEngineStatus RPC: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 1b2. /api/rpc/PlanProjectGeneration plans a Rust service cleanly.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4173/api/rpc/PlanProjectGeneration", strings.NewReader(`{"language":"rust","projectName":"Acme Engine","domainEntity":"LicenseOrder"}`))
+	req.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"language":"rust"`) || !strings.Contains(rec.Body.String(), `"Cargo.toml"`) {
+		t.Fatalf("unexpected PlanProjectGeneration RPC: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// 1c. /api/rpc/GetAutoWorkspaceInfo returns managed workspace directories.

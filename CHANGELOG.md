@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.9.0] — Automated Native Binary PHP Bytecode (`WPHP02`/`WPHPBC02`), 4-Language Code Studio & Plan Reconciliation (Phase 9)
+
+### Added
+- **Automated First-Party Native Binary PHP Bytecode Engine (`WPHP02` / `WPHPBC02`, [ADR-0004](docs/11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)):**
+  - **Rust Cryptographic Core (`wallphp-crypto-rs` v0.9.0):** Added `FLAG_BYTECODE_PAYLOAD` (`1 << 4`), `WPHPBC02` inner binary magic validation, `--bytecode` CLI mode (`WPHP02` JSON metadata), and binary-safe FFI handling (skips comment stripping and PHP 8.1 open-tag stripping when `FLAG_BYTECODE_PAYLOAD` is set).
+  - **Native PHP Zend Extension (`wallphp_loader` v0.9.0):** Added `wallphp_bytecode.c` / `wallphp_bytecode.h` implementing a bounds-checked binary Zend AST-bytecode serializer/deserializer (`WPHPBC02`, `max_depth=512`, `max_nodes=200000`, `max_string=8MiB`, strict `ZEND_MODULE_API_NO` verification, docblock stripping, PHP 8.1–8.5 compatibility including PHP 8.5 `ZEND_AST_CALLABLE_CONVERT` / `zend_ast_fcc`), `zend_ast_process` compiler hook (`wallphp_ast_process_hook`), and `wallphp_loader_compile_bytecode()` — zero PHP source text stored on disk or decrypted in RAM at runtime.
+  - **Go Automated Bytecode Pipeline (`internal/nativeengine`):** Automatically precompiles eligible `.php` files to `WPHPBC02` and seals them into `WPHP02` frames inside `Adapter.Encode` (safely falling back to `WPHP01` only for files containing `__halt_compiler()`), with live PHP + OPcache + ABI-mismatch fail-closed tests (`TestLiveNativeBytecodeWPHP02AndABIMismatch`).
+- **Unified Proprietary 4-Language Code Studio (`internal/codegen`, `internal/app`, `wallphp-cli generate`, Desktop UI Tab 4):**
+  - Generates clean, runnable, idiomatic proprietary applications in **Laravel 13**, **Pure Modern PHP 8.3–8.5**, **Go 1.24–1.26**, and **Rust 2021** (zero external crates).
+  - Runs real language-native verification gates before elevating quality labels: `php -l` + live PHP smoke + `LSG-001`–`LSG-012` (PHP/Laravel), `gofmt` + `go vet` + `go test -race` + `go build` (Go), `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test` + `cargo build` (Rust), and `AN-001`–`AN-007` across all four languages.
+  - Supports 1-click **`AutoProtectBytecode`** (`--protect-bytecode`) directly from Code Studio for PHP and Laravel outputs into verified `WPHP02` bytecode + SHA-256 ZIP + `0600` key vault.
+  - Added 3 new Desktop/HTTP-RPC bridge methods (`PlanProjectGeneration`, `GenerateMultiLangProject`, `VerifyGeneratedProject` -> **41 total RPC methods**), `wallphp-cli generate` subcommand, and Tab 4 **Multi-Language Studio (PHP · Go · Rust · Laravel)** in `CodeStudioView.svelte`.
+- **Architecture & Documentation Reconciliation:**
+  - Authored [ADR-0004](docs/11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md) and corrected all 11 documentation errors/contradictions across `docs/` (exact little-endian `WPHP01`/`WPHP02` wire layout, exact `AN-001`–`AN-007` table, actual repository tree, Phase M01 completion status, unified `ENGINEERING-PLAN.md` & `ENGINEERING-MIND-MAP.md`, PHP 8.5 ABI `20250925` in `COMPATIBILITY-MATRIX.md`, `REVERSE-ENGINEERING-THREATS.md`, `CODE-GENERATION.md`, `ROADMAP.md`, and `docs/README.md`).
+
+---
+
 ## [0.8.0] — Production Anti-Leak Engine, Version Control & GitHub Governance (Phase 8)
 
 ### Added

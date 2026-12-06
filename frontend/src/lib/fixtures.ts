@@ -1290,7 +1290,7 @@ export const HONEST_QUALITY_NOTICE =
   'Generated code is a template output, not proof of correctness or 100% production readiness. Quality labels advance only when real Composer, PHP syntax, framework boot, migration, test, security audit, and live execution gates pass on the target platform.';
 
 export const HONEST_PROTECTION_BOUNDARY_NOTICE =
-  'WALLPHP-ENV-V1 provides portable AES-256-GCM confidentiality-at-rest and Ed25519 tamper verification in userland PHP; it cannot stop a privileged host administrator inspecting runtime memory. Native in-RAM Zend bytecode compilation requires a customer-licensed PHPcube or ionCube Encoder 15 installation.';
+  'WALLPHP Native Bytecode Engine (WPHP02/WPHPBC02) precompiles PHP into encrypted, Ed25519-signed binary Zend AST-bytecode executed in RAM via wallphp_loader.so with zero PHP source text on disk or in RAM and zero third-party licenses. WALLPHP-ENV-V1 provides portable AES-256-GCM confidentiality-at-rest and Ed25519 tamper verification in userland PHP for restricted shared hosts; neither mechanism can stop a privileged root host administrator inspecting runtime memory.';
 
 export const LARAVEL_13_REQUIRED_EXTENSIONS = [
   'ctype',
@@ -2494,19 +2494,19 @@ export function createManagedVerifyResponse(env: EnvironmentStatusResponse): Man
 }
 
 export const NATIVE_ENGINE_HONESTY_NOTICE =
-  'WALLPHP Native Engine (WPHP01) is 100% first-party proprietary technology (Rust cryptographic core + native PHP Zend extension wallphp_loader) with AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 path binding, license expiry, domain lock, anti-debugger guards, and in-RAM Zend compilation (zero userland eval(), zero third-party licenses). Each target PHP minor version requires its ABI-matched wallphp_loader binary; native loading raises reverse-engineering cost significantly but cannot mathematically stop a privileged root host administrator inspecting process RAM.';
+  'WALLPHP Native Engine (WPHP02 / WPHPBC02 binary bytecode) is 100% first-party proprietary technology (Rust cryptographic core + native PHP Zend extension wallphp_loader) with binary Zend AST-bytecode precompilation, AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 path binding, license expiry, domain lock, anti-debugger guards, and in-RAM Zend AST injection (zero PHP source text on disk or in RAM, zero userland eval(), zero third-party licenses). Each target PHP minor version requires its ABI-matched wallphp_loader binary; native bytecode loading raises reverse-engineering cost significantly but cannot mathematically stop a privileged root host administrator inspecting process RAM.';
 
 export function createInitialNativeEngineStatus(): import('./types').NativeEngineStatusResponse {
   return {
     ready: true,
     encoderReady: true,
     encoderPath: '/home/developer/whalephp/bin/native/wallphp-encoder',
-    encoderVersion: 'wallphp-encoder 0.1.0 (WPHP01; Rust+OpenSSL3)',
+    encoderVersion: 'wallphp-encoder 0.9.0 (WPHP02/WPHPBC02; Rust+OpenSSL3)',
     loaderReady: true,
     loaderPath: '/home/developer/whalephp/bin/native/wallphp_loader_php8.3.so',
-    loaderVersion: '0.1.0',
-    coreVersion: 'WALLPHP-Native-Core/0.1.0 (WPHP01; Rust+OpenSSL3)',
-    format: 'WPHP01 (AES-256-GCM + Ed25519 + HKDF-SHA256)',
+    loaderVersion: '0.9.0',
+    coreVersion: 'WALLPHP-Native-Core/0.9.0 (WPHP02/WPHPBC02; Rust+OpenSSL3)',
+    format: 'WPHP02 (WPHPBC02 Binary Bytecode + AES-256-GCM + Ed25519 + HKDF-SHA256)',
     phpBinary: '/usr/bin/php',
     phpVersion: '8.3.6',
     phpVersionId: 80306,
@@ -2522,7 +2522,7 @@ export function createInitialNativeEngineStatus(): import('./types').NativeEngin
       'Windows VC16/VC17 DLL (config.w32 ready)'
     ],
     notes:
-      '100% first-party WALLPHP Native Engine ready (PHP 8.3.6 · Zend API 20230831 · zero userland eval · zero third-party licenses).',
+      '100% first-party WALLPHP Native Bytecode Engine ready (WPHP02 · PHP 8.3.6 · Zend API 20230831 · zero userland eval · zero third-party licenses).',
     honestyNotice: NATIVE_ENGINE_HONESTY_NOTICE
   };
 }
@@ -2530,11 +2530,11 @@ export function createInitialNativeEngineStatus(): import('./types').NativeEngin
 export function createLiveNativeDemoResult(): import('./types').LiveNativeDemoResponse {
   return {
     passed: true,
-    engine: 'WALLPHP Native Engine (wallphp_loader)',
-    format: 'WPHP01',
-    encoderVersion: 'wallphp-encoder 0.1.0 (WPHP01; Rust+OpenSSL3)',
+    engine: 'WALLPHP Native Bytecode Engine (wallphp_loader)',
+    format: 'WPHP02',
+    encoderVersion: 'wallphp-encoder 0.9.0 (WPHP02/WPHPBC02; Rust+OpenSSL3)',
     loaderPath: '/home/developer/whalephp/bin/native/wallphp_loader_php8.3.so',
-    loaderVersion: '0.1.0',
+    loaderVersion: '0.9.0',
     phpVersion: '8.3.6',
     zendModuleApiNo: 20230831,
     protectedFilesCount: 2,
@@ -2546,7 +2546,7 @@ export function createLiveNativeDemoResult(): import('./types').LiveNativeDemoRe
       app: 'WALLPHP Proprietary Server Demo',
       sapi: 'cli',
       php_version: '8.3.6',
-      loader: { engine: 'WALLPHP Native Loader', format: 'WPHP01', protected_files_loaded: 2, uses_userland_eval: false },
+      loader: { engine: 'WALLPHP Native Loader', format: 'WPHP02', bytecode_supported: true, bytecode_files_loaded: 2, protected_files_loaded: 2, uses_userland_eval: false },
       quote: { tier: 'pro', seats: 5, total_cents: 10200, real_file: 'SecretPricingEngine.php', real_dir: 'app' }
     }),
     httpStatus: 200,
@@ -2555,7 +2555,7 @@ export function createLiveNativeDemoResult(): import('./types').LiveNativeDemoRe
       app: 'WALLPHP Proprietary Server Demo',
       sapi: 'cli-server',
       php_version: '8.3.6',
-      loader: { engine: 'WALLPHP Native Loader', format: 'WPHP01', protected_files_loaded: 2, uses_userland_eval: false },
+      loader: { engine: 'WALLPHP Native Loader', format: 'WPHP02', bytecode_supported: true, bytecode_files_loaded: 2, protected_files_loaded: 2, uses_userland_eval: false },
       quote: { tier: 'enterprise', seats: 10, total_cents: 41650, real_file: 'SecretPricingEngine.php', real_dir: 'app' }
     }),
     opcacheCompatible: true,
@@ -2764,6 +2764,183 @@ export function createSimulatedZipExport(batchId: string): import('./types').Bat
     contentBase64: 'UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=='
   };
 }
+
+export function createDefaultMultiLangGenerateRequest(
+  language: import('./types').CodeStudioLanguage = 'php'
+): import('./types').MultiLangGenerateRequest {
+  return {
+    language,
+    projectName: 'WALLPHP Commerce Vault',
+    vendorName: 'wallphp',
+    packageSlug: `commerce-${language}`,
+    modulePath: `github.com/wallphp/commerce-${language}`,
+    domainEntity: 'LicenseOrder',
+    layerProfile: language === 'laravel' ? 'enterprise' : 'standard',
+    outputDir: '',
+    includeDocker: true,
+    includeCi: true,
+    includeAiDirectives: true,
+    runNativeGates: true,
+    autoProtectBytecode: language === 'php' || language === 'laravel',
+    registerProject: false
+  };
+}
+
+export function createSimulatedMultiLangPlan(
+  req: import('./types').MultiLangGenerateRequest
+): import('./types').MultiLangPlanResponse {
+  const entity = req.domainEntity.trim() || 'LicenseOrder';
+  const slug = req.packageSlug.trim() || `commerce-${req.language}`;
+  const meta: Record<
+    import('./types').CodeStudioLanguage,
+    { runtimeTarget: string; toolchainName: string; toolchainVersion: string; files: LaravelPlannedFileDTO[] }
+  > = {
+    laravel: {
+      runtimeTarget: 'PHP 8.3–8.5 · Laravel ^13.0',
+      toolchainName: 'php',
+      toolchainVersion: 'PHP 8.3.6 (cli)',
+      files: [
+        { relPath: 'composer.json', layer: 'Packaging', protectionDisposition: 'intentionally_readable', purpose: 'Laravel 13 ^13.0 manifest' },
+        { relPath: `app/Domain/${entity}PolicyEngine.php`, layer: 'Domain', protectionDisposition: 'protected', purpose: 'Proprietary rules (WPHP02 bytecode target)' },
+        { relPath: `app/Services/${entity}PricingService.php`, layer: 'Service', protectionDisposition: 'protected', purpose: 'Pricing engine (WPHP02 bytecode target)' },
+        { relPath: 'public/index.php', layer: 'Entrypoint', protectionDisposition: 'intentionally_readable', purpose: 'HTTP front controller' }
+      ]
+    },
+    php: {
+      runtimeTarget: 'Pure Modern PHP 8.3–8.5 (declare(strict_types=1), PSR-4)',
+      toolchainName: 'php',
+      toolchainVersion: 'PHP 8.3.6 (cli)',
+      files: [
+        { relPath: 'composer.json', layer: 'Packaging & PSR-4', protectionDisposition: 'intentionally_readable', purpose: 'PHP ^8.3 manifest' },
+        { relPath: `src/Domain/${entity}Policy.php`, layer: 'Domain Policy', protectionDisposition: 'protected', purpose: 'Backed enum & pricing rules (WPHP02 bytecode target)' },
+        { relPath: `src/Service/${entity}Engine.php`, layer: 'Application Service', protectionDisposition: 'protected', purpose: 'Quote engine (WPHP02 bytecode target)' },
+        { relPath: 'src/Http/Router.php', layer: 'HTTP Routing', protectionDisposition: 'protected', purpose: 'JSON router & AIPREF Content-Usage headers' },
+        { relPath: 'public/index.php', layer: 'HTTP Entrypoint', protectionDisposition: 'intentionally_readable', purpose: 'Front controller & autoloader' },
+        { relPath: 'tests/smoke_test.php', layer: 'Verification', protectionDisposition: 'excluded', purpose: 'Live PHP smoke test suite' }
+      ]
+    },
+    go: {
+      runtimeTarget: 'Go 1.24–1.26 (stdlib net/http + log/slog, zero external deps)',
+      toolchainName: 'go',
+      toolchainVersion: 'go version go1.26.0 linux/amd64',
+      files: [
+        { relPath: 'go.mod', layer: 'Module', protectionDisposition: 'intentionally_readable', purpose: 'Zero-external-dependency Go module' },
+        { relPath: `cmd/${slug}/main.go`, layer: 'Entrypoint', protectionDisposition: 'intentionally_readable', purpose: 'Graceful net/http server + slog JSON' },
+        { relPath: 'internal/service/service.go', layer: 'Service', protectionDisposition: 'intentionally_readable', purpose: 'Domain service layer' },
+        { relPath: 'internal/httpapi/handler.go', layer: 'HTTP API', protectionDisposition: 'intentionally_readable', purpose: '/healthz & /api/v1/quote with AIPREF headers' },
+        { relPath: 'internal/service/service_test.go', layer: 'Unit Tests', protectionDisposition: 'excluded', purpose: 'Race-tested unit suite' }
+      ]
+    },
+    rust: {
+      runtimeTarget: 'Rust 2021 (#![forbid(unsafe_code)], zero external crates default)',
+      toolchainName: 'cargo',
+      toolchainVersion: 'cargo 1.85.0',
+      files: [
+        { relPath: 'Cargo.toml', layer: 'Crate Manifest', protectionDisposition: 'intentionally_readable', purpose: 'Zero-crate Rust 2021 manifest' },
+        { relPath: 'src/lib.rs', layer: 'Library Root', protectionDisposition: 'intentionally_readable', purpose: '#![forbid(unsafe_code)] root' },
+        { relPath: 'src/domain.rs', layer: 'Domain', protectionDisposition: 'intentionally_readable', purpose: 'Typed Tier enum & deterministic pricing' },
+        { relPath: 'src/service.rs', layer: 'Service', protectionDisposition: 'intentionally_readable', purpose: 'Validated service facade & tests' },
+        { relPath: 'src/main.rs', layer: 'CLI Entrypoint', protectionDisposition: 'intentionally_readable', purpose: 'Zero-panic JSON CLI entrypoint' }
+      ]
+    }
+  };
+  const info = meta[req.language] ?? meta.php;
+  const protectedCount = info.files.filter((f) => f.protectionDisposition === 'protected').length;
+  const readableCount = info.files.filter((f) => f.protectionDisposition === 'intentionally_readable').length;
+  return {
+    plannedAt: new Date().toISOString(),
+    language: req.language,
+    runtimeTarget: info.runtimeTarget,
+    toolchainName: info.toolchainName,
+    toolchainReady: true,
+    toolchainVersion: info.toolchainVersion,
+    supportsNativeBytecode: req.language === 'php' || req.language === 'laravel',
+    plannedFiles: info.files,
+    protectedTargetCount: protectedCount,
+    readableTargetCount: readableCount,
+    qualityLabel: 'Planned',
+    warnings: [],
+    honestQualityNotice: HONEST_QUALITY_NOTICE,
+    honestProtectionBoundary: HONEST_PROTECTION_BOUNDARY_NOTICE
+  };
+}
+
+export function createSimulatedMultiLangVerify(
+  req: import('./types').MultiLangVerifyRequest
+): import('./types').MultiLangVerifyResponse {
+  const gatesByLang: Record<import('./types').CodeStudioLanguage, import('./types').NativeGateCheckDTO[]> = {
+    laravel: [
+      { name: 'php_syntax', command: 'php -l (all .php files)', passed: true, skipped: false, durationMs: 42, detail: 'php -l passed on 24 PHP files' },
+      { name: 'laravel_smoke_test', command: 'php tests/smoke_bootstrap.php', passed: true, skipped: false, durationMs: 31, detail: 'passed (exit 0)' },
+      { name: 'laravel_security_guard', command: 'LSG-001..LSG-012 + AN-001..AN-007', passed: true, skipped: false, durationMs: 18, detail: 'errors=0 warnings=0 files=28' }
+    ],
+    php: [
+      { name: 'php_syntax', command: 'php -l (all .php files)', passed: true, skipped: false, durationMs: 24, detail: 'php -l passed on 6 PHP files' },
+      { name: 'php_smoke_test', command: 'php tests/smoke_test.php', passed: true, skipped: false, durationMs: 19, detail: '{"smoke_passed":true,"total_cents":41650}' },
+      { name: 'anti_null_secret_scan', command: 'AN-001..AN-007 static scan', passed: true, skipped: false, durationMs: 6, detail: 'findings=0 blocking=0' }
+    ],
+    go: [
+      { name: 'gofmt', command: 'gofmt -l .', passed: true, skipped: false, durationMs: 12, detail: 'all Go files cleanly formatted' },
+      { name: 'go_vet', command: 'go vet ./...', passed: true, skipped: false, durationMs: 140, detail: 'passed (exit 0)' },
+      { name: 'go_build', command: 'go build ./...', passed: true, skipped: false, durationMs: 290, detail: 'passed (exit 0)' },
+      { name: 'go_test', command: 'go test -race -count=1 ./...', passed: true, skipped: false, durationMs: 610, detail: 'ok internal/service & internal/httpapi' },
+      { name: 'anti_null_secret_scan', command: 'AN-001..AN-007 static scan', passed: true, skipped: false, durationMs: 5, detail: 'findings=0 blocking=0' }
+    ],
+    rust: [
+      { name: 'cargo_fmt', command: 'cargo fmt --check', passed: true, skipped: false, durationMs: 35, detail: 'passed (exit 0)' },
+      { name: 'cargo_clippy', command: 'cargo clippy --all-targets -- -D warnings', passed: true, skipped: false, durationMs: 780, detail: '0 warnings' },
+      { name: 'cargo_build', command: 'cargo build', passed: true, skipped: false, durationMs: 520, detail: 'Finished dev profile' },
+      { name: 'cargo_test', command: 'cargo test', passed: true, skipped: false, durationMs: 310, detail: '3 passed; 0 failed' },
+      { name: 'anti_null_secret_scan', command: 'AN-001..AN-007 static scan', passed: true, skipped: false, durationMs: 5, detail: 'findings=0 blocking=0' }
+    ]
+  };
+  const gates = gatesByLang[req.language] ?? gatesByLang.php;
+  return {
+    verifiedAt: new Date().toISOString(),
+    language: req.language,
+    outputDir: req.targetDir,
+    qualityLabel: 'Security-reviewed',
+    allPassed: true,
+    passedCount: gates.length,
+    totalCount: gates.length,
+    gates,
+    antiNullingCount: 0,
+    honestQualityNotice: HONEST_QUALITY_NOTICE
+  };
+}
+
+export function createSimulatedMultiLangGenerate(
+  req: import('./types').MultiLangGenerateRequest,
+  seq = 1
+): import('./types').MultiLangGenerateResponse {
+  const plan = createSimulatedMultiLangPlan(req);
+  const outDir = req.outputDir.trim() || `/home/developer/.wallphp/generated/${req.packageSlug || req.language}-${seq}`;
+  const verification = req.runNativeGates
+    ? createSimulatedMultiLangVerify({ language: req.language, targetDir: outDir })
+    : undefined;
+  const autoProtection =
+    req.autoProtectBytecode && (req.language === 'php' || req.language === 'laravel')
+      ? createSimulatedAutoEncryptResult(
+          { batchLabel: `${req.projectName} (${req.language})`, engine: 'auto', localPaths: [outDir] },
+          seq
+        )
+      : undefined;
+  return {
+    generatedAt: new Date().toISOString(),
+    language: req.language,
+    outputDir: outDir,
+    qualityLabel: autoProtection ? 'Deployment-validated' : verification ? verification.qualityLabel : 'Scaffolded',
+    filesWrittenCount: plan.plannedFiles.length,
+    filesWritten: plan.plannedFiles.map((f) => f.relPath),
+    plan,
+    verification,
+    autoProtection,
+    warnings: [],
+    honestQualityNotice: HONEST_QUALITY_NOTICE,
+    honestProtectionBoundary: HONEST_PROTECTION_BOUNDARY_NOTICE
+  };
+}
+
 
 
 

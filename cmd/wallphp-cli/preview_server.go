@@ -160,7 +160,7 @@ func validateLoopbackAddr(rawAddr string) error {
 }
 
 // newPreviewHandler constructs the hardened HTTP handler serving GET /api/health,
-// POST /api/rpc/<MethodName> for all 31 DesktopApp methods, and static SPA assets from distDir.
+// POST /api/rpc/<MethodName> for all 41 DesktopApp methods, and static SPA assets from distDir.
 func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 	canonicalDist := distDir
 	if abs, err := filepath.Abs(distDir); err == nil {
@@ -181,7 +181,7 @@ func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 		writeRPCJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"mode":    "live-rpc",
-			"methods": 38,
+			"methods": 41,
 		})
 	})
 
@@ -642,6 +642,30 @@ func dispatchPreviewRPC(desktop *app.DesktopApp, method string, body []byte) (an
 			id = strings.TrimSpace(p.ID)
 		}
 		res, err := desktop.ExportEncryptedBatchZip(id)
+		return res, http.StatusBadRequest, err
+
+	case "PlanProjectGeneration":
+		var req app.MultiLangGenerateRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.PlanProjectGeneration(req)
+		return res, http.StatusBadRequest, err
+
+	case "GenerateMultiLangProject":
+		var req app.MultiLangGenerateRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.GenerateMultiLangProject(req)
+		return res, http.StatusBadRequest, err
+
+	case "VerifyGeneratedProject":
+		var req app.MultiLangVerifyRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.VerifyGeneratedProject(req)
 		return res, http.StatusBadRequest, err
 
 	default:

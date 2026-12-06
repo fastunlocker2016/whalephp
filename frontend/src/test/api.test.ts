@@ -535,8 +535,8 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     expect(fallbackAudit.passed).toBe(true);
   });
 
-  it('routes all 38 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
-    expect(ALL_BRIDGE_METHODS).toHaveLength(38);
+  it('routes all 41 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
+    expect(ALL_BRIDGE_METHODS).toHaveLength(41);
 
     const seenMethods: string[] = [];
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -650,7 +650,109 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     });
     await rpc.ListAutoEncryptHistory();
     await rpc.ExportEncryptedBatchZip('batch-001');
+    await rpc.PlanProjectGeneration({
+      language: 'php',
+      projectName: 'Acme Service',
+      vendorName: 'wallphp',
+      packageSlug: 'acme-service',
+      modulePath: '',
+      domainEntity: 'LicenseOrder',
+      layerProfile: 'standard',
+      outputDir: '',
+      includeDocker: true,
+      includeCi: true,
+      includeAiDirectives: true,
+      runNativeGates: true,
+      autoProtectBytecode: true,
+      registerProject: false
+    });
+    await rpc.GenerateMultiLangProject({
+      language: 'rust',
+      projectName: 'Acme Engine',
+      vendorName: 'wallphp',
+      packageSlug: 'acme-engine',
+      modulePath: '',
+      domainEntity: 'LicenseOrder',
+      layerProfile: 'standard',
+      outputDir: '',
+      includeDocker: true,
+      includeCi: true,
+      includeAiDirectives: true,
+      runNativeGates: true,
+      autoProtectBytecode: false,
+      registerProject: false
+    });
+    await rpc.VerifyGeneratedProject({ language: 'go', targetDir: '/tmp/go-svc' });
 
     expect(seenMethods).toEqual([...ALL_BRIDGE_METHODS]);
+  });
+
+  it('plans, generates, and verifies 4-language Code Studio projects in PreviewDesktopBridge with negative validation', async () => {
+    const activeBridge = new PreviewDesktopBridge();
+    const goPlan = await activeBridge.PlanProjectGeneration({
+      language: 'go',
+      projectName: 'Ledger Gateway',
+      vendorName: 'wallphp',
+      packageSlug: 'ledger-gateway',
+      modulePath: 'github.com/wallphp/ledger-gateway',
+      domainEntity: 'LicenseOrder',
+      layerProfile: 'standard',
+      outputDir: '',
+      includeDocker: true,
+      includeCi: true,
+      includeAiDirectives: true,
+      runNativeGates: true,
+      autoProtectBytecode: false,
+      registerProject: false
+    });
+    expect(goPlan.language).toBe('go');
+    expect(goPlan.plannedFiles.some((f) => f.relPath === 'go.mod')).toBe(true);
+
+    const phpGen = await activeBridge.GenerateMultiLangProject({
+      language: 'php',
+      projectName: 'Billing Core',
+      vendorName: 'wallphp',
+      packageSlug: 'billing-core',
+      modulePath: '',
+      domainEntity: 'LicenseOrder',
+      layerProfile: 'standard',
+      outputDir: '',
+      includeDocker: true,
+      includeCi: true,
+      includeAiDirectives: true,
+      runNativeGates: true,
+      autoProtectBytecode: true,
+      registerProject: false
+    });
+    expect(phpGen.language).toBe('php');
+    expect(phpGen.qualityLabel).toBe('Deployment-validated');
+    expect(phpGen.verification?.allPassed).toBe(true);
+    expect(phpGen.autoProtection?.zeroPlaintextVerified).toBe(true);
+
+    const verified = await activeBridge.VerifyGeneratedProject({
+      language: 'rust',
+      targetDir: '/tmp/rust-core'
+    });
+    expect(verified.language).toBe('rust');
+    expect(verified.allPassed).toBe(true);
+
+    await expect(
+      activeBridge.GenerateMultiLangProject({
+        language: 'php',
+        projectName: 'Bad',
+        vendorName: 'wallphp',
+        packageSlug: 'bad',
+        modulePath: '',
+        domainEntity: 'bad_entity',
+        layerProfile: 'standard',
+        outputDir: '',
+        includeDocker: false,
+        includeCi: false,
+        includeAiDirectives: false,
+        runNativeGates: false,
+        autoProtectBytecode: false,
+        registerProject: false
+      })
+    ).rejects.toThrow(/PascalCase/i);
   });
 });

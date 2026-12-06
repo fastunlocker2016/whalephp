@@ -18,7 +18,7 @@ Unicode True
 !define APP_NAME "WALLPHP Desktop"
 !define APP_PUBLISHER "WALLPHP"
 !ifndef APP_VERSION
-  !define APP_VERSION "0.8.0"
+  !define APP_VERSION "0.9.0"
 !endif
 !define APP_EXE "wallphp.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WALLPHP"

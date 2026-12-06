@@ -108,11 +108,14 @@ func (a *DesktopApp) GetAutoWorkspaceInfo() (AutoWorkspaceInfo, error) {
 
 	recommended := string(protection.EngineSealedEnvelope)
 	reason := "Portable WALLPHP-ENV-V1 (AES-256-GCM + Ed25519) works immediately on Windows and Linux PHP without installing a local .so extension."
-	if nativeStatus.Ready {
+	if nativeStatus.Ready && nativeStatus.BytecodeSupported {
+		recommended = string(protection.EngineWALLPHPNative)
+		reason = fmt.Sprintf("100%% first-party WALLPHP Native Bytecode Engine (WPHP02/%s · Rust encoder + wallphp_loader for PHP %s) is ready locally — zero PHP source in RAM and zero userland eval().", nativeStatus.BytecodeFormat, nativeStatus.PHPVersion)
+	} else if nativeStatus.Ready {
 		recommended = string(protection.EngineWALLPHPNative)
 		reason = fmt.Sprintf("100%% first-party WALLPHP Native Engine (WPHP01 · Rust encoder + wallphp_loader for PHP %s) is ready locally with zero userland eval().", nativeStatus.PHPVersion)
 	} else if nativeStatus.EncoderReady {
-		reason = fmt.Sprintf("Rust wallphp-encoder is ready for WPHP01 builds (for Linux PHP 8.1–8.5 servers); Auto mode uses Portable Envelope locally so live PHP verification works immediately on %s.", runtime.GOOS)
+		reason = fmt.Sprintf("Rust wallphp-encoder is ready for WPHP02/WPHP01 builds (for Linux PHP 8.1–8.5 servers); Auto mode uses Portable Envelope locally so live PHP verification works immediately on %s.", runtime.GOOS)
 	}
 
 	history := a.loadAutoEncryptHistory(ctx)

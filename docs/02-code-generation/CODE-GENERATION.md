@@ -1,41 +1,25 @@
-# WALLPHP Code Generation Architecture
+# WALLPHP Multi-Language Code Generation Architecture (`v0.9.0`)
 
 ## Objective
-Generate complete, maintainable application source projects, not isolated snippets. Output includes source, configuration examples, migrations, tests, CI, deployment files, docs and dependency inventory.
+Generate complete, modular, verifiable application source projects across **four first-class languages** — **Laravel 13**, **Pure Modern PHP (8.3–8.5)**, **Go (1.24–1.26)**, and **Rust (2021)** — not isolated snippets. Every generated project includes modular domain/service layers, configuration examples (`.env.example`, zero real secrets), automated tests, CI workflows, deployment files, and native compiler/security verification gates, plus **1-click automated WALLPHP `WPHP02` binary bytecode protection** for PHP and Laravel projects (see [ADR-0004](../11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)).
 
-## Template families
+## Four First-Class Template Families (`internal/codegen`)
 
-### PHP / Laravel (Laravel 13 `^13.0`, PHP 8.3–8.5)
-Use official Laravel installer/Composer skeleton (`official_composer` via allowlisted `composer create-project laravel/laravel` with explicit argument arrays, zero shell interpolation) or WALLPHP's zero-network deterministic offline blueprint (`blueprint` for air-gapped workstations and fast tests); never reimplement Laravel's core framework. Generate routes, controllers, middleware, requests, resources, models, migrations, factories, seeders, policies, services, jobs, events, notifications, tests, Composer scripts, static-analysis/formatting config, Nginx security headers, static AI opt-out directives, CI, and deployment notes as required.
-
-#### Laravel 13 Dual-Mode Scaffold & Security Guard Architecture
+### 1. Laravel 13 (`laravel` — Laravel `^13.0`, PHP `8.3–8.5`)
+Uses official Laravel Composer scaffolding (`official_composer` via allowlisted `composer create-project laravel/laravel` with explicit argument arrays, zero shell interpolation) or WALLPHP's zero-network deterministic offline blueprint (`blueprint` for air-gapped workstations and fast CI); never reimplements Laravel's core framework. Includes 14 configurable logical layers (`minimal`, `standard`, `enterprise`), migrations, policies, FormRequests, repositories, events, jobs, Nginx security headers, static AI opt-out directives, CI workflow, and read-only **Laravel Security Guard (`LSG-001`–`LSG-012` + `AN-001`–`AN-007`)**.
 
 ```mermaid
 flowchart TD
-  SPEC["Validated LaravelSpec (Laravel ^13.0 · PHP ^8.3 · LayerProfile)"] --> PRE["13-Extension Official Laravel 13 Preflight (ctype, curl, dom, fileinfo, filter, hash, mbstring, openssl, pcre, pdo, session, tokenizer, xml + pdo_sqlite, sodium)"]
-  PRE --> MODE{"Select Scaffold Mode"}
-
-  MODE -->|"official_composer"| COMP["Allowlisted composer create-project laravel/laravel (Argument Array · Bounded Output · Timeout)"]
-  COMP --> OVERLAY["Overlay WALLPHP Modular Domain Layers, Security Headers, AI Directives & Tests"]
-
-  MODE -->|"blueprint (Air-Gapped)"| BP["Deterministic Offline Laravel 13 Blueprint Generator (Zero Network · Zero Real .env Secrets)"]
-
-  OVERLAY --> ISO["Fresh Isolated Output Workspace (Read-Only Guarantee on Existing Repos)"]
-  BP --> ISO
-
-  ISO --> GUARD["Read-Only Laravel Security Guard (internal/codegen · Symlink-Safe · FuzzAuditLaravelSecurity)"]
-  GUARD --> LSG["LSG-001..LSG-012 Static Rules (Debug, Secrets, Mass Assign, Raw SQL, Blade XSS, RCE, env(), CORS/CSRF, Headers/AI, Public Entry, Composer, Symlinks)"]
-  GUARD --> AN["AN-001..AN-006 Anti-Nulling & RE Surface Indicators (internal/aipolicy)"]
-
-  LSG --> GATES["Native Laravel Verification Gates (composer validate, php -l, Framework Boot, SQLite Migrations, artisan test / Smoke Tests, Dependency Audit)"]
-  AN --> GATES
-
-  GATES -->|"Optional Phase 3 Handoff"| PROT["Protection Pipeline (DefaultLaravelPolicy + WALLPHP-ENV-V1 · Live CLI/HTTP + 4-Vector Tamper Verify)"]
+  SPEC["Validated Spec (Laravel / PHP / Go / Rust · LayerProfile)"] --> PRE["Read-Only Toolchain Preflight (PHP 13 Exts · Composer · Go · Cargo/Clippy)"]
+  PRE --> GEN["Isolated Multi-Language Generator (internal/codegen · Non-Empty Dir Refused)"]
+  GEN --> AUDIT["Static Security & Secret Audit (LSG-001..LSG-012 · AN-001..AN-007)"]
+  AUDIT --> GATES["Language-Native Compiler & Test Gates<br/>PHP: php -l + smoke/artisan test<br/>Go: gofmt + go vet + go test -race + go build<br/>Rust: cargo fmt + clippy -D warnings + cargo test + cargo build"]
+  GATES -->|"PHP / Laravel 1-Click Handoff"| PROT["WALLPHP Native Bytecode Engine (WPHP02/WPHPBC02 · Live CLI/HTTP + 6-Vector Verify)"]
   GATES --> REPORT["Deterministic SHA-256 Evidence Report & Honest Quality Label"]
   PROT --> REPORT
 ```
 
-#### Laravel Security Guard Rules (`LSG-001`–`LSG-012` + `AN-001`–`AN-006`)
+#### Laravel Security Guard Rules (`LSG-001`–`LSG-012` + `AN-001`–`AN-007`)
 
 | Rule ID | Check Scope |
 |---|---|
@@ -50,53 +34,29 @@ flowchart TD
 | `LSG-009` | Missing HTTP security response headers middleware or missing static AI opt-out directives |
 | `LSG-010` | Stray PHP entrypoints or disallowed hidden dotfiles/directories inside `public/` |
 | `LSG-011` | `minimum-stability: dev` without `prefer-stable: true`, or missing `composer.lock` |
-| `LSG-012` | Symlink escape refusal and integrated `AN-001`–`AN-006` anti-nulling / reverse-engineering surface checks |
+| `LSG-012` | Symlink escape refusal and integrated `AN-001`–`AN-007` anti-nulling / secret-leak checks |
 
-> Static checks detect known anti-patterns and misconfigurations; passing `LSG-001`–`LSG-012` and `AN-001`–`AN-006` does **not** guarantee 100% security or prove the absence of runtime/logic vulnerabilities.
+> Static checks detect known anti-patterns and misconfigurations; passing `LSG-001`–`LSG-012` and `AN-001`–`AN-007` does **not** guarantee 100% security or prove the absence of runtime/logic vulnerabilities.
 
-### Go
-Generate Go module with cmd entrypoints, internal packages, handlers, middleware, domain types, service interfaces, SQL migrations, repositories, config validation, structured logging, health endpoints, tests, formatting and vulnerability checks.
+### 2. Pure Modern PHP (`php` — PHP `8.3–8.5`, `declare(strict_types=1)`)
+Generates a zero-framework, zero-network-required PSR-4 modular PHP application designed from the ground up for clean separation between public entrypoints and **`WPHP02` binary bytecode-protected** proprietary business logic:
+- **Layout:** `composer.json` (`php: ^8.3`, PSR-4 `src/`), `src/Config/AppConfig.php`, `src/Domain/<Entity>Policy.php` (bytecode target), `src/Service/<Entity>Engine.php` (bytecode target), `src/Http/Router.php`, `public/index.php`, `tests/smoke_test.php`, `.env.example`, optional static AI opt-out bundle (`public/robots.txt`, `public/.well-known/{ai.txt,ai.json,tdmrep.json}`, `.aiignore`), `Dockerfile`, `.github/workflows/ci.yml`.
+- **Native Verification Gates:** `php -l` on every `.php` file, live execution of `tests/smoke_test.php`, `AN-001`–`AN-007` static scan, and optional **1-click WALLPHP `WPHP02` binary bytecode compilation + live execution verification**.
 
-### Rust
-Generate Cargo project/workspace with main/lib entrypoints, selected framework such as Axum, domain/application modules, DB adapters, migrations, typed config/errors, tests, fmt/clippy/test and dependency audit.
+### 3. Go (`go` — Go `1.24–1.26`, Standard Library `net/http` + `log/slog`)
+Generates an idiomatic, zero-external-dependency modular Go HTTP/service project that compiles and passes race-detector tests immediately even in air-gapped environments:
+- **Layout:** `go.mod`, `cmd/<slug>/main.go` (graceful `SIGINT`/`SIGTERM` shutdown, structured JSON `log/slog`), `internal/config/config.go`, `internal/domain/<entity>.go`, `internal/service/service.go`, `internal/httpapi/handler.go` (`/healthz`, `/api/v1/quote`), `internal/service/service_test.go`, `internal/httpapi/handler_test.go`, `Makefile` (`-trimpath -buildvcs=false -ldflags="-s -w"`), `Dockerfile`, `.github/workflows/ci.yml`, `.env.example`.
+- **Native Verification Gates:** `gofmt -l .` (0 unformatted files), `go vet ./...`, `go test -race -count=1 ./...`, `go build ./...`, and `AN-001`–`AN-007` secret-leak scan.
 
-## Requirement pipeline
-~~~mermaid
-flowchart TD
-  INPUT["User requirements"] --> NORMALIZE["Normalize scope and constraints"]
-  NORMALIZE --> PLAN["Generation plan and layer profile"]
-  PLAN --> REVIEW["Review file plan and dependencies"]
-  REVIEW --> SCAFFOLD["Official framework scaffolding"]
-  SCAFFOLD --> GENERATE["Generate modules and tests"]
-  GENERATE --> FORMAT["Format and static analysis"]
-  FORMAT --> TEST["Unit / integration / feature tests"]
-  TEST --> SECURITY["Dependency and security checks"]
-  SECURITY --> PACKAGE["Source project, report and deployment guide"]
-~~~
+### 4. Rust (`rust` — Rust `2021`, `#![forbid(unsafe_code)]`, Zero External Crates Default)
+Generates an idiomatic, memory-safe, zero-external-crate Rust library + CLI/service binary that compiles cleanly and passes strict `clippy -D warnings` with zero network access:
+- **Layout:** `Cargo.toml`, `src/main.rs`, `src/lib.rs` (`#![forbid(unsafe_code)]`), `src/config.rs`, `src/domain.rs`, `src/service.rs`, comprehensive unit tests, `Dockerfile`, `.github/workflows/ci.yml`, `.env.example`.
+- **Native Verification Gates:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo build`, and `AN-001`–`AN-007` secret-leak scan.
 
-## 10–20 layer architecture
-Default profile has 14 logical layers:
-1. Presentation
-2. Routing/API
-3. Middleware
-4. Validation/DTO
-5. Application use cases
-6. Domain entities/value objects
-7. Domain services/policies
-8. Repository interfaces
-9. Persistence adapters
-10. External integrations
-11. Events/listeners
-12. Jobs/queues/scheduling
-13. Cache/files/search
-14. Cross-cutting configuration/security/observability/tests
+## 10–20 Layer Architecture (Laravel Enterprise Profile)
+Default Laravel Enterprise profile organizes responsibilities across 14 logical layers without empty abstractions: Presentation, Routing/API, Middleware, Validation/DTO, Application Use Cases, Domain Entities/Policies, Domain Authorization Policies, Repository Interfaces, Persistence Adapters, External Integrations (omitted until configured), Events/Listeners, Jobs/Queues, Cache/Files/Search, and Cross-Cutting Config/Security/Observability/Tests.
 
-Choose the smallest architecture that fits. Explain each included layer; do not create empty abstractions.
-
-## Quality labels
-Scaffolded = generated, not verified. Buildable = dependencies install and compile/framework boot passes. Tested = required tests pass. Security-reviewed = static/dependency/security checks pass and findings are triaged. Deployment-validated = smoke test passes on named target. Release candidate = all gates pass and human approves.
-
-### Honest Quality Label Progression
+## Honest Quality Label Progression
 
 ```mermaid
 stateDiagram-v2
@@ -105,20 +65,15 @@ stateDiagram-v2
 
   [*] --> Planned
   Planned --> Scaffolded: dry-run approved and isolated files generated
-  Scaffolded --> Buildable: composer validate, php -l, and framework boot pass
-  Buildable --> Tested: migrations and unit/feature tests pass
-  Tested --> SecurityReviewed: LSG-001..LSG-012, AN-001..AN-006, and dependency audit triaged
-  SecurityReviewed --> DeploymentValidated: live CLI/HTTP smoke and tamper tests pass on named target
+  Scaffolded --> Buildable: native syntax / format / compile / boot gates pass
+  Buildable --> Tested: unit / race / feature / smoke tests pass
+  Tested --> SecurityReviewed: LSG-001..LSG-012, AN-001..AN-007, vet/clippy pass
+  SecurityReviewed --> DeploymentValidated: live CLI/HTTP + WPHP02 bytecode tamper tests pass on target
   DeploymentValidated --> ReleaseCandidate: all gates green and explicit human sign-off
   ReleaseCandidate --> [*]
-
-  Buildable --> Scaffolded: build or boot regression
-  Tested --> Buildable: failing test gate
-  SecurityReviewed --> Tested: unresolved security finding
-  DeploymentValidated --> SecurityReviewed: target runtime smoke failure
 ```
 
-Never label output 100% production-ready automatically. Generated code is a template output, not proof of correctness, and every quality advancement requires reproducible gate evidence on the exact target environment.
+Never label output "100% production-ready" automatically. Generated code is a template output, not proof of correctness, and every quality advancement requires reproducible native gate evidence on the exact target environment.
 
-## Secrets and reproducibility
-Generate .env.example, never real production .env. Use placeholders. Never place API keys/passwords/signing keys in source. Disclose AI provider and prompt/context transmission; require consent before sending proprietary source. Pin dependencies, record template/generator/framework versions, and show diffs before overwriting files.
+## Secrets and Reproducibility
+Generate `.env.example`, never real production `.env`. Never place API keys, passwords, or signing keys in generated source. Refuse non-empty or traversal output directories, never overwrite existing source trees, and enforce `AN-007` secret-leak checks on every generated workspace.

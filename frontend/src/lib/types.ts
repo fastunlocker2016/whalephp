@@ -790,6 +790,8 @@ export interface NativeEngineStatusResponse {
   loaderVersion: string;
   coreVersion: string;
   format: string;
+  bytecodeSupported?: boolean;
+  bytecodeFormat?: string;
   phpBinary: string;
   phpVersion: string;
   phpVersionId: number;
@@ -816,6 +818,8 @@ export interface LiveNativeDemoResponse {
   passed: boolean;
   engine: string;
   format: string;
+  bytecodeMode?: boolean;
+  bytecodeFormat?: string;
   encoderVersion: string;
   loaderPath: string;
   loaderVersion: string;
@@ -933,6 +937,86 @@ export interface BatchZipExportDTO {
   contentBase64: string;
 }
 
+export type CodeStudioLanguage = 'laravel' | 'php' | 'go' | 'rust';
+
+export interface MultiLangGenerateRequest {
+  language: CodeStudioLanguage;
+  projectName: string;
+  vendorName: string;
+  packageSlug: string;
+  modulePath: string;
+  domainEntity: string;
+  layerProfile: LaravelLayerProfile;
+  outputDir: string;
+  includeDocker: boolean;
+  includeCi: boolean;
+  includeAiDirectives: boolean;
+  runNativeGates: boolean;
+  autoProtectBytecode: boolean;
+  registerProject: boolean;
+}
+
+export interface MultiLangPlanResponse {
+  plannedAt: string;
+  language: CodeStudioLanguage;
+  runtimeTarget: string;
+  toolchainName: string;
+  toolchainReady: boolean;
+  toolchainVersion: string;
+  supportsNativeBytecode: boolean;
+  plannedFiles: LaravelPlannedFileDTO[];
+  protectedTargetCount: number;
+  readableTargetCount: number;
+  qualityLabel: CodeQualityLabel;
+  warnings: string[];
+  honestQualityNotice: string;
+  honestProtectionBoundary: string;
+}
+
+export interface NativeGateCheckDTO {
+  name: string;
+  command: string;
+  passed: boolean;
+  skipped: boolean;
+  durationMs: number;
+  detail: string;
+}
+
+export interface MultiLangVerifyRequest {
+  language: CodeStudioLanguage;
+  targetDir: string;
+}
+
+export interface MultiLangVerifyResponse {
+  verifiedAt: string;
+  language: CodeStudioLanguage;
+  outputDir: string;
+  qualityLabel: CodeQualityLabel;
+  allPassed: boolean;
+  passedCount: number;
+  totalCount: number;
+  gates: NativeGateCheckDTO[];
+  antiNullingCount: number;
+  laravelAudit?: LaravelSecurityAuditResponse;
+  honestQualityNotice: string;
+}
+
+export interface MultiLangGenerateResponse {
+  generatedAt: string;
+  language: CodeStudioLanguage;
+  outputDir: string;
+  qualityLabel: CodeQualityLabel;
+  filesWrittenCount: number;
+  filesWritten: string[];
+  registeredProjectId?: string;
+  plan: MultiLangPlanResponse;
+  verification?: MultiLangVerifyResponse;
+  autoProtection?: AutoEncryptResult;
+  warnings: string[];
+  honestQualityNotice: string;
+  honestProtectionBoundary: string;
+}
+
 export interface DesktopAppBridge {
   GetOverview(): Promise<OverviewResponse>;
   ListProjects(): Promise<ProjectRecord[]>;
@@ -972,6 +1056,9 @@ export interface DesktopAppBridge {
   AutoImportAndEncrypt(req: AutoEncryptRequest): Promise<AutoEncryptResult>;
   ListAutoEncryptHistory(): Promise<AutoEncryptHistoryItem[]>;
   ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO>;
+  PlanProjectGeneration(req: MultiLangGenerateRequest): Promise<MultiLangPlanResponse>;
+  GenerateMultiLangProject(req: MultiLangGenerateRequest): Promise<MultiLangGenerateResponse>;
+  VerifyGeneratedProject(req: MultiLangVerifyRequest): Promise<MultiLangVerifyResponse>;
 }
 
 export type RuntimeMode = 'wails' | 'live-rpc' | 'preview';

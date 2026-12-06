@@ -553,7 +553,7 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		t.Fatalf("GET /api/health status=%d body=%s", healthResp.StatusCode, string(healthBody))
 	}
 	var healthJSON map[string]any
-	if err := json.Unmarshal(healthBody, &healthJSON); err != nil || healthJSON["ok"] != true || healthJSON["mode"] != "live-rpc" || healthJSON["methods"] != float64(38) {
+	if err := json.Unmarshal(healthBody, &healthJSON); err != nil || healthJSON["ok"] != true || healthJSON["mode"] != "live-rpc" || healthJSON["methods"] != float64(41) {
 		t.Fatalf("unexpected /api/health payload: %s", string(healthBody))
 	}
 
@@ -1027,6 +1027,69 @@ func TestCLIDemoLiveLaravelSubcommand(t *testing.T) {
 		{"demo-live-laravel", "--mode", "invalid"},
 		{"demo-live-laravel", "--profile", "invalid"},
 		{"demo-live-laravel", "--php-bin", "php; id"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(badArgs, &stdout, &stderr); code != exitError {
+			t.Fatalf("expected exit %d for %v, got %d", exitError, badArgs, code)
+		}
+	}
+}
+
+func TestCLIGenerateMultiLangSubcommand(t *testing.T) {
+	workDir := t.TempDir()
+	dataDir := t.TempDir()
+
+	// 1. Generate Pure Modern PHP with native gates verified (--json)
+	phpOut := filepath.Join(workDir, "php-app")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"generate",
+		"--lang", "php",
+		"--name", "Acme Billing",
+		"--entity", "LicenseOrder",
+		"--out", phpOut,
+		"--data-dir", dataDir,
+		"--verify",
+		"--json",
+	}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("generate php failed: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	var phpRes app.MultiLangGenerateResponse
+	if err := json.Unmarshal(stdout.Bytes(), &phpRes); err != nil {
+		t.Fatalf("decode generate php json: %v\nraw=%s", err, stdout.String())
+	}
+	if phpRes.Language != "php" || phpRes.FilesWrittenCount < 8 || phpRes.Verification == nil || !phpRes.Verification.AllPassed {
+		t.Fatalf("unexpected generate php response: %+v", phpRes)
+	}
+
+	// 2. Generate Go service with native gofmt/vet/test/build gates (human output)
+	goOut := filepath.Join(workDir, "go-svc")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"generate",
+		"--lang", "go",
+		"--name", "Acme Gateway",
+		"--module", "github.com/acme/gateway",
+		"--entity", "LicenseOrder",
+		"--out", goOut,
+		"--data-dir", dataDir,
+		"--verify",
+	}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("generate go failed: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Generated GO project") || !strings.Contains(stdout.String(), "allPassed=true") {
+		t.Fatalf("unexpected generate go output:\n%s", stdout.String())
+	}
+
+	// 3. Negative cases: unsupported language, traversal path, bad PascalCase entity
+	for _, badArgs := range [][]string{
+		{"generate", "--lang", "cobol", "--data-dir", dataDir, "--out", filepath.Join(workDir, "bad-lang")},
+		{"generate", "--lang", "php", "--data-dir", dataDir, "--out", workDir + "/../escape"},
+		{"generate", "--lang", "rust", "--data-dir", dataDir, "--entity", "bad_entity", "--out", filepath.Join(workDir, "bad-entity")},
 	} {
 		stdout.Reset()
 		stderr.Reset()

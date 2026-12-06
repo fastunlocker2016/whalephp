@@ -331,3 +331,154 @@ echo json_encode([
 		t.Fatalf("expected [protected-script] redacted marker under wallphp.hide_error_paths=1, got: %s", combined)
 	}
 }
+
+func TestLiveNativeBytecodeWPHP02AndABIMismatch(t *testing.T) {
+	ctx := context.Background()
+	root := repoRootForTest(t)
+	st := Discover(ctx, root, "")
+	if !st.Ready {
+		t.Skipf("native binaries not built in this runner (%s); skipping WPHP02 bytecode test", st.Notes)
+	}
+	if !st.BytecodeSupported || st.BytecodeFormat != "WPHPBC02" {
+		t.Fatalf("expected BytecodeSupported=true and BytecodeFormat=WPHPBC02, got %+v", st)
+	}
+
+	workDir := t.TempDir()
+	srcDir := filepath.Join(workDir, "src")
+	outBC := filepath.Join(workDir, "out-bc")
+	outV1 := filepath.Join(workDir, "out-v1")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Complex PHP 8.1+ source using strict_types, enum, trait, attribute, match, arrow fn, docblock
+	sampleSrc := `<?php
+declare(strict_types=1);
+
+/** TOP_SECRET_INTERNAL_DOCBLOCK_ZERO_SOURCE */
+#[\Attribute]
+final class BcMeta { public function __construct(public string $tag) {} }
+
+enum Mode: string { case Fast = 'fast'; case Safe = 'safe'; }
+trait HelperTrait { private function mul(int $a): int { return $a * 7; } }
+
+#[BcMeta('wphp02')]
+final class BytecodeProbe {
+    use HelperTrait;
+    public function run(Mode $m): array {
+        $base = match ($m) { Mode::Fast => 6, Mode::Safe => 9 };
+        $f = fn(int $x): int => $this->mul($x);
+        return ['val' => $f($base), 'doc' => (new \ReflectionClass(self::class))->getDocComment(), 'loader' => wallphp_loader_info()];
+    }
+}
+echo json_encode((new BytecodeProbe())->run(Mode::Safe));
+`
+	srcFile := filepath.Join(srcDir, "probe.php")
+	if err := os.WriteFile(srcFile, []byte(sampleSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Verify raw WPHPBC02 binary bytecode contains ZERO PHP source syntax or docblocks
+	bcFile := filepath.Join(workDir, "probe.bc")
+	if err := CompileFileToBytecode(ctx, st.PHPBinary, st.LoaderPath, srcFile, bcFile); err != nil {
+		t.Fatalf("CompileFileToBytecode failed: %v", err)
+	}
+	bcBytes, err := os.ReadFile(bcFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bcBytes) < 20 || string(bcBytes[:8]) != "WPHPBC02" {
+		t.Fatalf("expected WPHPBC02 magic, got len=%d prefix=%q", len(bcBytes), string(bcBytes[:min(8, len(bcBytes))]))
+	}
+	for _, forbidden := range []string{"<?php", "TOP_SECRET_INTERNAL_DOCBLOCK", "final class BytecodeProbe", "match ($m)"} {
+		if strings.Contains(string(bcBytes), forbidden) {
+			t.Fatalf("WPHPBC02 bytecode unexpectedly contained raw PHP source %q", forbidden)
+		}
+	}
+
+	// 2. Generate keys and test BOTH WPHP02 bytecode AND WPHP01 explicit backward-compat mode
+	kgOut, kgErr, kgCode, err := runBounded(ctx, 10*time.Second, "", cleanEnv(nil), st.EncoderPath, "keygen", "--key-id", "bc-abi-k1")
+	if err != nil || kgCode != 0 {
+		t.Fatalf("keygen failed: %s %v", kgErr, err)
+	}
+	var keys keygenJSON
+	if err := json.Unmarshal([]byte(strings.TrimSpace(kgOut)), &keys); err != nil {
+		t.Fatal(err)
+	}
+	runEnv := cleanEnv(map[string]string{
+		"WALLPHP_NATIVE_KEY": keys.MasterKeyHex,
+		"WALLPHP_PUBLIC_KEY": keys.PublicKeyHex,
+	})
+
+	adapter := &Adapter{WorkspaceRoot: root, EncoderPath: st.EncoderPath, PHPBinary: st.PHPBinary, LoaderPath: st.LoaderPath}
+	if _, err := adapter.Encode(ctx, protection.VendorEncodeRequest{
+		Engine:       protection.EngineWALLPHPNative,
+		WorkInputDir: srcDir,
+		WorkOutDir:   outBC,
+		Files:        []string{"probe.php"},
+		Options: map[string]string{
+			"master_key_hex":   keys.MasterKeyHex,
+			"signing_seed_hex": keys.SigningSeedHex,
+			"product_id":       "bc-probe",
+			"key_id":           keys.KeyID,
+			"bytecode":         "true",
+		},
+	}); err != nil {
+		t.Fatalf("WPHP02 encode failed: %v", err)
+	}
+
+	outJSON, stderr, code, err := runBounded(ctx, 10*time.Second, outBC, runEnv, st.PHPBinary, "-d", "extension="+st.LoaderPath, filepath.Join(outBC, "probe.php"))
+	if err != nil || code != 0 {
+		t.Fatalf("WPHP02 live run failed (code=%d): %s %s", code, outJSON, stderr)
+	}
+	if !strings.Contains(outJSON, `"val":63`) || !strings.Contains(outJSON, `"doc":false`) || !strings.Contains(outJSON, `"bytecode_files_loaded":1`) {
+		t.Fatalf("unexpected WPHP02 output: %s", outJSON)
+	}
+
+	// Explicit WPHP01 backward compatibility check (bytecode=false)
+	if _, err := adapter.Encode(ctx, protection.VendorEncodeRequest{
+		Engine:       protection.EngineWALLPHPNative,
+		WorkInputDir: srcDir,
+		WorkOutDir:   outV1,
+		Files:        []string{"probe.php"},
+		Options: map[string]string{
+			"master_key_hex":   keys.MasterKeyHex,
+			"signing_seed_hex": keys.SigningSeedHex,
+			"product_id":       "bc-probe",
+			"key_id":           keys.KeyID,
+			"bytecode":         "false",
+		},
+	}); err != nil {
+		t.Fatalf("WPHP01 encode failed: %v", err)
+	}
+	v1Out, v1Err, v1Code, err := runBounded(ctx, 10*time.Second, outV1, runEnv, st.PHPBinary, "-d", "extension="+st.LoaderPath, filepath.Join(outV1, "probe.php"))
+	if err != nil || v1Code != 0 {
+		t.Fatalf("WPHP01 live run failed (code=%d): %s %s", v1Code, v1Out, v1Err)
+	}
+	if !strings.Contains(v1Out, `"val":63`) || !strings.Contains(v1Out, `"bytecode_files_loaded":0`) || !strings.Contains(v1Out, `"protected_files_loaded":1`) {
+		t.Fatalf("unexpected WPHP01 backward-compat output: %s", v1Out)
+	}
+
+	// 3. Negative fail-closed test: wrong ZEND_MODULE_API_NO inside WPHPBC02 header must fail closed cleanly
+	wrongABI := append([]byte(nil), bcBytes...)
+	wrongABI[8] ^= 0x01 // corrupt zend_module_api_no LE low byte
+	wrongBCPath := filepath.Join(workDir, "wrong-abi.bc")
+	wrongOutPath := filepath.Join(workDir, "wrong-abi.php")
+	if err := os.WriteFile(wrongBCPath, wrongABI, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	encEnv := cleanEnv(map[string]string{
+		"WALLPHP_ENCODER_MASTER_KEY":   keys.MasterKeyHex,
+		"WALLPHP_ENCODER_SIGNING_SEED": keys.SigningSeedHex,
+	})
+	_, encErr, encCode, _ := runBounded(ctx, 10*time.Second, "", encEnv, st.EncoderPath,
+		"encrypt", "--bytecode", "--in", wrongBCPath, "--out", wrongOutPath,
+		"--rel-path", "wrong-abi.php", "--product", "bc-probe", "--key-id", keys.KeyID)
+	if encCode != 0 {
+		t.Fatalf("sealing wrong-abi test fixture failed: %s", encErr)
+	}
+	abiOut, abiErr, abiCode, _ := runBounded(ctx, 10*time.Second, workDir, runEnv, st.PHPBinary, "-d", "extension="+st.LoaderPath, wrongOutPath)
+	if abiCode == 0 || !strings.Contains(abiOut+abiErr, "ABI mismatch") {
+		t.Fatalf("expected WPHPBC02 ABI mismatch to fail closed, got code=%d out=%s err=%s", abiCode, abiOut, abiErr)
+	}
+}

@@ -66,8 +66,8 @@ const (
 	// HonestQualityNotice is attached to every generation and validation result per AGENTS.md.
 	HonestQualityNotice = "Generated code is a template output, not proof of correctness or 100% production readiness. Quality labels advance only when real Composer, PHP syntax, framework boot, migration, test, security audit, and live execution gates pass on the target platform."
 
-	// HonestProtectionBoundaryNotice explains WALLPHP-ENV-V1 vs native Zend encoders.
-	HonestProtectionBoundaryNotice = "WALLPHP-ENV-V1 provides portable AES-256-GCM confidentiality-at-rest and Ed25519 tamper verification in userland PHP; it cannot stop a privileged host administrator inspecting runtime memory. Native in-RAM Zend bytecode compilation requires a customer-licensed PHPcube or ionCube Encoder 15 installation."
+	// HonestProtectionBoundaryNotice explains WALLPHP Native WPHP02 binary bytecode vs WALLPHP-ENV-V1.
+	HonestProtectionBoundaryNotice = "WALLPHP Native Engine (WPHP02/WPHPBC02) precompiles PHP into encrypted, Ed25519-signed binary Zend AST-bytecode executed in RAM via wallphp_loader.so with zero PHP source text on disk or in RAM and zero third-party licenses; WALLPHP-ENV-V1 provides a zero-extension fallback for restricted shared hosts. Neither mechanism can stop a privileged root host administrator inspecting live process memory."
 )
 
 var (

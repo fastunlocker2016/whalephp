@@ -31,11 +31,11 @@ Accordingly, per `AGENTS.md` and `docs/05-security/THREAT-MODEL.md`:
 
 ```mermaid
 flowchart TD
-  L1["Layer 1: Server-Side Crown-Jewel Isolation (Owner API · HSM · Offline Keys)"] --> L2["Layer 2: Hardened Go & Frontend Release Builds (-trimpath -s -w · No Source Maps · Signed)"]
-  L2 --> L3["Layer 3: Licensed Native Bytecode Compilation (PHPcube V2 · ionCube Encoder 15)"]
-  L3 --> L4["Layer 4: Ed25519 Manifest Integrity & Anti-Nulling Scanner (AN-001 to AN-006)"]
-  L4 --> L5["Layer 5: Runtime Debugger & Introspection Preflight (xdebug · vld · uopz · runkit)"]
-  L5 --> L6["Layer 6: Isolated Build Workspaces & Zero-Leakage Storage/Logging"]
+  L1["Layer 1: Server-Side Crown-Jewel Isolation (Owner API · HSM · Offline Keys)"] --> L2["Layer 2: Hardened Go, Rust & Frontend Release Builds (-trimpath -s -w · No Source Maps · Signed)"]
+  L2 --> L3["Layer 3: First-Party Native Binary Bytecode Engine (WPHP02 / WPHPBC02 Rust + wallphp_loader.so)"]
+  L3 --> L4["Layer 4: Ed25519 Manifest Integrity & Anti-Nulling / Secret-Leak Scanner (AN-001 to AN-007)"]
+  L4 --> L5["Layer 5: OS Core-Dump Disable, Key Rotation & Debugger/Introspection Blocks (10 Modules + phpdbg + TracerPid)"]
+  L5 --> L6["Layer 6: Isolated Build Workspaces, 0600 Vault & Zero-Leakage Storage/Logging"]
   L6 --> L7["Layer 7: Static AI Opt-Out Directives, Legal EULA Deterrence & Incident Response"]
 ```
 
@@ -44,38 +44,45 @@ flowchart TD
 - Desktop binaries (`cmd/wallphp`, `cmd/wallphp-cli`) embed **public verification keys only** (keyed by `kid` for seamless rotation) and never hold private keys or webhook secrets.
 - Recommend the same architecture to WALLPHP customers: move crown-jewel SaaS logic behind authenticated APIs when threat models involve untrusted self-hosted administrators.
 
-### Layer 2 — Hardened Go & Frontend Release Builds (WALLPHP's Own Software)
+### Layer 2 — Hardened Go, Rust & Frontend Release Builds (WALLPHP's Own Software)
 - **Go binary hardening (`Makefile` & `.github/workflows/ci.yml`):** Compile release binaries (`wallphp`, `wallphp-cli`, `wallphp-api`) with:
   - `-trimpath` to remove absolute build-machine filesystem paths from binaries and panic traces.
   - `-buildvcs=false` to omit build-host VCS metadata from release artifacts.
   - `-ldflags="-s -w"` to strip Go symbol tables and DWARF debug information.
+- **Native Rust & C Loader hardening (`native/wallphp-crypto-rs`, `native/wallphp-zend-ext`):**
+  - Zero third-party `crates.io` supply-chain dependencies; OpenSSL 3 `libcrypto` vetted primitives only.
+  - `-ffunction-sections -fdata-sections -Wl,--gc-sections` + `strip --strip-unneeded` on compiled `wallphp_loader.so` modules.
 - **Frontend asset hardening (`frontend/vite.config.ts`):**
   - Strictly enforce `build.sourcemap: false` so production builds never ship `.js.map` or `.css.map` files.
-  - Keep all security, licensing, cryptographic verification, and policy enforcement in Go services; the Svelte UI is strictly presentational.
-- **Evaluated binary obfuscation gate (Phase 7–8):** Optional Go symbol/literal hardening (such as `garble`) is evaluated only via an ADR with reproducible crash-reporting, performance, and antivirus false-positive evidence — never using custom cryptography.
-- **Binary authenticity & anti-tamper:** Sign Windows installers/binaries with Authenticode (when certificate is provisioned), publish SHA-256 release digests, and verify Ed25519-signed update manifests before installing updates.
+  - Keep all security, licensing, cryptographic verification, and policy enforcement in Go/Rust services; the Svelte UI is strictly presentational.
+- **Binary authenticity & anti-tamper:** Publish SHA-256 release digests (`checksums.sha256`), sign Windows installers/binaries when Authenticode certificates are provisioned, and verify Ed25519-signed update manifests before installing updates.
 
-### Layer 3 — Licensed Native Bytecode Compilation (Customer PHP Output)
-- Prefer mature, licensed bytecode engines over easily reversible PHP source obfuscators:
-  - **PHPcube V2 (Vendor-stated):** Local `encrypt.php` CLI (zero source upload), Format V2 (`PHPCUBE\x02`) AES-256 + HMAC-SHA256 + Ed25519 binary headers, native C `phpcube.so` compiling directly to Zend opcodes in RAM with zero disk writes, `ptrace`/`TracerPid` anti-debug checks, `explicit_bzero` volatile key zeroing, and `-fvisibility=hidden` stripped loader binaries.
-  - **ionCube Encoder 15 (Vendor-stated):** Compiled bytecode, Dynamic Keys and External Keys, identifier obfuscation, file integrity/tamper checks, and edition-dependent license/domain/expiry enforcement.
-- Apply Laravel-aware selective encoding: protect proprietary services/domain logic while preserving required readable entrypoints, config, migrations, and `vendor/`, and stripping debug/test artifacts from release bundles.
+### Layer 3 — First-Party Native Binary Bytecode Engine (`WPHP02` / `WPHP01`, `ADR-0003` & `ADR-0004`)
+- Replace reversible source-only PHP obfuscators with WALLPHP's own proprietary native protection engine (zero third-party PHPcube/ionCube licenses required):
+  - **`WPHP02` Native Binary Zend Bytecode (`WPHPBC02`):** Precompiles PHP through Zend's native parser (`wallphp_loader_compile_bytecode`) into an ABI-pinned binary Zend AST-bytecode stream stripping **all** comments, docblocks, and PHP source text, sealed with HKDF-SHA256 + AES-256-GCM + Ed25519 (`FLAG_BYTECODE_PAYLOAD = 1 << 4`), and executed directly in RAM via `zend_compile_file` + `zend_ast_process` -> `zend_compile_top_stmt` -> native `zend_op_array*` with **zero PHP source text on disk or in RAM**, zero userland `eval()`, and immediate `OPENSSL_cleanse` wiping.
+  - **`WPHP01` Native Stripped-Source Mode:** Comment/docblock-stripped (`--strip-comments`) authenticated container for single-artifact cross-PHP-minor deployments.
+  - **`WALLPHP-ENV-V1` Portable Envelope:** Zero-extension shared-host fallback where custom `.so` extensions are prohibited.
+- Apply Laravel-aware selective encoding (`DefaultLaravelPolicy()`): protect proprietary services/domain logic while preserving required readable entrypoints, config, migrations, and `vendor/`.
 
 ### Layer 4 — Cryptographic Integrity, Anti-Tamper & Anti-Nulling Controls (`internal/aipolicy`)
 - Sign every release/build directory with RFC 8032 Ed25519 (`SignedManifest` / `manifest.sig`) pinning exact canonical relative paths, file sizes, and SHA-256 digests.
 - Fail closed on missing signatures, invalid signatures, wrong/revoked `kid`, modified bytes, missing files, symlinks, or unexpected injected files.
-- Enforce static non-executing anti-nulling & reverse-engineering-surface rules (`AN-001`–`AN-006`):
-  - `AN-001`: Embedded NUL byte (`0x00`) inside PHP/text source files.
+- Enforce static non-executing anti-nulling, RE-surface & secret-leak rules (`AN-001`–`AN-007`):
+  - `AN-001`: Embedded NUL byte (`0x00`) inside PHP/text source files (skipping authenticated `WPHP01`/`WPHP02` binary tails after `__halt_compiler();`).
   - `AN-002`: Suspicious obfuscated dynamic execution chains (`eval`/`assert` with `base64_decode`/`gzinflate`/`str_rot13`).
   - `AN-003`: Explicit nulled/license-bypass distribution markers.
   - `AN-004`: Dangerous PHP runtime hook tampering (`runkit_function_redefine`, `runkit7_function_redefine`, `uopz_set_return`, `uopz_set_hook`, `override_function`).
   - `AN-005`: Missing static AI protection files (`robots.txt`, `ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore`).
-  - `AN-006`: Reverse-engineering surface / debug exposure in release trees (exposed `.js.map`/`.css.map`/`.ts.map` source maps, `phpinfo()`, `xdebug_*`, `vld_*`, `opcache_get_status()` calls).
+  - `AN-006`: Reverse-engineering surface / debug exposure (`.js.map`/`.css.map`/`.ts.map` source maps, `phpinfo()`, `xdebug_*`, `vld_*`, `opcache_get_status()` calls).
+  - `AN-007`: Leaked private keys (PEM), 64-hex `WALLPHP_*` secrets, GitHub PATs, AWS keys, and live Stripe tokens (always redacted in findings).
 
-### Layer 5 — Runtime Environment Hardening & Debugger Detection (`internal/runtimephp`)
-- `internal/runtimephp` inspects loaded PHP and Zend extensions via allowlisted non-executing CLI flags (`-v`, `-m`, `--ini`) and emits explicit **Reverse-Engineering / Runtime-Introspection Risk Warnings** whenever active debuggers, opcode dumpers, or hook extensions (`xdebug`, `vld`, `uopz`, `runkit`, `runkit7`, `spx`, `tideways`, `xhprof`, `dbg`, `zend debugger`) are detected.
-- Production deployment checklists verify `expose_php = Off`, `display_errors = Off`, disabled debuggers/dumpers, verified vendor loader hashes, and least-privilege filesystem permissions.
-- CLI and Web/FPM SAPIs are always evaluated independently (`Unknown / not inspected` when Web SAPI is unavailable).
+### Layer 5 — Runtime Environment Hardening, Core-Dump Disable & Multi-Key Rotation
+- **`wallphp_loader.so` kernel & runtime defenses:**
+  - `wallphp.disable_core_dumps=1` invokes `prctl(PR_SET_DUMPABLE, 0)` on Linux and `setrlimit(RLIMIT_CORE, 0)` on POSIX at `MINIT` to block core-dump RAM leakage and non-root `ptrace` attachment.
+  - `wallphp.strict_runtime=1` blocks execution fail-closed if any of 10 introspection modules (`xdebug`, `vld`, `uopz`, `runkit7`, `runkit`, `spx`, `xhprof`, `tideways_xhprof`, `pcov`, `zend_test`), the `phpdbg` SAPI, or an attached Linux debugger (`TracerPid > 0`) is present.
+  - `wallphp.key_file` (`chmod 0600`, strictly outside webroot) + `wallphp_native_peek_key_id` enable zero-downtime multi-key rotation (`key.<id>.master` / `key.<id>.public`).
+  - `wallphp.hide_error_paths=1` redacts server filesystem paths in compile-error messages.
+- `internal/runtimephp` also warns during desktop preflight whenever introspection extensions are detected, while tracking CLI and Web/FPM SAPIs independently.
 
 ### Layer 6 — Build Pipeline & Artifact Leakage Prevention
 - Build into fresh, isolated temporary workspaces and clean them up deterministically; never mutate the original source tree.

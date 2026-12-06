@@ -13,12 +13,12 @@ WALLPHP defends proprietary PHP applications and developer workspaces through a 
 1. **Zero-AI-Egress Desktop Defaults** — keeping source code, scan results, and artifacts strictly local by default.
 2. **Static AI Policy & Opt-Out Directives** — machine-readable web, HTTP, well-known, and IDE directives prohibiting unauthorized AI training, scraping, indexing, caching, and context ingestion.
 3. **Technical Anti-Nulling & Anti-Tamper Controls** — Ed25519-signed build manifests (`manifest.sig`), per-file SHA-256 verification, fail-closed integrity gates, and static anti-nulling scanning.
-4. **Licensed Vendor Encoder Layering** — orchestrating official licensed **PHPcube V2** and **ionCube Encoder 15** pipelines via allowlisted CLI interfaces.
+4. **First-Party Native Bytecode Protection (`ADR-0003` / `ADR-0004`)** — encrypting and compiling PHP into binary **`WPHP02` (`WPHPBC02`)** Zend AST-bytecode or **`WPHP01`** frames via WALLPHP's own Rust cryptographic core (`wallphp-encoder`) and native C Zend extension (`wallphp_loader.so`), with zero third-party PHPcube/ionCube license requirement and a zero-extension `WALLPHP-ENV-V1` shared-host fallback.
 
 > **Mandatory Honesty Invariant (AGENTS.md & Threat Model)**
 >
 > - Static directives (`robots.txt`, `/.well-known/ai.txt`, `/.well-known/ai.json`, `/.well-known/tdmrep.json`, HTTP `Content-Usage` / `X-Robots-Tag` headers, `.aiignore` / IDE ignore files, and legal EULA clauses) are **compliance and policy directives** obeyed by compliant AI systems, crawlers, and IDEs. They are **NOT** physical or cryptographic barriers against a non-compliant scraper, unauthorized model trainer, or privileged host administrator with local filesystem or runtime access.
-> - Protected programs must execute. Technical integrity checks, anti-nulling scanners, and licensed bytecode/opcode encoders **raise attack cost and detect tampering**, but cannot prevent a privileged host administrator who controls the OS, PHP binary, or memory from observing runtime execution.
+> - Protected programs must execute. Technical integrity checks, anti-nulling scanners, and native binary bytecode encryption **raise attack cost and detect tampering**, but cannot prevent a privileged host administrator who controls the OS, PHP binary, or memory from observing runtime execution.
 > - WALLPHP **never** claims that protected output is "100% undetectable by AI", "impossible to decode", or "100% unbreakable".
 > - WALLPHP **must never** implement decoding, decompilation, binary patching, or license bypass of any third-party encoder or loader (including PHPcube, ionCube, or SourceGuardian).
 
@@ -29,14 +29,14 @@ WALLPHP defends proprietary PHP applications and developer workspaces through a 
 ```mermaid
 flowchart TD
   DEV["Developer Workspace (Local Machine)"] --> CORE["Layer 1: WALLPHP Desktop Core (Zero-AI-Egress Default)"]
-  CORE --> SCAN["Layer 3a: Static Anti-Nulling and Tamper Scanner (No PHP Execution)"]
-  SCAN --> ENCODE["Layer 4: Official Licensed Vendor Adapter (PHPcube V2 / ionCube 15)"]
+  CORE --> SCAN["Layer 3a: Static Anti-Nulling & Secret-Leak Scanner (AN-001..AN-007, No PHP Execution)"]
+  SCAN --> ENCODE["Layer 4: WALLPHP Native Bytecode Engine (WPHP02 / WPHP01 Rust + wallphp_loader) or WALLPHP-ENV-V1"]
   ENCODE --> MANIFEST["Layer 3b: Canonical manifest.json + SHA-256 Inventory"]
   MANIFEST --> SIGN["Server-Side / Offline Ed25519 Signing Key (Emit manifest.sig)"]
   SIGN --> PKG["Isolated Deployment Package"]
   PKG --> DIRECTIVES["Layer 2: Static AI Policy Bundle (robots.txt / well-known / IDE ignore / HTTP headers)"]
   PKG --> VERIFY["Fail-Closed Integrity Gate (Verify manifest.sig + Per-File SHA-256)"]
-  VERIFY -->|"Valid"| DEPLOY["Target Runtime Validation (Ubuntu / Windows)"]
+  VERIFY -->|"Valid"| DEPLOY["Target Runtime Validation (PHP 8.1-8.5 Ubuntu / Windows)"]
   VERIFY -->|"Missing, Mismatch, or Tampered"| BLOCK["Reject Build or Deployment (integrity_failure)"]
 ```
 
@@ -224,24 +224,24 @@ sequenceDiagram
 - Verification never degrades to a warning-only mode when strict integrity verification is enabled.
 - Archive verification reopens output ZIP packages and validates every entry's normalized path, size limit, compression ratio, and SHA-256 hash against the manifest before marking a build `Packaged`.
 
-### 5.3 Static Anti-Nulling & Tamper Scanner
+### 5.3 Static Anti-Nulling, Anti-Tamper & Secret-Leak Scanner (`internal/aipolicy/antinull.go`)
 
-WALLPHP includes a deterministic, **purely static** scanner (`internal/scanner` / `internal/aipolicy`) that inspects source files, staged builds, and imported packages **without ever executing untrusted PHP code**:
+WALLPHP includes a deterministic, **purely static** scanner (`internal/aipolicy/antinull.go`) that inspects source files, staged builds, and imported packages **without ever executing untrusted PHP code**:
 
-| Rule ID | Category | Detection Target | Default Severity |
+| Rule ID | Category | Detection Target (Exact Code Parity) | Default Severity |
 |---|---|---|---|
-| `AN-001` | Null-byte payload | Embedded `\x00` bytes inside text PHP files (`.php`, `.phtml`, `.inc`) that are not recognized verified vendor-encoded binary headers | **Error (Block)** |
-| `AN-002` | Polyglot / header smuggling | Image or archive magic headers (`GIF89a`, `\x89PNG`, `PK\x03\x04`) concatenated with `<?php` tags in PHP or uploadable asset files | **Error (Block)** |
-| `AN-003` | Obfuscated injection stub | Chained dynamic execution stubs commonly used in nulled backdoors: `eval(base64_decode(...))`, `eval(gzinflate(...))`, `eval(gzuncompress(...))`, `eval(str_rot13(...))`, `assert(base64_decode(...))`, legacy `preg_replace` `/e` modifier | **Error (Block)** |
-| `AN-004` | Superglobal dynamic dispatch | Obfuscated variable-function dispatch sourced directly from HTTP input (e.g., `call_user_func($_POST[...])`, `$_REQUEST` function-name indirection, hex/octal string-concatenated `eval`/`system`) | **High (Review/Block)** |
-| `AN-005` | License-bypass markers | Tampered license verifier stubs (hardcoded `return true` replacing entitlement validation, commented-out signature verification calls, unauthorized Ed25519 public-key replacement, hardcoded `127.0.0.1` / `localhost` sinkholes overriding production Owner API hosts, known nulling banner artifacts) | **Error (Block)** |
-| `AN-006` | Manifest stripping & drift | Missing `manifest.json` or `manifest.sig`, modified hashes compared to baseline inventory, or newly injected `.php` files absent from the build plan | **Error (Block)** |
-| `AN-007` | High-risk shell execution drift | Newly introduced `shell_exec`, `exec`, `passthru`, `proc_open`, `popen`, or `pcntl_exec` calls not present in the approved pre-protection source inventory | **High (Review/Block)** |
+| `AN-001` | Null-byte payload | Embedded `\x00` bytes inside text PHP/source files (`.php`, `.phtml`, `.inc`, `.js`, `.ts`, `.json`) — automatically skipping the binary payload after `__halt_compiler();` in verified `WPHP01`/`WPHP02` artifacts | **Error (Block)** |
+| `AN-002` | Obfuscated dynamic execution | Chained dynamic execution stubs used in nulled backdoors: `eval(base64_decode(...))`, `eval(gzinflate(...))`, `eval(gzuncompress(...))`, `eval(str_rot13(...))`, `assert(base64_decode(...))` | **Error (Block)** |
+| `AN-003` | Nulled / license-bypass markers | Explicit nulled distribution or bypass markers (`nulled by`, `license bypassed`, `cracked by`, `return true; // bypass license`) | **Error (Block)** |
+| `AN-004` | Runtime hook tampering | Dangerous PHP runtime function-tampering calls (`runkit_function_redefine`, `runkit7_function_redefine`, `uopz_set_return`, `uopz_set_hook`, `override_function`) | **Error (Block)** |
+| `AN-005` | Missing static AI protection files | Absent mandatory static AI opt-out artifacts (`robots.txt`, `.well-known/ai.txt`, `.well-known/ai.json`, `.well-known/tdmrep.json`, `.aiignore`) when AI directive verification is enabled | **Warning / Gate** |
+| `AN-006` | Reverse-engineering surface / debug exposure | Exposed frontend source maps (`.js.map`, `.css.map`, `.ts.map`) or production PHP introspection calls (`phpinfo(`, `xdebug_`, `vld_`, `opcache_get_status(`) | **Warning / Error** |
+| `AN-007` | Leaked private keys & live secrets | Private PEM keys (`BEGIN ... PRIVATE KEY`), 64-hex `WALLPHP_*` master/signing secrets, GitHub PATs (`ghp_`, `github_pat_`), AWS access keys (`AKIA...`), and live Stripe keys (`sk_live_`) — values always redacted | **Error (Block)** |
 
 **Scanner Operational Safety:**
 - Runs with strict per-file byte limits, total scan size caps, path canonicalization, and symlink-escape rejection (per [Threat Model](THREAT-MODEL.md) and `.agents/rules/security.md`).
-- Never logs raw secret values or full source snippets into telemetry or external logs.
-- Every finding records `{rule_id, file_path, line, byte_offset, severity, summary}`. Legitimate code matching a heuristic rule (e.g., a framework utility intentionally calling `proc_open`) requires an explicit, auditable operator exception tied to the file's SHA-256 hash—never silent suppression.
+- Never logs or echoes raw secret values or full source snippets into telemetry or external logs.
+- Every finding records `{rule_id, file_path, line, severity, summary}`.
 
 ### 5.4 Server-Side Authorization Boundary
 
@@ -249,46 +249,38 @@ Client-side or offline Ed25519 entitlement verification deters casual license co
 
 ---
 
-## 6. Layer 4: Licensed Vendor Encoder Layering
+## 6. Layer 4: First-Party WALLPHP Native Bytecode Engine (`WPHP02` / `WPHP01`)
 
-WALLPHP does **not** reimplement proprietary PHP encoders or loaders and does **not** treat Go binaries as PHP Zend extensions. Instead, WALLPHP's Protection Orchestrator invokes **official, customer-licensed vendor tools** via allowlisted executables, argument arrays (never shell interpolation), clean environments, timeouts, and bounded output capture.
+Under [ADR-0003](../11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md) and [ADR-0004](../11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md), WALLPHP owns its complete, 100% first-party native PHP protection stack — requiring **zero third-party PHPcube or ionCube licenses**:
 
-> **Evidence Status Notice:** Vendor capabilities below are **Vendor-stated** based on public vendor documentation (see [Vendor Research](../09-research/VENDOR-AND-MARKET-RESEARCH.md)). Compatibility claims remain `Vendor-stated` or `Planned` until WALLPHP executes reproducible exact-environment tests on Ubuntu and Windows independently.
+### 6.1 `WPHP02` Native Binary Zend Bytecode Engine (Primary)
 
-### 6.1 PHPcube V2 (Vendor-Stated Layering)
+- **Format & Cryptography (`native/wallphp-crypto-rs`):** Zero-external-crate Rust static library & `wallphp-encoder` CLI backed by vetted OpenSSL 3 `libcrypto`: RFC 8032 **Ed25519** verify-before-decrypt, RFC 5869 **HKDF-SHA256** per-file key derivation (`WALLPHP-NATIVE-V1|<product>|<rel_path>`), NIST **AES-256-GCM** with header/policy AAD, `FLAG_BYTECODE_PAYLOAD` (`1 << 4`), built-in expiry, exact/wildcard domain lock, path relocation binding, and immediate `OPENSSL_cleanse` RAM wiping.
+- **Zero-Source Binary Payload (`WPHPBC02`):** Precompiles PHP source via Zend's native parser (`wallphp_loader_compile_bytecode`) into a bounds-checked, depth-limited, ABI-pinned (`ZEND_MODULE_API_NO`) binary Zend AST-bytecode stream with **all comments, docblocks, and PHP source text removed**.
+- **Native Runtime Loader (`native/wallphp-zend-ext` → `wallphp_loader.so`):** Hooks `zend_compile_file` + `zend_ast_process` to deserialize `WPHPBC02` directly into `CG(ast_arena)` -> `zend_compile_top_stmt()` -> native `zend_op_array*` (zero userland `eval()`, zero temp files, OPcache compatible, verified across PHP 8.1, 8.2, 8.3, 8.4, and 8.5).
+- **Runtime Hardening:** `wallphp.disable_core_dumps=1` (`prctl(PR_SET_DUMPABLE, 0)` + `RLIMIT_CORE=0`), zero-downtime multi-key keyring rotation (`wallphp.key_file` + `wallphp_native_peek_key_id`), `wallphp.hide_error_paths=1`, and `wallphp.strict_runtime=1` blocking 10 introspection modules (`xdebug`, `vld`, `uopz`, `runkit7`, `runkit`, `spx`, `xhprof`, `tideways_xhprof`, `pcov`, `zend_test`), `phpdbg` SAPI, and Linux `TracerPid > 0`.
 
-- **Format & Cryptography (Vendor-stated):** Binary format `PHPCUBE\x02` combining **AES-256** encryption, **HMAC-SHA256** payload integrity verification, and **Ed25519** cryptographic signatures.
-- **Native Runtime Loader (Vendor-stated):** Native C Zend extension (`phpcube.so`) that decrypts and executes Zend opcodes directly in RAM with zero temporary plaintext disk writes.
-- **Runtime Hardening (Vendor-stated):** Anti-debugging checks (`ptrace` / Linux `TracerPid` inspection) and explicit memory zeroization (`explicit_bzero`) to minimize plaintext opcode lifetime in memory.
-- **WALLPHP Adapter Boundary:**
-  - Verify official PHPcube CLI installation, version, and customer vendor license during Preflight.
-  - Inspect target PHP exact ABI (`ZEND_MODULE_API_NO`, PHP minor, OS, arch, NTS/ZTS, glibc/musl) separately for CLI and web/FPM SAPIs.
-  - Never commit, emulate, patch, or redistribute `phpcube.so` without verified vendor redistribution permission.
+### 6.2 `WPHP01` Portable Native Mode & `WALLPHP-ENV-V1` Shared-Host Fallback
 
-### 6.2 ionCube Encoder 15 (Vendor-Stated Layering)
-
-- **Bytecode Protection (Vendor-stated):** Compiles PHP source into protected bytecode (vendor docs state PHP syntax support through 8.4 and runtime loader compatibility through PHP 8.5 under stated loader rules).
-- **Keying Modes (Vendor-stated):** Supports **Dynamic Keys** (runtime-generated keys tied to execution context/functions) and **External Keys** (decryption keys supplied externally via environment or server configuration rather than embedded statically in the encoded file), alongside tamper protection, file signatures, obfuscation, and edition-dependent license/domain/expiry restrictions.
-- **WALLPHP Adapter Boundary:**
-  - Invoke official licensed ionCube CLI strictly via argument arrays.
-  - Verify exact platform/compiler/libc loader compatibility independently for Linux (glibc vs. musl) and Windows (NTS/ZTS, MSVC toolset).
-  - Never commit or redistribute ionCube Loaders unless explicitly permitted by vendor licensing terms.
+- **`WPHP01` Native Mode:** Seals comment-stripped (`--strip-comments`) PHP source inside the same authenticated `WPHP01` binary frame for cross-PHP-minor deployments when a single build artifact must run across different PHP minors (each running its matching `wallphp_loader.so`).
+- **`WALLPHP-ENV-V1` Portable Envelope:** Zero-extension shared-host fallback (`openssl` + `sodium`) for restricted cPanel/Hostinger accounts prohibiting custom `.so` extensions.
+- **Optional Legacy External Adapters:** Any customer-licensed external encoder adapter remains strictly optional and isolated behind allowlisted argument-array process invocations; WALLPHP never bundles, emulates, or bypasses third-party vendor binaries.
 
 ### 6.3 Framework-Aware Selective Encoding
 
-Per [Protection Pipeline](../03-protection/PROTECTION-PIPELINE.md), do **not** encode every file in a Laravel or Composer application blindly. Encode selected proprietary domain logic/services/controllers while keeping entrypoints, `composer.json`/`composer.lock`, configuration files, migrations, views/assets, and `vendor/` readable unless verified by exact target runtime tests.
+Per [Protection Pipeline](../03-protection/PROTECTION-PIPELINE.md), do **not** encode every file in a Laravel or Composer application blindly. Encode proprietary business logic (`app/Domain/**`, `app/Services/**`, `app/Http/Controllers/**`) while keeping entrypoints (`public/index.php`, `artisan`), `composer.json`/`composer.lock`, `config/`, `database/migrations/`, Blade views, and `vendor/` readable unless verified by exact target runtime tests.
 
 ---
 
 ## 7. Compliance vs. Threat Reality Matrix
 
-| Actor / Scenario | What Static AI Directives Do | What Anti-Nulling & Signed Manifests Do | What Licensed Vendor Encoders Do | Residual Risk / Honest Limit |
+| Actor / Scenario | What Static AI Directives Do | What Anti-Nulling (`AN-001`–`AN-007`) & Signed Manifests Do | What First-Party `WPHP02` Bytecode Engine Does | Residual Risk / Honest Limit |
 |---|---|---|---|---|
-| **Compliant AI Crawler / Foundation-Model Trainer** (e.g., honoring `__usage_ai-training`, `Content-Usage`, `ai.txt`, `tdmrep.json`) | Signals binding opt-out / EU DSM Art. 4(3) reservation; crawler skips indexing/training. | Ensures downloadable packages carry intact policy files and verified hashes. | Prevents raw PHP source from being served as plaintext even if misconfigured. | Does not stop non-compliant crawlers that ignore policy headers/files. |
-| **Compliant AI IDE / Coding Agent** (honoring `.aiignore`, `.cursorignore`, `.claudeignore`, etc.) | Excludes protected builds, manifests, keys, licenses, and proprietary dirs from prompt context. | Prevents modified or nulled artifacts from entering builds undetected. | Encoded artifacts cannot be trivially read as plaintext PHP in editor tabs. | Non-compliant tools or manual copy/paste by a user bypass IDE ignore lists. |
-| **Casual Tamperer / "Nuller" Redistributing Cracked ZIP** | N/A (malicious actor ignores opt-out directives). | **High effectiveness:** Fail-closed Ed25519 `manifest.sig` + SHA-256 verification and static anti-nulling scanner detect stripped signatures, patched checks, null-byte payloads, and injected `eval`/`base64_decode` backdoors. | Raises reverse-engineering effort via compiled bytecode/encrypted opcodes and external/dynamic keys. | An attacker who also replaces the verifier binary or public key on an untrusted host can bypass purely local verification. |
-| **Non-Compliant Automated Web Scraper** | Establishes legal/contractual record of non-consent (e.g., EU TDM reservation), but does not physically block HTTP requests. | Protects artifact integrity at rest and in transit. | Prevents source disclosure if encoded files are executed server-side properly. | Must pair with server-side authentication, deny-by-default web root isolation, WAF, and rate limiting. |
-| **Privileged Host Administrator (Root / Kernel Control)** | Policy/contractual boundary only. | Detects offline file tampering unless admin replaces the verifier and pinned public key. | Minimizes plaintext on disk (`phpcube.so` in-RAM / ionCube bytecode + Dynamic/External Keys), raising analysis cost. | **Cannot be eliminated locally:** A root admin controlling the OS, PHP process, or debugger can inspect runtime execution. Keep critical authorization server-side. |
+| **Compliant AI Crawler / Foundation-Model Trainer** (honoring `__usage_ai-training`, `Content-Usage`, `ai.txt`, `tdmrep.json`) | Signals binding opt-out / EU DSM Art. 4(3) reservation; crawler skips indexing/training. | Ensures downloadable packages carry intact policy files and verified hashes (`AN-005`). | Prevents raw PHP source from being served as plaintext even if misconfigured. | Does not stop non-compliant crawlers that ignore policy headers/files. |
+| **Compliant AI IDE / Coding Agent** (honoring `.aiignore`, `.cursorignore`, `.claudeignore`, etc.) | Excludes protected builds, manifests, keys, licenses, and proprietary dirs from prompt context. | Prevents leaked secrets (`AN-007`) or nulled artifacts (`AN-001`–`AN-004`) from shipping. | Encoded `WPHP02` files are encrypted binary bytecode; no source readable in editor tabs. | Non-compliant tools or manual copy/paste by a user bypass IDE ignore lists. |
+| **Casual Tamperer / "Nuller" Redistributing Cracked ZIP** | N/A (malicious actor ignores opt-out directives). | **High effectiveness:** Fail-closed Ed25519 `manifest.sig` + SHA-256 verification and `AN-001`–`AN-007` detect stripped signatures, patched stubs, null-byte payloads, and injected `eval`/`base64_decode` backdoors. | Fails closed on 1-bit tamper (Ed25519), wrong key (AES-GCM), path relocation, expired timestamp, or mismatched domain; zero PHP source on disk or in decrypted RAM payload. | An attacker who replaces the `wallphp_loader.so` binary and public key on an untrusted host can bypass purely local verification. |
+| **Non-Compliant Automated Web Scraper** | Establishes legal/contractual record of non-consent (e.g., EU TDM reservation), not a physical HTTP block. | Protects artifact integrity at rest and in transit. | Prevents source disclosure if encoded files execute server-side properly. | Must pair with server-side auth, deny-by-default web root isolation, WAF, and rate limiting. |
+| **Privileged Host Administrator (Root / Kernel Control)** | Policy/contractual boundary only. | Detects offline file tampering unless admin replaces verifier and pinned public key. | Eliminates PHP source on disk & in RAM, disables core dumps (`PR_SET_DUMPABLE=0`), blocks debuggers/introspection extensions, wipes RAM with `OPENSSL_cleanse`. | **Cannot be eliminated locally:** A `root` admin controlling the OS kernel or PHP process memory can still inspect compiled Zend opcodes. Keep critical authorization server-side. |
 
 ---
 

@@ -12,5 +12,5 @@ if test "$PHP_WALLPHP_LOADER" != "no"; then
   PHP_ADD_LIBRARY(pthread, 1, WALLPHP_LOADER_SHARED_LIBADD)
   PHP_ADD_LIBRARY(m, 1, WALLPHP_LOADER_SHARED_LIBADD)
   PHP_SUBST(WALLPHP_LOADER_SHARED_LIBADD)
-  PHP_NEW_EXTENSION(wallphp_loader, wallphp_loader.c, $ext_shared)
+  PHP_NEW_EXTENSION(wallphp_loader, wallphp_loader.c wallphp_bytecode.c, $ext_shared)
 fi

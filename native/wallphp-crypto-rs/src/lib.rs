@@ -12,7 +12,7 @@ mod tests {
     use super::format::{
         hex_decode, hex_encode, host_matches_policy, inspect_frame, open_php_payload,
         path_matches_bound_rel, prepare_after_open_tag_source, seal_php_source, strip_php_comments,
-        OpenContext, SealOptions, FLAG_COMMENTS_STRIPPED,
+        OpenContext, SealOptions, FLAG_BYTECODE_PAYLOAD, FLAG_COMMENTS_STRIPPED,
     };
     use super::openssl_ffi::{
         aes_256_gcm_decrypt, aes_256_gcm_encrypt, constant_time_eq, ed25519_keygen,
@@ -91,6 +91,7 @@ mod tests {
             strict_runtime: true,
             include_php_guard_stub: true,
             strip_comments: false,
+            payload_is_bytecode: false,
         }
     }
 
@@ -357,6 +358,67 @@ mod tests {
             assert!(!out_buf.is_null());
             let slice = std::slice::from_raw_parts(out_buf, out_len);
             assert_eq!(slice, src);
+            wallphp_native_free_buffer(out_buf, out_len);
+        }
+    }
+
+    #[test]
+    fn test_wphp02_bytecode_seal_open_rejects_bad_magic_and_skips_php81_open_tag_strip() {
+        let (seed, pub_key) = ed25519_keygen().unwrap();
+        let mut master_key = [0u8; 32];
+        random_bytes(&mut master_key).unwrap();
+
+        let mut opts = sample_seal_opts();
+        opts.payload_is_bytecode = true;
+        opts.strip_comments = true; // must be ignored for binary bytecode
+
+        // Reject invalid magic when payload_is_bytecode = true
+        assert!(seal_php_source(b"<?php echo 1;", &master_key, &seed, &opts).is_err());
+
+        // Construct valid minimal WPHPBC02 binary payload (header + synthetic AST bytes)
+        let mut bc = Vec::new();
+        bc.extend_from_slice(b"WPHPBC02");
+        bc.extend_from_slice(&20230831u32.to_le_bytes());
+        bc.extend_from_slice(&80306u32.to_le_bytes());
+        bc.extend_from_slice(&0u32.to_le_bytes());
+        bc.extend_from_slice(&[0x03, 0x00, 0x01, 0x02, 0x00, 0x00, 0xff]);
+
+        let sealed = seal_php_source(&bc, &master_key, &seed, &opts).unwrap();
+        let meta = inspect_frame(&sealed, Some(&pub_key)).unwrap();
+        assert_ne!(meta.flags & FLAG_BYTECODE_PAYLOAD, 0);
+        assert_eq!(meta.flags & FLAG_COMMENTS_STRIPPED, 0);
+
+        // Even with strip_open_tag = 1 (PHP 8.1 mode), FFI MUST return exact unmodified binary bytecode!
+        let host_c = CString::new("localhost").unwrap();
+        let path_c = CString::new("/srv/app/app/Services/PricingEngine.php").unwrap();
+        let mut out_flags: u32 = 0;
+        let mut out_buf: *mut u8 = ptr::null_mut();
+        let mut out_len: usize = 0;
+        let mut err_buf = [0i8; 256];
+
+        unsafe {
+            let rc = wallphp_native_open_payload(
+                sealed.as_ptr(),
+                sealed.len(),
+                master_key.as_ptr(),
+                master_key.len(),
+                pub_key.as_ptr(),
+                pub_key.len(),
+                80131,
+                1_770_000_000,
+                host_c.as_ptr(),
+                path_c.as_ptr(),
+                1, // strip_open_tag = 1 (PHP 8.1 path)
+                &mut out_flags,
+                &mut out_buf,
+                &mut out_len,
+                err_buf.as_mut_ptr(),
+                err_buf.len(),
+            );
+            assert_eq!(rc, WALLPHP_OK);
+            assert_ne!(out_flags & FLAG_BYTECODE_PAYLOAD, 0);
+            let slice = std::slice::from_raw_parts(out_buf, out_len);
+            assert_eq!(slice, bc.as_slice());
             wallphp_native_free_buffer(out_buf, out_len);
         }
     }

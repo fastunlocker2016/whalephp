@@ -763,3 +763,87 @@ type BatchZipExportDTO struct {
 	SHA256        string `json:"sha256"`
 	ContentBase64 string `json:"contentBase64"`
 }
+
+// MultiLangGenerateRequest configures 4-language Code Studio planning & generation (laravel, php, go, rust).
+type MultiLangGenerateRequest struct {
+	Language            string `json:"language"` // "laravel" | "php" | "go" | "rust"
+	ProjectName         string `json:"projectName"`
+	VendorName          string `json:"vendorName"`
+	PackageSlug         string `json:"packageSlug"`
+	ModulePath          string `json:"modulePath"`
+	DomainEntity        string `json:"domainEntity"`
+	LayerProfile        string `json:"layerProfile"`
+	OutputDir           string `json:"outputDir"`
+	IncludeDocker       bool   `json:"includeDocker"`
+	IncludeCI           bool   `json:"includeCi"`
+	IncludeAIDirectives bool   `json:"includeAiDirectives"`
+	RunNativeGates      bool   `json:"runNativeGates"`
+	AutoProtectBytecode bool   `json:"autoProtectBytecode"`
+	RegisterProject     bool   `json:"registerProject"`
+}
+
+// MultiLangPlanResponse returns a read-only dry-run plan for Laravel 13, Pure Modern PHP, Go, or Rust.
+type MultiLangPlanResponse struct {
+	PlannedAt                string                  `json:"plannedAt"`
+	Language                 string                  `json:"language"`
+	RuntimeTarget            string                  `json:"runtimeTarget"`
+	ToolchainName            string                  `json:"toolchainName"`
+	ToolchainReady           bool                    `json:"toolchainReady"`
+	ToolchainVersion         string                  `json:"toolchainVersion"`
+	SupportsNativeBytecode   bool                    `json:"supportsNativeBytecode"`
+	PlannedFiles             []LaravelPlannedFileDTO `json:"plannedFiles"`
+	ProtectedTargetCount     int                     `json:"protectedTargetCount"`
+	ReadableTargetCount      int                     `json:"readableTargetCount"`
+	QualityLabel             string                  `json:"qualityLabel"`
+	Warnings                 []string                `json:"warnings"`
+	HonestQualityNotice      string                  `json:"honestQualityNotice"`
+	HonestProtectionBoundary string                  `json:"honestProtectionBoundary"`
+}
+
+// NativeGateCheckDTO mirrors one executed compiler, formatter, test, or security gate.
+type NativeGateCheckDTO struct {
+	Name       string `json:"name"`
+	Command    string `json:"command"`
+	Passed     bool   `json:"passed"`
+	Skipped    bool   `json:"skipped"`
+	DurationMs int64  `json:"durationMs"`
+	Detail     string `json:"detail"`
+}
+
+// MultiLangVerifyRequest targets an existing generated directory for native compiler/test/security verification.
+type MultiLangVerifyRequest struct {
+	Language  string `json:"language"`
+	TargetDir string `json:"targetDir"`
+}
+
+// MultiLangVerifyResponse returns native gate results and honest quality progression.
+type MultiLangVerifyResponse struct {
+	VerifiedAt          string                        `json:"verifiedAt"`
+	Language            string                        `json:"language"`
+	OutputDir           string                        `json:"outputDir"`
+	QualityLabel        string                        `json:"qualityLabel"`
+	AllPassed           bool                          `json:"allPassed"`
+	PassedCount         int                           `json:"passedCount"`
+	TotalCount          int                           `json:"totalCount"`
+	Gates               []NativeGateCheckDTO          `json:"gates"`
+	AntiNullingCount    int                           `json:"antiNullingCount"`
+	LaravelAudit        *LaravelSecurityAuditResponse `json:"laravelAudit,omitempty"`
+	HonestQualityNotice string                        `json:"honestQualityNotice"`
+}
+
+// MultiLangGenerateResponse returns generated files, native verification results, and optional WPHP02 bytecode auto-protection.
+type MultiLangGenerateResponse struct {
+	GeneratedAt              string                   `json:"generatedAt"`
+	Language                 string                   `json:"language"`
+	OutputDir                string                   `json:"outputDir"`
+	QualityLabel             string                   `json:"qualityLabel"`
+	FilesWrittenCount        int                      `json:"filesWrittenCount"`
+	FilesWritten             []string                 `json:"filesWritten"`
+	RegisteredProjectID      string                   `json:"registeredProjectId,omitempty"`
+	Plan                     MultiLangPlanResponse    `json:"plan"`
+	Verification             *MultiLangVerifyResponse `json:"verification,omitempty"`
+	AutoProtection           *AutoEncryptResult       `json:"autoProtection,omitempty"`
+	Warnings                 []string                 `json:"warnings"`
+	HonestQualityNotice      string                   `json:"honestQualityNotice"`
+	HonestProtectionBoundary string                   `json:"honestProtectionBoundary"`
+}

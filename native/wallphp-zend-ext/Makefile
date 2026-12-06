@@ -18,11 +18,11 @@ all: $(OUT_SO)
 $(RUST_LIB): $(RUST_DIR)/Cargo.toml $(wildcard $(RUST_DIR)/src/*.rs) $(wildcard $(RUST_DIR)/src/bin/*.rs)
 	cargo build --manifest-path $(RUST_DIR)/Cargo.toml --release
 
-$(OUT_SO): wallphp_loader.c php_wallphp_loader.h $(RUST_DIR)/include/wallphp_crypto.h $(RUST_LIB)
+$(OUT_SO): wallphp_loader.c wallphp_bytecode.c wallphp_bytecode.h php_wallphp_loader.h $(RUST_DIR)/include/wallphp_crypto.h $(RUST_LIB)
 	mkdir -p $(OUT_DIR)
 	$(CC) -O2 -fPIC -ffunction-sections -fdata-sections -shared -Wall -Wextra -Wno-unused-parameter -DCOMPILE_DL_WALLPHP_LOADER=1 \
 		$(PHP_INCLUDES) -I$(RUST_DIR)/include \
-		wallphp_loader.c $(RUST_LIB) \
+		wallphp_loader.c wallphp_bytecode.c $(RUST_LIB) \
 		-Wl,--gc-sections -lcrypto -lpthread -ldl -lm \
 		-o $(OUT_SO)
 	strip --strip-unneeded $(OUT_SO) || true

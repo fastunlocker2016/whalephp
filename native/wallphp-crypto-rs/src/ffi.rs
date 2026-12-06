@@ -6,7 +6,7 @@ use std::slice;
 
 use crate::format::{
     has_native_magic, open_php_payload, peek_frame_key_id, prepare_after_open_tag_source,
-    OpenContext,
+    OpenContext, FLAG_BYTECODE_PAYLOAD,
 };
 use crate::openssl_ffi::cleanse;
 
@@ -16,7 +16,7 @@ pub const WALLPHP_ERR_VERIFY_OR_DECRYPT: c_int = -2;
 pub const WALLPHP_ERR_ALLOC: c_int = -3;
 pub const WALLPHP_ERR_INTERNAL: c_int = -4;
 
-static VERSION_CSTR: &[u8] = b"WALLPHP-Native-Core/0.8.0 (WPHP01; Rust+OpenSSL3)\0";
+static VERSION_CSTR: &[u8] = b"WALLPHP-Native-Core/0.9.0 (WPHP02-Bytecode/WPHP01; Rust+OpenSSL3)\0";
 
 fn write_err(err_buf: *mut c_char, err_buf_len: usize, msg: &str) {
     if err_buf.is_null() || err_buf_len == 0 {
@@ -175,7 +175,8 @@ pub unsafe extern "C" fn wallphp_native_open_payload(
             }
         };
 
-        let mut final_bytes = if strip_open_tag != 0 {
+        let is_bytecode = (opened.metadata.flags & FLAG_BYTECODE_PAYLOAD) != 0;
+        let mut final_bytes = if strip_open_tag != 0 && !is_bytecode {
             prepare_after_open_tag_source(opened.plaintext.as_slice())
         } else {
             opened.plaintext.as_slice().to_vec()

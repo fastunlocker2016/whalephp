@@ -25,6 +25,8 @@ import (
 const (
 	// FormatName identifies WALLPHP's proprietary native encrypted PHP binary container.
 	FormatName = "WPHP01"
+	// FormatBytecodeName identifies WALLPHP's native binary Zend AST-bytecode container (WPHPBC02 payload).
+	FormatBytecodeName = "WPHP02"
 	// MaxSubprocessOutputBytes bounds captured stdout/stderr from native encoder/PHP subprocesses.
 	MaxSubprocessOutputBytes = 256 * 1024
 )
@@ -47,6 +49,8 @@ type Status struct {
 	LoaderVersion        string   `json:"loaderVersion"`
 	CoreVersion          string   `json:"coreVersion"`
 	Format               string   `json:"format"`
+	BytecodeSupported    bool     `json:"bytecodeSupported"`
+	BytecodeFormat       string   `json:"bytecodeFormat"`
 	PHPBinary            string   `json:"phpBinary"`
 	PHPVersion           string   `json:"phpVersion"`
 	PHPVersionID         int      `json:"phpVersionId"`
@@ -71,7 +75,10 @@ type loaderInfoJSON struct {
 	ZendModuleAPINo      int    `json:"zend_module_api_no"`
 	SAPI                 string `json:"sapi"`
 	StrictRuntime        bool   `json:"strict_runtime"`
+	BytecodeSupported    bool   `json:"bytecode_supported"`
+	BytecodeFormat       string `json:"bytecode_format"`
 	ProtectedFilesLoaded int    `json:"protected_files_loaded"`
+	BytecodeFilesLoaded  int    `json:"bytecode_files_loaded"`
 	UsesUserlandEval     bool   `json:"uses_userland_eval"`
 }
 
@@ -85,7 +92,7 @@ type keygenJSON struct {
 // Discover probes local workspace/executable paths for wallphp-encoder and the active PHP ABI's wallphp_loader.
 func Discover(ctx context.Context, workspaceRoot, phpBinary string) Status {
 	st := Status{
-		Format:               FormatName + " (AES-256-GCM + Ed25519 + HKDF-SHA256)",
+		Format:               FormatBytecodeName + "/" + FormatName + " (WPHPBC02 Bytecode + AES-256-GCM + Ed25519 + HKDF-SHA256)",
 		PHPBinary:            resolvePHPBinary(phpBinary),
 		UsesUserlandEval:     false,
 		StrictRuntimeDefault: true,
@@ -116,6 +123,8 @@ func Discover(ctx context.Context, workspaceRoot, phpBinary string) Status {
 				st.SAPI = info.SAPI
 				st.StrictRuntimeDefault = info.StrictRuntime
 				st.UsesUserlandEval = info.UsesUserlandEval
+				st.BytecodeSupported = info.BytecodeSupported
+				st.BytecodeFormat = info.BytecodeFormat
 				st.ThreadSafety = "NTS"
 			}
 		}
@@ -123,6 +132,8 @@ func Discover(ctx context.Context, workspaceRoot, phpBinary string) Status {
 
 	st.Ready = st.EncoderReady && st.LoaderReady
 	switch {
+	case st.Ready && st.BytecodeSupported:
+		st.Notes = fmt.Sprintf("100%% first-party WALLPHP Native Bytecode Engine ready (%s · PHP %s · Zend API %d · zero source in RAM · zero userland eval · zero third-party licenses).", st.BytecodeFormat, st.PHPVersion, st.ZendModuleAPINo)
 	case st.Ready:
 		st.Notes = fmt.Sprintf("100%% first-party WALLPHP Native Engine ready (PHP %s · Zend API %d · zero userland eval · zero third-party licenses).", st.PHPVersion, st.ZendModuleAPINo)
 	case st.EncoderReady && !st.LoaderReady:
@@ -331,10 +342,55 @@ func cleanEnv(extra map[string]string) []string {
 	return env
 }
 
-// Adapter implements protection.VendorEncoder using WALLPHP's own first-party Rust wallphp-encoder.
+// CompileFileToBytecode invokes the allowlisted local PHP binary loaded with wallphp_loader
+// to parse srcPath via PHP's native Zend parser and emit binary WPHPBC02 Zend AST-bytecode
+// (zero PHP source text, zero comments/docblocks) to outPath.
+func CompileFileToBytecode(ctx context.Context, phpBin, loaderPath, srcPath, outPath string) error {
+	if strings.TrimSpace(phpBin) == "" {
+		return errors.New("nativeengine: php binary unavailable for bytecode compilation")
+	}
+	if strings.TrimSpace(loaderPath) == "" {
+		return ErrLoaderMissing
+	}
+	const compileScript = `if (!function_exists('wallphp_loader_compile_bytecode')) { fwrite(STDERR, "wallphp_loader_compile_bytecode missing\n"); exit(2); } ` +
+		`$bc = wallphp_loader_compile_bytecode($argv[1], true); ` +
+		`if (!is_string($bc) || substr($bc, 0, 8) !== 'WPHPBC02') { fwrite(STDERR, "invalid WPHPBC02 output\n"); exit(3); } ` +
+		`if (file_put_contents($argv[2], $bc) === false) { fwrite(STDERR, "failed writing bytecode file\n"); exit(4); }`
+
+	stdout, stderr, code, err := runBounded(
+		ctx,
+		15*time.Second,
+		"",
+		cleanEnv(nil),
+		phpBin,
+		"-d", "opcache.enable_cli=0",
+		"-d", "extension="+loaderPath,
+		"-r", compileScript,
+		"--",
+		srcPath,
+		outPath,
+	)
+	if err != nil || code != 0 {
+		detail := strings.TrimSpace(stderr)
+		if detail == "" {
+			detail = strings.TrimSpace(stdout)
+		}
+		return fmt.Errorf("compile WPHPBC02 bytecode failed (code=%d): %s", code, detail)
+	}
+	return nil
+}
+
+func containsHaltCompiler(raw []byte) bool {
+	return strings.Contains(strings.ToLower(string(raw)), "__halt_compiler")
+}
+
+// Adapter implements protection.VendorEncoder using WALLPHP's own first-party Rust wallphp-encoder
+// and native wallphp_loader Zend bytecode compiler.
 type Adapter struct {
 	WorkspaceRoot string
 	EncoderPath   string
+	PHPBinary     string
+	LoaderPath    string
 }
 
 var _ protection.VendorEncoder = (*Adapter)(nil)
@@ -349,7 +405,9 @@ func (a *Adapter) Engine() protection.EngineID {
 	return protection.EngineWALLPHPNative
 }
 
-// Encode seals every planned PHP file into WPHP01 format using wallphp-encoder with keys passed strictly via env.
+// Encode seals every planned PHP file into WPHP02 (binary Zend AST-bytecode when wallphp_loader is
+// available locally and bytecode mode is enabled) or WPHP01 (comment-stripped native format),
+// passing secrets strictly via environment variables (never argv).
 func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest) (protection.VendorEncodeResult, error) {
 	encPath := strings.TrimSpace(a.EncoderPath)
 	if encPath == "" {
@@ -386,13 +444,52 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 	strictRuntime := strings.TrimSpace(req.Options["strict_runtime"]) != "false"
 	stripComments := strings.TrimSpace(req.Options["strip_comments"]) != "false"
 
+	// Bytecode mode: "auto" or "" (default) uses WPHP02 whenever local wallphp_loader supports it;
+	// "true" requires local wallphp_loader fail-closed; "false" explicitly selects WPHP01 cross-minor mode.
+	bcOpt := strings.ToLower(strings.TrimSpace(req.Options["bytecode"]))
+	wantBytecode := bcOpt != "false"
+	requireBytecode := bcOpt == "true"
+
+	phpBin := strings.TrimSpace(req.Options["php_binary"])
+	if phpBin == "" {
+		phpBin = resolvePHPBinary(a.PHPBinary)
+	}
+	loaderPath := strings.TrimSpace(req.Options["loader_path"])
+	if loaderPath == "" {
+		loaderPath = strings.TrimSpace(a.LoaderPath)
+	}
+	if loaderPath == "" && wantBytecode && phpBin != "" {
+		loaderPath = findLoaderBinary(a.WorkspaceRoot, probePHPMinor(ctx, phpBin))
+	}
+
+	useBytecode := false
+	if wantBytecode && phpBin != "" && loaderPath != "" {
+		if info, probeErr := probeLoaderInfo(ctx, phpBin, loaderPath); probeErr == nil && info.BytecodeSupported {
+			useBytecode = true
+		}
+	}
+	if requireBytecode && !useBytecode {
+		return protection.VendorEncodeResult{Engine: protection.EngineWALLPHPNative}, ErrLoaderMissing
+	}
+
+	var bcTmpDir string
+	if useBytecode {
+		tmp, mkErr := os.MkdirTemp("", "wallphp-bc-stage-*")
+		if mkErr != nil {
+			return protection.VendorEncodeResult{Engine: protection.EngineWALLPHPNative}, fmt.Errorf("create bytecode staging dir: %w", mkErr)
+		}
+		bcTmpDir = tmp
+		defer os.RemoveAll(bcTmpDir)
+	}
+
 	encEnv := cleanEnv(map[string]string{
 		"WALLPHP_ENCODER_MASTER_KEY":   masterHex,
 		"WALLPHP_ENCODER_SIGNING_SEED": seedHex,
 	})
 
 	encoded := make([]string, 0, len(req.Files))
-	for _, relPath := range req.Files {
+	bytecodeCount := 0
+	for idx, relPath := range req.Files {
 		if err := ctx.Err(); err != nil {
 			return protection.VendorEncodeResult{Engine: protection.EngineWALLPHPNative}, err
 		}
@@ -402,9 +499,24 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 			return protection.VendorEncodeResult{Engine: protection.EngineWALLPHPNative}, err
 		}
 
+		encInputPath := srcFile
+		fileUsesBytecode := false
+		if useBytecode {
+			rawSrc, readErr := os.ReadFile(srcFile)
+			if readErr == nil && !containsHaltCompiler(rawSrc) {
+				bcFile := filepath.Join(bcTmpDir, fmt.Sprintf("f%05d.wphpbc", idx))
+				if bcErr := CompileFileToBytecode(ctx, phpBin, loaderPath, srcFile, bcFile); bcErr != nil {
+					return protection.VendorEncodeResult{Engine: protection.EngineWALLPHPNative}, fmt.Errorf("bytecode compile %q failed: %w", relPath, bcErr)
+				}
+				encInputPath = bcFile
+				fileUsesBytecode = true
+				bytecodeCount++
+			}
+		}
+
 		args := []string{
 			"encrypt",
-			"--in", srcFile,
+			"--in", encInputPath,
 			"--out", dstFile,
 			"--rel-path", relPath,
 			"--product", productID,
@@ -419,20 +531,30 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 		if !strictRuntime {
 			args = append(args, "--no-strict-runtime")
 		}
-		if stripComments {
+		if fileUsesBytecode {
+			args = append(args, "--bytecode")
+		} else if stripComments {
 			args = append(args, "--strip-comments")
 		}
 
 		_, stderr, code, runErr := runBounded(ctx, 15*time.Second, "", encEnv, encPath, args...)
+		if fileUsesBytecode {
+			_ = os.Remove(encInputPath)
+		}
 		if runErr != nil || code != 0 {
 			return protection.VendorEncodeResult{Engine: protection.EngineWALLPHPNative}, fmt.Errorf("encrypt %q failed (code=%d): %s", relPath, code, strings.TrimSpace(stderr))
 		}
 		encoded = append(encoded, relPath)
 	}
 
+	verBanner := ver
+	if bytecodeCount > 0 {
+		verBanner = fmt.Sprintf("%s [WPHP02 binary bytecode: %d/%d files]", ver, bytecodeCount, len(encoded))
+	}
+
 	return protection.VendorEncodeResult{
 		Engine:         protection.EngineWALLPHPNative,
-		EncoderVersion: ver,
+		EncoderVersion: verBanner,
 		EncodedFiles:   encoded,
 	}, nil
 }
@@ -451,6 +573,8 @@ type LiveNativeDemoResult struct {
 	Passed                 bool                  `json:"passed"`
 	Engine                 string                `json:"engine"`
 	Format                 string                `json:"format"`
+	BytecodeMode           bool                  `json:"bytecodeMode"`
+	BytecodeFormat         string                `json:"bytecodeFormat"`
 	EncoderVersion         string                `json:"encoderVersion"`
 	LoaderPath             string                `json:"loaderPath"`
 	LoaderVersion          string                `json:"loaderVersion"`
@@ -473,9 +597,9 @@ type LiveNativeDemoResult struct {
 	HonestyNotice          string                `json:"honestyNotice"`
 }
 
-// RunLiveNativeDemo encrypts a multi-file PHP app with WALLPHP's Rust wallphp-encoder,
-// runs it live under real PHP CLI & PHP HTTP Server loaded with wallphp_loader.so,
-// and executes 6 live fail-closed security attack vectors.
+// RunLiveNativeDemo compiles a multi-file PHP app into binary WPHPBC02 bytecode, seals it with
+// WALLPHP's Rust wallphp-encoder (--bytecode -> WPHP02), runs it live under real PHP CLI,
+// OPcache, and PHP HTTP Server loaded with wallphp_loader.so, and executes 6 live fail-closed security vectors.
 func RunLiveNativeDemo(ctx context.Context, workspaceRoot, phpBinary string) (LiveNativeDemoResult, error) {
 	status := Discover(ctx, workspaceRoot, phpBinary)
 	if !status.EncoderReady {
@@ -486,8 +610,10 @@ func RunLiveNativeDemo(ctx context.Context, workspaceRoot, phpBinary string) (Li
 	}
 
 	res := LiveNativeDemoResult{
-		Engine:           "WALLPHP Native Engine (wallphp_loader)",
-		Format:           FormatName,
+		Engine:           "WALLPHP Native Bytecode Engine (wallphp_loader)",
+		Format:           FormatBytecodeName,
+		BytecodeMode:     status.BytecodeSupported,
+		BytecodeFormat:   status.BytecodeFormat,
 		EncoderVersion:   status.EncoderVersion,
 		LoaderPath:       status.LoaderPath,
 		LoaderVersion:    status.LoaderVersion,
@@ -496,6 +622,9 @@ func RunLiveNativeDemo(ctx context.Context, workspaceRoot, phpBinary string) (Li
 		UsesUserlandEval: false,
 		HonestyNotice:    protection.NativeEngineHonestyNotice,
 		SecurityChecks:   make([]NativeSecurityCheck, 0, 6),
+	}
+	if !status.BytecodeSupported {
+		res.Format = FormatName
 	}
 
 	workDir, err := os.MkdirTemp("", "wallphp-native-demo-*")
@@ -519,6 +648,9 @@ declare(strict_types=1);
 
 namespace Acme\WallPHP;
 
+/**
+ * CONFIDENTIAL_INTERNAL_ALGO_NOTES_NEVER_SHIP_IN_BYTECODE
+ */
 final class SecretPricingEngine
 {
     private const SECRET_RATE_MARKER = '` + secretMarker + `';
@@ -555,7 +687,7 @@ if (PHP_SAPI !== 'cli') {
     header('Content-Type: application/json');
 }
 echo json_encode([
-    'app' => 'WALLPHP Proprietary Server Demo',
+    'app' => 'WALLPHP Proprietary Bytecode Server Demo',
     'sapi' => PHP_SAPI,
     'php_version' => PHP_VERSION,
     'loader' => function_exists('wallphp_loader_info') ? wallphp_loader_info() : null,
@@ -584,8 +716,13 @@ echo json_encode([
 	}
 
 	expiresUnix := strconv.FormatInt(time.Now().UTC().Add(time.Hour).Unix(), 10)
-	adapter := &Adapter{EncoderPath: status.EncoderPath}
-	_, err = adapter.Encode(ctx, protection.VendorEncodeRequest{
+	adapter := &Adapter{
+		WorkspaceRoot: workspaceRoot,
+		EncoderPath:   status.EncoderPath,
+		PHPBinary:     status.PHPBinary,
+		LoaderPath:    status.LoaderPath,
+	}
+	encodeRes, err := adapter.Encode(ctx, protection.VendorEncodeRequest{
 		Engine:       protection.EngineWALLPHPNative,
 		WorkInputDir: srcDir,
 		WorkOutDir:   outDir,
@@ -598,11 +735,15 @@ echo json_encode([
 			"allowed_domain":   "localhost,127.0.0.1",
 			"expires_at_unix":  expiresUnix,
 			"strict_runtime":   "true",
+			"bytecode":         "true",
+			"php_binary":       status.PHPBinary,
+			"loader_path":      status.LoaderPath,
 		},
 	})
 	if err != nil {
 		return res, err
 	}
+	res.EncoderVersion = encodeRes.EncoderVersion
 	res.ProtectedFilesCount = 2
 
 	// Verify 100% source immutability
@@ -622,7 +763,8 @@ echo json_encode([
 	res.ZeroPlaintextOnDisk = !bytes.Contains(encPricingBytes, []byte(secretMarker)) &&
 		!bytes.Contains(encPricingBytes, []byte("final class SecretPricingEngine")) &&
 		!bytes.Contains(encPricingBytes, []byte("SECRET_RATE_MARKER")) &&
-		!bytes.Contains(encIndexBytes, []byte("WALLPHP Proprietary Server Demo"))
+		!bytes.Contains(encPricingBytes, []byte("CONFIDENTIAL_INTERNAL_ALGO_NOTES")) &&
+		!bytes.Contains(encIndexBytes, []byte("WALLPHP Proprietary Bytecode Server Demo"))
 	previewLen := len(encPricingBytes)
 	if previewLen > 220 {
 		previewLen = 220
@@ -654,8 +796,10 @@ echo json_encode([
 		!strings.Contains(cliOut, `"uses_userland_eval":false`) ||
 		!strings.Contains(cliOut, `"disable_core_dumps":true`) ||
 		!strings.Contains(cliOut, `"key_rotation_supported":true`) ||
+		!strings.Contains(cliOut, `"bytecode_supported":true`) ||
+		!strings.Contains(cliOut, `"bytecode_files_loaded":2`) ||
 		!strings.Contains(cliOut, `"real_file":"SecretPricingEngine.php"`) {
-		return res, fmt.Errorf("unexpected native CLI output: %s", cliOut)
+		return res, fmt.Errorf("unexpected native bytecode CLI output: %s", cliOut)
 	}
 
 	// OPcache compatibility check

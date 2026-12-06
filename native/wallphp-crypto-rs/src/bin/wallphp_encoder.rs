@@ -130,6 +130,7 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
     let mut strict_runtime = true;
     let mut include_guard = true;
     let mut strip_comments = false;
+    let mut payload_is_bytecode = false;
     let mut master_key_file: Option<String> = None;
     let mut seed_file: Option<String> = None;
 
@@ -199,6 +200,11 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
                 strip_comments = false;
                 i += 1;
             }
+            "--bytecode" => {
+                payload_is_bytecode = true;
+                strip_comments = false;
+                i += 1;
+            }
             "--master-key-file" => {
                 master_key_file = Some(next()?.clone());
                 i += 2;
@@ -249,6 +255,7 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
         strict_runtime,
         include_php_guard_stub: include_guard,
         strip_comments,
+        payload_is_bytecode,
     };
 
     let sealed_res = seal_php_source(&plaintext, &master_key, &seed, &opts);
@@ -266,8 +273,15 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
     fs::write(&out_path, &sealed)
         .map_err(|e| format!("unable to write output {}: {}", out_path, e))?;
 
+    let fmt_label = if payload_is_bytecode {
+        "WPHP02"
+    } else {
+        "WPHP01"
+    };
     println!(
-        "{{\"status\":\"ok\",\"format\":\"WPHP01\",\"outputPath\":\"{}\",\"bytes\":{},\"productId\":\"{}\",\"relPath\":\"{}\",\"keyId\":\"{}\",\"publicKeyHex\":\"{}\",\"allowedDomain\":\"{}\",\"expiresAtUnix\":{},\"strictRuntime\":{},\"commentsStripped\":{}}}",
+        "{{\"status\":\"ok\",\"format\":\"{}\",\"bytecodePayload\":{},\"outputPath\":\"{}\",\"bytes\":{},\"productId\":\"{}\",\"relPath\":\"{}\",\"keyId\":\"{}\",\"publicKeyHex\":\"{}\",\"allowedDomain\":\"{}\",\"expiresAtUnix\":{},\"strictRuntime\":{},\"commentsStripped\":{}}}",
+        fmt_label,
+        payload_is_bytecode,
         json_escape(&out_path),
         sealed.len(),
         json_escape(&product_id),
@@ -277,7 +291,7 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
         json_escape(&allowed_domain),
         expires_at,
         strict_runtime,
-        strip_comments
+        strip_comments && !payload_is_bytecode
     );
     Ok(())
 }
@@ -311,8 +325,12 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
             .transpose()?,
     };
     let meta = inspect_frame(&bytes, pk.as_ref())?;
+    let is_bc = (meta.flags & wallphp_crypto::format::FLAG_BYTECODE_PAYLOAD) != 0;
+    let fmt_label = if is_bc { "WPHP02" } else { "WPHP01" };
     println!(
-        "{{\"format\":\"WPHP01\",\"version\":{},\"flags\":{},\"minPhpVersionId\":{},\"maxPhpVersionId\":{},\"issuedAtUnix\":{},\"expiresAtUnix\":{},\"keyId\":\"{}\",\"productId\":\"{}\",\"relPath\":\"{}\",\"allowedDomain\":\"{}\",\"ciphertextLen\":{},\"hasPhpGuardStub\":{},\"signatureVerified\":{}}}",
+        "{{\"format\":\"{}\",\"bytecodePayload\":{},\"version\":{},\"flags\":{},\"minPhpVersionId\":{},\"maxPhpVersionId\":{},\"issuedAtUnix\":{},\"expiresAtUnix\":{},\"keyId\":\"{}\",\"productId\":\"{}\",\"relPath\":\"{}\",\"allowedDomain\":\"{}\",\"ciphertextLen\":{},\"hasPhpGuardStub\":{},\"signatureVerified\":{}}}",
+        fmt_label,
+        is_bc,
         meta.format_version,
         meta.flags,
         meta.min_php_version_id,
@@ -375,8 +393,12 @@ fn cmd_verify(args: &[String]) -> Result<(), String> {
     let res = open_php_payload(&bytes, &master_key, &pub_key, &ctx);
     cleanse(&mut master_key);
     let opened = res?;
+    let is_bc = (opened.metadata.flags & wallphp_crypto::format::FLAG_BYTECODE_PAYLOAD) != 0;
+    let fmt_label = if is_bc { "WPHP02" } else { "WPHP01" };
     println!(
-        "{{\"verified\":true,\"format\":\"WPHP01\",\"productId\":\"{}\",\"relPath\":\"{}\",\"plaintextBytes\":{}}}",
+        "{{\"verified\":true,\"format\":\"{}\",\"bytecodePayload\":{},\"productId\":\"{}\",\"relPath\":\"{}\",\"plaintextBytes\":{}}}",
+        fmt_label,
+        is_bc,
         json_escape(&opened.metadata.product_id),
         json_escape(&opened.metadata.rel_path),
         opened.plaintext.as_slice().len()
@@ -392,7 +414,7 @@ fn main() {
     }
     let res = match args[0].as_str() {
         "version" => {
-            println!("wallphp-encoder 0.8.0 (WPHP01; Rust+OpenSSL3)");
+            println!("wallphp-encoder 0.9.0 (WPHP02-Bytecode/WPHP01; Rust+OpenSSL3)");
             Ok(())
         }
         "keygen" => cmd_keygen(&args[1..]),

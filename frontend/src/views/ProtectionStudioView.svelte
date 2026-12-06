@@ -46,11 +46,11 @@
   const ENGINE_OPTIONS: EngineOption[] = [
     {
       id: 'wallphp-native',
-      name: 'WALLPHP Native Engine (wallphp_loader · WPHP01)',
+      name: 'WALLPHP Native Engine (wallphp_loader · WPHP02 Bytecode)',
       badge: 'Verified',
-      spec: '100% First-Party Rust + C Zend Extension · AES-256-GCM + Ed25519 + HKDF · Zero eval()',
+      spec: '100% First-Party Rust + C Zend Extension · WPHPBC02 Binary Bytecode · AES-256-GCM + Ed25519 · Zero eval()',
       description:
-        'Our own independent, proprietary PHP encryption & native Zend loader (zero PHPcube or ionCube licenses). Compiles decrypted opcodes directly in RAM with domain locks, expiry enforcement, anti-debugger guards, and immediate memory zeroing.'
+        'Our own independent, proprietary PHP binary bytecode compiler & native Zend loader (zero PHPcube or ionCube licenses). Precompiles PHP into WPHPBC02 binary AST-bytecode and injects it directly into the Zend compiler in RAM with domain locks, expiry enforcement, anti-debugger guards, and immediate memory zeroing.'
     },
     {
       id: 'sealed-envelope',
@@ -870,7 +870,7 @@ echo json_encode([
         <label for="auto-engine-select" class="field-label">Automatic Protection Engine</label>
         <select id="auto-engine-select" class="select" bind:value={autoEngine}>
           <option value="auto">Auto — Best Available (Recommended)</option>
-          <option value="wallphp-native">WALLPHP Native Engine (WPHP01 · Rust + Zend Loader · Zero eval)</option>
+          <option value="wallphp-native">WALLPHP Native Engine (WPHP02 Bytecode · Rust + Zend Loader · Zero eval)</option>
           <option value="sealed-envelope">WALLPHP Portable Envelope (WALLPHP-ENV-V1 · Zero-Extension)</option>
         </select>
         <span class="field-hint">
@@ -1167,7 +1167,7 @@ echo json_encode([
     <section class="panel" aria-labelledby="native-demo-heading">
       <div class="section-header">
         <div>
-          <h2 id="native-demo-heading" class="section-title">Live WALLPHP Native Server Demo (wallphp_loader · WPHP01)</h2>
+          <h2 id="native-demo-heading" class="section-title">Live WALLPHP Native Server Demo (wallphp_loader · {nativeDemoResult.format || 'WPHP02'})</h2>
           <div class="mono text-caption text-muted">
             {nativeDemoResult.encoderVersion} · PHP {nativeDemoResult.phpVersion} (Zend API {nativeDemoResult.zendModuleApiNo})
           </div>
@@ -1189,7 +1189,7 @@ echo json_encode([
         <div class="kpi-card">
           <div class="kpi-label">Userland eval() Used</div>
           <div class="kpi-value">{nativeDemoResult.usesUserlandEval ? 'Yes' : 'None (0)'}</div>
-          <div class="text-caption text-secondary">In-RAM zend_compile_string</div>
+          <div class="text-caption text-secondary">In-RAM WPHPBC02 zend_ast_process</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Source &amp; Plaintext Check</div>
@@ -1209,7 +1209,7 @@ echo json_encode([
           <pre class="code-block mono" style="max-height: 150px; overflow: auto;">{nativeDemoResult.httpOutput}</pre>
         </div>
         <div>
-          <div class="field-label" style="margin-bottom: 4px;">Encrypted Disk Artifact Header (__halt_compiler + WPHP01)</div>
+          <div class="field-label" style="margin-bottom: 4px;">Encrypted Disk Artifact Header (__halt_compiler + {nativeDemoResult.format || 'WPHP02'})</div>
           <pre class="code-block mono" style="max-height: 150px; overflow: auto;">{nativeDemoResult.protectedPreviewHeader}</pre>
         </div>
       </div>

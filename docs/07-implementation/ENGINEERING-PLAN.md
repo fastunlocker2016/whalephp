@@ -1,8 +1,8 @@
-# WALLPHP — Master Engineering Plan
+# WALLPHP — Master Engineering Plan (`v0.9.0`)
 
-**Status:** Canonical step-by-step engineering specification (aligned with `AGENTS.md`, `ADR-0001`, `ADR-0002`, **`ADR-0003`**, and `docs/08-roadmap/ROADMAP.md`).  
+**Status:** Canonical step-by-step engineering specification (aligned with `AGENTS.md`, `ADR-0001`, `ADR-0002`, `ADR-0003`, **`ADR-0004`**, and `docs/08-roadmap/ROADMAP.md`).  
 **Date baseline:** December 2026.  
-**Honesty invariant:** Every phase status reflects merged code and reproducible, platform-independent CI/test evidence. A green Ubuntu build never proves Windows compatibility, and technical protection raises attack cost without guaranteeing secrecy against a privileged host administrator.
+**Honesty invariant:** Every phase status reflects merged code and reproducible, platform-independent CI/test evidence. A green Ubuntu build never proves Windows compatibility, generated code is never automatically labeled "100% production-ready", and technical protection raises attack cost without stopping a privileged host administrator.
 
 ---
 
@@ -10,175 +10,113 @@
 
 | Layer | Technology & Version | Rationale & Boundary |
 |---|---|---|
-| **Desktop Core** | `Go 1.24+` (modular monolith) | Primary language for project registry, safe scanner, archive guard, AI-policy/anti-nulling engine, skill/plugin host, runtime/compiler bootstrapper, native engine orchestration, and job state machine. |
+| **Desktop & CLI Core** | `Go 1.26.0` (modular monolith) | Primary language for project registry, safe scanner, hardened ZIP guard, 4-language Code Studio, AI-policy/anti-nulling engine, skill/plugin host, runtime/compiler bootstrapper, native bytecode orchestration, and job state machine. |
 | **Desktop Shell** | `Wails v2` (`v2.17.x`) | Cross-platform desktop host built with `-tags desktop,production,webkit2_41` on Ubuntu 24.04 (`libgtk-3-dev` + `libwebkit2gtk-4.1-dev`) and `-tags desktop,production -H windowsgui` + NSIS Auto-Installer on Windows WebView2. |
-| **Desktop UI** | `Svelte 5` + `TypeScript` + `Vite 8` | Strictly presentational (`docs/01-DESIGN/UI-UX.md`, `DESIGN-SYSTEM.md`, 10 views). Zero cryptographic signing, shell invocation, or security decisions in frontend code. |
-| **First-Party Native PHP Engine (`ADR-0003`)** | **Rust (`native/wallphp-crypto-rs`) + OpenSSL 3 `libcrypto` + Narrow C Zend Extension (`native/wallphp-zend-ext`)** | **100% proprietary WALLPHP encryption & runtime loader (`WPHP01` + `wallphp_loader.so` / `php_wallphp.dll`) — zero PHPcube or ionCube licenses required.** Hooks `zend_compile_file`, verifies Ed25519 + expiry + domain + path binding before AES-256-GCM decryption, compiles directly into Zend opcodes in RAM (**zero userland `eval()`**), enforces anti-debugger/introspection guards, and wipes RAM via `OPENSSL_cleanse`. |
+| **Desktop UI** | `Svelte 5` + `TypeScript` + `Vite 8` | Strictly presentational (`docs/01-DESIGN/UI-UX.md`, `DESIGN-SYSTEM.md`, 10 views). Zero cryptographic signing, shell invocation, or security decisions in frontend code. `build.sourcemap: false`. |
+| **First-Party Native Bytecode Engine (`ADR-0003` & `ADR-0004`)** | **Rust (`native/wallphp-crypto-rs`) + OpenSSL 3 `libcrypto` + Narrow C Zend Extension (`native/wallphp-zend-ext`)** | **100% proprietary WALLPHP binary bytecode compiler, encoder & native Zend loader (`WPHP02`/`WPHPBC02` + `WPHP01`, `wallphp_loader.so` / `config.w32`) — zero PHPcube or ionCube licenses required.** Precompiles PHP into binary `WPHPBC02` Zend AST-bytecode (zero PHP source text on disk OR in RAM), seals with HKDF-SHA256 + AES-256-GCM + Ed25519, executes directly via `zend_compile_file` + `zend_ast_process` -> `zend_compile_top_stmt` (**zero userland `eval()`**), enforces OS core-dump disable + multi-key rotation + anti-debugger/introspection guards, and wipes RAM via `OPENSSL_cleanse`. |
 | **Shared-Host Fallback** | **WALLPHP Portable Envelope (`WALLPHP-ENV-V1`)** | 100% first-party zero-extension fallback for restricted shared hosts (cPanel/Hostinger) prohibiting custom `.so`/`.dll` PHP modules. |
-| **Local Storage** | `modernc.org/sqlite` (pure Go) | Zero-CGO SQLite driver simplifying cross-platform Ubuntu/Windows builds. Stores local metadata, jobs, scan profiles, reports, installed skills, AI policy profiles, and preferences. Never stores source code, private keys, or payment card data. |
-| **Owner API & Storage** | `Go 1.24+` HTTPS service (`cmd/wallphp-api`) + `MySQL 8.x` | Single authority for customer accounts, orders, subscriptions, idempotent webhook processing, Ed25519 license issuance, activations, key rotation, and server audit logs. |
-| **Merchant of Record (MoR) Billing** | Provider-agnostic `PaymentProvider` interface: **Paddle Billing** (primary), **Polar.sh** (secondary), **Stripe** (enterprise) | Hosted checkout and customer portals only (PCI-DSS SAQ-A). **Lemon Squeezy is explicitly excluded** (Nov 2026 / Mar 2027 sunset). |
-| **Cryptography** | Vetted OpenSSL 3 `libcrypto` (Rust core) + Go stdlib (`crypto/ed25519`, `crypto/sha256`, `crypto/hmac`, `crypto/aes`, `crypto/cipher`) | Zero custom ciphers; zero third-party `crates.io` supply-chain dependencies. Ed25519 private keys stay server-side/HSM/offline; desktop/loaders verify using pinned public keys. |
-| **AI Policy & Anti-Nulling** | Static IETF/W3C directives + fail-closed integrity engine | Generates `robots.txt` (`__usage_ai-training`), `/.well-known/ai.txt`, `ai.json`, `tdmrep.json`, HTTP headers (`Content-Usage`, `X-Robots-Tag`), and `.aiignore` pack. Static anti-nulling scanner (`AN-001`–`AN-006`) + Ed25519 manifest verification detects tampered/nulled builds. |
-| **Skills & Plugins** | Dual-layer: `.agents/skills/` (`agentskills.io`) + Tier-1 Go/Signed Skill Packs + Tier-2 `wazero` Wasm (planned) | Go native `.so` plugins are rejected. Tier-1 uses compiled typed interfaces + Ed25519-signed declarative Skill Packs with deny-by-default scopes. |
+| **4-Language Code Studio (`ADR-0004`)** | **Go `internal/codegen`** (`Laravel 13`, `Pure Modern PHP 8.3–8.5`, `Go 1.24–1.26`, `Rust 2021`) | Isolated project scaffolding + native compiler/test verification (`php -l`/tests, `gofmt`/`go vet`/`go test -race`, `cargo fmt`/`clippy -D warnings`/`cargo test`), Laravel Security Guard (`LSG-001`–`LSG-012`), and 1-click **`WPHP02` bytecode auto-protection** for PHP & Laravel outputs. |
+| **Local Storage** | `modernc.org/sqlite` (pure Go) | Zero-CGO SQLite driver storing local metadata, jobs, scan profiles, reports, installed skills, AI policy profiles, and secret-free auto-encrypt history. Never stores source code, private keys, or payment card data. |
+| **Owner API & Storage** | `Go 1.26.0` HTTPS service (`cmd/wallphp-api`) + `MySQL 8.x` | Single authority for customer accounts, orders, subscriptions, idempotent webhook processing, Ed25519 license issuance, activations, key rotation, and server audit logs. |
+| **Merchant of Record (MoR) Billing** | Provider-agnostic `PaymentProvider`: **Paddle Billing** (primary), **Polar.sh** (secondary), **Stripe** (enterprise) | Hosted checkout and customer portals only (PCI-DSS SAQ-A). **Lemon Squeezy is explicitly excluded** (Nov 2026 / Mar 2027 sunset). |
+| **Cryptography** | Vetted OpenSSL 3 `libcrypto` (Rust core) + Go stdlib (`crypto/ed25519`, `crypto/sha256`, `crypto/hmac`, `crypto/aes`, `crypto/cipher`) | Zero custom ciphers; zero external `crates.io` supply-chain dependencies in `wallphp-crypto-rs`. Ed25519 private keys stay server-side/HSM/offline; desktop/loaders verify using pinned public keys. |
+| **AI Policy & Anti-Nulling** | Static IETF/W3C directives + `internal/aipolicy` (`AN-001`–`AN-007`) | Generates `robots.txt` (`__usage_ai-training`), `/.well-known/ai.txt`, `ai.json`, `tdmrep.json`, HTTP headers (`Content-Usage`, `X-Robots-Tag`), and `.aiignore` pack. Fail-closed Ed25519 manifest check + `AN-001`–`AN-007` static tamper & secret-leak scanning. |
+| **Skills & Plugins** | `.agents/skills/` (`agentskills.io`) + Tier-1 Go/Signed Skill Packs + Tier-2 `wazero` Wasm (planned) | Go native `.so` plugins are permanently rejected. Tier-1 uses compiled typed interfaces + Ed25519-signed declarative Skill Packs with deny-by-default scopes. |
 
 ---
 
 ## 2. Repository & Package Contracts
 
-Dependency direction flows strictly inward: `frontend/` -> Wails bindings -> `internal/app` -> domain interfaces -> infrastructure adapters & first-party native engine (`native/wallphp-crypto-rs`, `native/wallphp-zend-ext`).
+Dependency direction flows strictly inward: `frontend/` -> Wails bindings / Loopback RPC -> `internal/app` -> domain packages -> infrastructure adapters & first-party native engine (`native/wallphp-crypto-rs`, `native/wallphp-zend-ext`).
 
 ```text
+VERSION                     # Authoritative SemVer version (0.9.0)
 cmd/
   wallphp/                  # Wails v2 desktop entrypoint (-tags desktop,production)
-  wallphp-cli/              # Headless CLI & 33-method loopback preview RPC server
+  wallphp-cli/              # Headless CLI & 41-method loopback preview RPC server
   wallphp-api/              # Go Owner API entrypoint (MySQL 8.x + MoR + Ed25519)
-frontend/                   # Svelte 5 + TypeScript + Vite 8 (10 views, tokens.css)
+frontend/                   # Svelte 5 + TypeScript + Vite 8 (10 views, tokens.css, sourcemap:false)
 native/
-  wallphp-crypto-rs/        # First-party Rust WPHP01 crypto core (staticlib) + wallphp-encoder CLI
-  wallphp-zend-ext/         # Narrow C PHP Zend extension (wallphp_loader.so / config.w32)
+  wallphp-crypto-rs/        # First-party Rust WPHP02/WPHP01 crypto core (staticlib) + wallphp-encoder CLI
+  wallphp-zend-ext/         # Narrow C PHP Zend extension (wallphp_loader.c, wallphp_bytecode.c, config.m4, config.w32)
 packaging/
   windows/                  # NSIS 3 per-user Windows Auto-Installer (WALLPHP-Setup-Windows-amd64.exe)
 internal/
-  app/                      # Use-case orchestration & 33 Wails/RPC service bindings
-  bootstrap/                # SHA-256 verified runtime & compiler bootstrapper (PHP/Composer/Go/Rust/Node)
-  config/                   # Typed config validation & safe defaults
-  project/                  # Project registry & stack detection (read-only)
-  scanner/                  # Bounded filesystem inventory & SHA-256 hashing
-  archive/                  # Hardened ZIP engine (traversal/bomb/symlink defenses + fuzzing)
-  runtimephp/               # PHP CLI/Web SAPI & ZEND_MODULE_API_NO fingerprinter
-  nativeengine/             # First-party Rust encoder & wallphp_loader orchestrator + live server demo
-  aipolicy/                 # Static AI opt-out pack, Ed25519 manifests & anti-nulling (AN-001..AN-006)
-  skills/                   # Ed25519-signed Skill Pack registry & scope enforcer
-  plugins/                  # Adapter contracts (Tier-1) & planned wazero sandbox (Tier-2)
+  app/                      # Use-case orchestration, Auto-Encrypt & 41 Wails/RPC service bindings
+  bootstrap/                # SHA-256 verified runtime & compiler bootstrapper (PHP/Composer/Go/Rust/Node/Git)
+  config/                   # Typed config validation & safe resource defaults
+  project/                  # Project registry & read-only stack detection
+  scanner/                  # Bounded root-confined filesystem inventory & SHA-256 hashing
+  archive/                  # Hardened ZIP engine (traversal/bomb/symlink defenses + FuzzSafeArchiveExtract)
+  runtimephp/               # PHP CLI/Web SAPI & ZEND_MODULE_API_NO fingerprinter + debugger preflight
+  nativeengine/             # First-party WPHP02/WPHP01 bytecode compiler, encoder & live PHP server validator
+  aipolicy/                 # Static AI opt-out pack, Ed25519 manifests & anti-nulling/secret-leak scanner (AN-001..AN-007)
+  skills/                   # Ed25519-signed Skill Pack registry & deny-by-default scope enforcer
+  plugins/                  # Tier-1 adapter registry & planned Tier-2 wazero Wasm sandbox
   jobs/                     # Persistent cancellable job state machine
-  report/                   # Deterministic JSON/Markdown report writer + digest check
-  codegen/                  # Laravel 13 generator, Laravel Security Guard (LSG-001..LSG-012) & live tests
-  protection/               # Isolated workspace builder (wallphp-native + sealed-envelope fallback)
-  licensing/                # Offline/online Ed25519 entitlement verifier & device hash
+  report/                   # Deterministic JSON/Markdown report writer + SHA-256 digest check
+  codegen/                  # 4-Language Code Studio (Laravel 13, Pure Modern PHP, Go, Rust), LSG-001..LSG-012 & native gates
+  protection/               # Isolated workspace builder, DefaultLaravelPolicy, wallphp-native & sealed-envelope fallback
+  licensing/                # Offline/online Ed25519 entitlement verifier & salted device hash
   billing/                  # PaymentProvider interface + Paddle/Polar/Stripe adapters
-  storage/
-    sqlite/                 # pure-Go modernc.org/sqlite migrations & repos
-    mysql/                  # Owner API MySQL 8.x migrations & repos
-policies/ai-directives/     # Canonical static AI policy templates
-.agents/
-  rules/                    # architecture.md, security.md, testing.md
-  skills/                   # Workspace Agent Skills (agentskills.io compliant)
-  environment.json          # Idempotent non-interactive cloud repo setup (Go + Rust + php-dev + Node)
+  privacy/                  # GDPR/CCPA summary & diagnostic secret redaction
+  version/                  # SemVer version & commit ldflags metadata
+  storage/{sqlite,mysql}/   # pure-Go modernc.org/sqlite + MySQL 8.x migrations & repos
 ```
 
-### Core Go Interface Contracts
+### Core Go Interface & Security Invariants
 
-| Package | Interface / Type | Strict Behavioral Invariant |
+| Package | Contract | Strict Behavioral Invariant |
 |---|---|---|
 | `internal/project` | `ProjectRepository` | Persists metadata references only; **never** modifies or deletes the user's source directory. |
-| `internal/scanner` | `Scanner.Scan(ctx, Root, Limits)` | Resolves root once; enforces path containment; does **not** follow symlinks or Windows reparse points; enforces max files, per-file bytes, total bytes, depth, and timeout; never executes PHP or Composer scripts. |
-| `internal/archive` | `SafeArchiveReader.Extract(ctx, Src, Dest, Limits)` | Rejects `../`, absolute/drive/UNC paths, symlinks/special files, duplicate/case-fold collisions, encrypted archives (unless approved flow), nesting depth, and excessive compression ratios. Extracts only to a fresh isolated directory. |
-| `internal/runtimephp` | `PHPInspector.InspectBinary(ctx, BinaryPath)` | Executes allowlisted binary via `exec.CommandContext` argument array with bounded stdout/stderr and timeout. Records CLI separately from Web/FPM; records missing Web SAPI as `Unknown / not inspected`. |
-| `internal/aipolicy` | `PolicyGenerator.Render(Profile)` | Deterministically produces `robots.txt`, `ai.txt`, `ai.json`, `tdmrep.json`, HTTP header snippets, and `.aiignore` pack. Validates JSON outputs before write; previews diff before overwriting any file. |
-| `internal/antinulling` | `Verifier.VerifyManifest(Dir, PubKey)` | Fail-closed Ed25519 signature check on `manifest.sig` + per-file SHA-256 verification + static scan for null-byte injection, suspicious `eval`/`base64_decode`/`gzinflate` stubs, and unauthorized extra files. |
-| `internal/skills` | `SkillRegistry.LoadAndVerify(Dir, PubKey)` | Validates `skill.manifest.json`, SHA-256 content pins, Ed25519 signature, and explicit deny-by-default capability scopes (`fs:read`, `php:inspect`, `policy:ai`, `crypto:verify`, `payment:webhook`, `vendor:preflight`, `report:export`). Unsigned packs fail closed. |
-| `internal/jobs` | `JobRunner` | Enforces transitions `queued -> preflight -> running -> succeeded | failed | cancelled` (plus `preflight -> failed`). Cooperative context cancellation; never marks partial outputs `succeeded`. |
-| `internal/protection` | `VendorAdapter` | Methods: `DetectInstallation`, `GetVersion`, `GetCapabilities`, `CheckLicense`, `Preflight`, `BuildArguments`, `Run`, `CollectDiagnostics`, `ValidateOutput`, `GetRuntimeRequirements`. No shell interpolation; credentials redacted. |
-| `internal/billing` | `PaymentProvider` | Methods: `Name`, `CreateCheckoutSession`, `CreatePortalSession`, `VerifyAndParseWebhook`, `FetchSubscriptionState`. Enforces fail-closed provider signature verification prior to event parsing (Paddle `Paddle-Signature` HMAC-SHA256 + 5s replay guard; Polar Standard Webhooks; Stripe signature) and idempotent `payment_events` recording. |
-| `internal/licensing` | `EntitlementVerifier` | Offline-capable Ed25519 signature check on `.walllic` / API entitlement JSON, key ID (`kid`) lookup, expiry & grace window evaluation, and salted device fingerprint check. |
+| `internal/scanner` | `Scanner.Scan` | Resolves root once; enforces path containment; refuses symlinks and Windows reparse points; enforces file/byte/depth/timeout caps; never executes untrusted PHP. |
+| `internal/archive` | `ExtractSafe` / `ValidateZip` | Rejects `../`, absolute/drive/UNC paths, symlinks/special files, duplicate/case-fold collisions, encrypted/nested traps, and decompression bombs; extracts only to isolated directories. |
+| `internal/runtimephp` | `Inspector.Inspect` | Executes allowlisted binary via explicit argument arrays with bounded output & timeout. Records CLI separately from Web/FPM (`Unknown / not inspected` when web SAPI unavailable). |
+| `internal/aipolicy` | `RenderBundle`, `VerifyManifest`, `ScanForNullingIndicators` | Deterministically renders AI opt-out templates; fail-closed Ed25519 `manifest.sig` + SHA-256 check; static `AN-001`–`AN-007` scanning without echoing secret values. |
+| `internal/nativeengine` | `Adapter.Encode`, `RunLiveNativeDemo`, `ValidateLiveNativeBuild` | Automatically compiles PHP to `WPHPBC02` binary bytecode (when `wallphp_loader` is present), seals into `WPHP02` via `wallphp-encoder --bytecode` with keys passed strictly via env (never argv), and runs live CLI/HTTP/OPcache + 6/6 fail-closed tamper verification. |
+| `internal/codegen` | `GenerateMultiLangProject`, `VerifyGeneratedProject`, `GenerateLaravelApp`, `AuditLaravelSecurity` | Generates isolated `Laravel 13`, `Pure Modern PHP`, `Go`, and `Rust` projects; refuses non-empty or traversal output paths; advances quality labels only when native compiler/test/security gates pass. |
+| `internal/billing` | `PaymentProvider` | Fail-closed webhook signature verification prior to event parsing (Paddle HMAC-SHA256 + 5s replay guard, Polar Standard Webhooks, Stripe) + idempotent `payment_events`. |
+| `internal/licensing` | `Verifier` | Offline/online Ed25519 verification via pinned public keys (`kid`), expiry/grace evaluation, and salted device hash. |
 
 ---
 
-## 3. Step-by-Step Delivery Milestones
+## 3. Step-by-Step Delivery Milestones (Actual Verified Progression)
 
 ```mermaid
 flowchart LR
-  P0["Phase 0: Approval & Specs"] --> P1["Phase 1: Desktop Core & Safe Scan"]
-  P1 --> P2["Phase 2: Code Studio (Laravel/Go/Rust)"]
-  P1 --> P4["Phase 4: Runtime & ABI Inspector"]
-  P2 --> P3["Phase 3: Protection Studio & Skills"]
-  P4 --> P3
-  P3 --> P5["Phase 5: Validation Lab & Fuzzing"]
-  P5 --> P6["Phase 6: Owner API, MySQL & MoR Billing"]
-  P6 --> P7["Phase 7: Installers, Signed Updates & Ops"]
-  P7 --> P8["Phase 8: Security Audit, wazero Wasm & Ecosystem"]
+  P0["Phase 0-1: Specs, Desktop Core & Safe Scan (Done)"] --> P3["Phase 2-3: Hardened ZIP & WALLPHP-ENV-V1 (Done)"]
+  P3 --> P4["Phase 4-5: Laravel 13 Studio, Bootstrapper & NSIS (Done)"]
+  P4 --> P6["Phase 6-7: Native WPHP01 Engine & 1-Click Auto-Encrypt (Done)"]
+  P6 --> P8["Phase 8: Anti-Leak, Key Rotation, VCS & CI Sec (Done)"]
+  P8 --> P9["Phase 9 (v0.9.0): WPHP02 Binary Bytecode & 4-Lang Code Studio"]
+  P9 --> P10["Phase 10: Windows Native DLL, ARM64 & KMS Owner API"]
+  P10 --> P11["Phase 11: External Audit & Optional wazero Wasm"]
 ```
 
-### Phase 0 — Architecture, Security, Privacy & Design Approval (Current Documentation Wave)
-- **Deliverables:** Approved `ADR-0001` & `ADR-0002`, `UI-UX.md`, `DESIGN-SYSTEM.md`, `PRIVACY.md` & `PRIVACY-POLICY.md`, `AI-PROTECTION-AND-ANTI-NULLING.md`, `PAYMENT-AND-BILLING-SYSTEM.md`, `SKILL-AND-PLUGIN-SYSTEM.md`, `INFRASTRUCTURE.md`, `DATABASE.md`, `ENGINEERING-PLAN.md`, `ENGINEERING-MIND-MAP.md`, `.agents/environment.json`, and 5 Workspace Agent Skills.
-- **Exit Gate:** All JSON policy/environment files pass validation, all 5 `SKILL.md` files satisfy `agentskills.io` frontmatter rules, zero unsupported claims or secrets exist, and every documentation link resolves.
-
-### Phase 1 — Local-First Desktop Foundation (Inspection & Dry-Run MVP)
-- **Scope (non-mutating only — zero vendor invocation, zero source rewrites, zero remote upload):**
-  1. Bootstrap `go.mod` (`Go 1.24`), `cmd/wallphp` Wails v2 shell, and `frontend/` (`Svelte 5` + `TypeScript` + `Vite` + `tokens.css`).
-  2. Implement `internal/storage/sqlite` using `modernc.org/sqlite` with versioned embedded migrations (`schema_migrations`, `projects`, `scan_profiles`, `jobs`, `job_events`, `reports`, `installed_skills`, `ai_policy_profiles`, `preferences`).
-  3. Implement `internal/project` registry and read-only `composer.json` / `go.mod` / `Cargo.toml` parser.
-  4. Implement `internal/scanner` with root confinement, symlink/reparse-point refusal, resource caps, and SHA-256 hashing.
-  5. Implement `internal/runtimephp` for non-mutating PHP CLI fingerprinting with explicit `Unknown / not inspected` Web/FPM representation.
-  6. Implement `internal/aipolicy` static directive generator (`robots.txt`, `ai.txt`, `ai.json`, `tdmrep.json`, HTTP headers, `.aiignore`) and `internal/antinulling` Ed25519 manifest verifier + static tamper scanner.
-  7. Implement `internal/skills` Tier-1 declarative Skill Pack loader/verifier and `internal/jobs` cancellable state machine + `internal/report` SHA-256 verified JSON/Markdown writer.
-  8. Build all 8 Svelte views (with Phase 2/3/6 features honestly badged `Planned` where not yet wired) with Dark/Light themes, keyboard-only navigation, and WCAG 2.1 AA contrast.
-  9. Add independent Ubuntu 24.04 (`-tags webkit2_41`) and Windows x64 GitHub Actions workflows.
-- **Exit Gate:** Add/rename/remove project without touching source; bounded scan + dry-run report passes determinism & negative security tests; `gofmt`, `go vet`, `go test -race ./...`, frontend typecheck/lint/build/a11y checks pass on Ubuntu and Windows independently.
-
-### Phase 2 — Code Studio (Laravel, Go & Rust Generation)
-- **Scope:**
-  1. Implement `internal/codegen` orchestrating official Laravel installer/Composer skeletons, Go HTTP service templates, and Rust Axum service templates.
-  2. Support configurable 10–20 logical layer profiles (default 14-layer Laravel profile without empty abstractions), `.env.example` placeholders only, diff preview before write, and quality labels (`Scaffolded` -> `Buildable` -> `Tested` -> `Security-reviewed` -> `Deployment-validated`).
-- **Exit Gate:** Generated Laravel sample passes Composer validation, PHP syntax, boot, migrations, feature tests, Pint/PHPStan, audit; Go sample passes `gofmt`/`go vet`/`go test -race`/`govulncheck`; Rust sample passes `cargo fmt --check`/`clippy -D warnings`/`cargo test`/`cargo audit`.
-
-### Phase 3 — Protection Studio & Hardened Archive Pipeline
-- **Scope:**
-  1. Implement `internal/archive` hardened ZIP validator/extractor with full traversal, bomb, symlink, case-collision, and nesting fuzzing.
-  2. Implement isolated workspace manager and official licensed `VendorAdapter` implementations for **PHPcube** and **ionCube Encoder 15** (argument arrays, clean env, timeouts, process-tree kill, secret redaction).
-  3. Implement Laravel-aware protection policies (keep bootstrap, `public/index.php`, `config/`, `migrations/`, `vendor/` readable by default; protect selected proprietary logic).
-  4. Generate Ed25519-signed build manifests (`manifest.sig`) + optional static AI opt-out bundle in output packages.
-  5. Evaluate Tier-2 `wazero` WebAssembly plugin sandbox ADR & prototype if third-party runtime extensibility is validated.
-- **Exit Gate:** Source SHA-256 inventory strictly unchanged post-build; licensed PHPcube and ionCube runs pass exact target runtime tests; negative tests pass for invalid vendor license, missing binary, timeout, crash, and archive attacks.
-
-### Phase 4 — Runtime & Extension Manager + Hosting Preflight
-- **Scope:**
-  1. Full PHP ABI inspection matrix (`ZEND_MODULE_API_NO`, NTS/ZTS, debug/release, glibc/musl, Windows VC toolset, CLI vs Web/FPM).
-  2. Vendor loader detection and read-only cPanel/WHM & Hostinger preflight checklists; block deployment cleanly (`Blocked`) when shared hosting forbids custom native Zend extensions or ABI mismatches occur.
-  3. Reproducible evidence registry storing OS/PHP/encoder/loader versions and test artifact hashes.
-- **Exit Gate:** Mismatched DLL/SO combinations and missing host loaders fail closed with actionable diagnostics; zero unapproved modifications to host `php.ini`.
-
-### Phase 5 — Validation Lab & Security Hardening
-- **Scope:**
-  1. Independent Ubuntu (glibc/musl) and Windows x64 test workers executing exact PHP minor/SAPI compatibility suites against protected Laravel output.
-  2. Continuous Go fuzz targets (`go test -fuzz`) for `internal/archive`, `internal/scanner`, and `internal/antinulling`.
-  3. Process adapter chaos testing (timeouts, SIGKILL/process-tree cleanup, truncated/malformed stdout, non-zero exit codes).
-  4. Automated SBOM generation (CycloneDX/SPDX), `govulncheck`, `npm audit`, license compliance inventory, and secret scanning.
-- **Exit Gate:** Reproducible release-candidate evidence packet with pinned commit SHA, platform-specific test results, zero critical/high vulnerabilities.
-
-### Phase 6 — Owner API, MySQL & MoR Billing / Licensing
-- **Scope:**
-  1. Implement `cmd/wallphp-api` Go HTTPS service backed by `MySQL 8.x` (`users`, `products`, `plans`, `orders`, `subscriptions`, `payment_events`, `licenses`, `activations`, `audit_logs`, `signing_keys`).
-  2. Implement `internal/billing` adapters for **Paddle Billing** (`paddle-go-sdk`, `Paddle-Signature` HMAC-SHA256 + 5s replay protection), **Polar.sh** (Standard Webhooks + license key sync), and **Stripe** (enterprise direct option). Hosted checkout/portals only (PCI-DSS SAQ-A).
-  3. Implement idempotent webhook ingestion writing to `payment_events`, triggering automatic license grant, renewal, suspension, or revocation on payment/refund/chargeback.
-  4. Implement server-side/HSM Ed25519 entitlement signing, key rotation (`kid`), offline grace policy, and desktop `internal/licensing` verification.
-  5. Serve `Content-Usage: train-ai=n, ai-use=n` and `X-Robots-Tag: noai, noimageai, noindex` on Owner API endpoints.
-- **Exit Gate:** Webhook replay, duplicate delivery, invalid signature, refund revocation, key rotation, and offline grace expiry tests all pass against real MySQL test containers.
-
-### Phase 7 — Packaging, Signed Updates & Operational Runbooks
-- **Scope:** Windows installer (signed), optional Linux `.deb`/AppImage package, Ed25519-signed update manifests, cPanel/Hostinger deployment bundles (never bundling unauthorized vendor loaders), backup/restore verification, and incident/rollback runbooks.
-- **Exit Gate:** Fresh install, upgrade, rollback, and MySQL backup/restore tests verified on target OSes.
-
-### Phase 8 — Independent Audit & Ecosystem Expansion
-- **Scope:** Independent third-party security assessment & penetration test, extended fuzzing, optional Tier-2 `wazero` Wasm third-party plugins, optional SourceGuardian adapter (only after legal/CLI review), ARM64 Linux targets driven by evidence, and optional CI/team workflows.
+- **Phase 0–1 (Completed — PRs #3 & #4):** Specifications, ADRs (`ADR-0001`, `ADR-0002`), Go/Wails v2/Svelte 5 desktop core, pure-Go SQLite, safe scanner, CLI, Owner API, static AI opt-out & anti-nulling engine.
+- **Phase 2–3 (Completed — PR #5):** Hardened ZIP engine (`FuzzSafeArchiveExtract`), `DefaultLaravelPolicy()`, portable `WALLPHP-ENV-V1` shared-host fallback, Ed25519 signed manifests, Svelte 5 Protection Studio.
+- **Phase 4–5 (Completed — PR #6):** Laravel 13 Code Studio + `LSG-001`–`LSG-012`, SHA-256 verified compiler/runtime bootstrapper (`PHP`, `Composer`, `Go`, `Rust`, `Node`, `Git`), Wails desktop tag guards, Windows NSIS Auto-Installer.
+- **Phase 6–7 (Completed — PR #6, `ADR-0003`):** 100% first-party Rust cryptographic core (`native/wallphp-crypto-rs`) + narrow C Zend extension (`wallphp_loader.so`, verified on PHP 8.1–8.5 Linux x86_64 NTS), multi-file/folder/ZIP 1-click Auto-Encrypt & `0600` key vault.
+- **Phase 8 (Completed — PR #6, `v0.8.0`):** Safe PHP comment/docblock stripper (`--strip-comments`), zero-downtime multi-key rotation (`wallphp_native_peek_key_id` + `wallphp.key_file`), OS kernel core-dump disable (`PR_SET_DUMPABLE=0`, `RLIMIT_CORE=0`), `AN-007` secret-leak detector, SemVer `VERSION`, `.githooks/pre-commit`, `security-scan.yml` & `release.yml`.
+- **Phase 9 (Active — PR #6, `v0.9.0`, `ADR-0004`):**
+  1. Complete documentation/plan audit fixing all 11 repository contradictions & wire-format specs.
+  2. True automated **Native Binary PHP Bytecode Engine (`WPHP02` / `WPHPBC02`)** where zero PHP source exists on disk OR in RAM during execution, verified live across **PHP 8.1, 8.2, 8.3, 8.4, and 8.5** + OPcache + 6/6 fail-closed security vectors.
+  3. Unified **4-Language Code Studio (`Laravel 13`, `Pure Modern PHP 8.3–8.5`, `Go 1.24–1.26`, `Rust 2021`)** with live native compiler/test verification (`php -l`/tests, `gofmt`/`go vet`/`go test -race`, `cargo fmt`/`clippy -D warnings`/`cargo test`) and 1-click `WPHP02` bytecode handoff for PHP & Laravel outputs.
+- **Phase 10 (Next):** Windows PHP SDK VC16/VC17 `php_wallphp.dll` CI matrix, Linux ARM64 (`aarch64`) & Alpine/musl `wallphp_loader.so` builds, production Owner API KMS/HSM deployment, and Authenticode/Ed25519 signed update releases.
+- **Phase 11 (Planned):** Independent third-party cryptographic & C Zend security audit, continuous `cargo-fuzz`, and optional Tier-2 pure-Go `wazero` Wasm plugins (subject to security ADR).
 
 ---
 
 ## 4. Verification, Security & Release Gates
 
-No pull request or release candidate advances without running and recording exact command outputs:
-
 | Gate Category | Exact Checks / Verification Requirements |
 |---|---|
-| **Go Static, Hardening & Unit** | `gofmt -l .` (empty), `go vet ./...`, `go test -race -count=1 ./...`, `govulncheck ./...`; release binaries compiled with `-trimpath -buildvcs=false -ldflags="-s -w"` (no DWARF/symbol/host-path leaks) |
-| **Fuzzing & Negative Tests** | `go test -fuzz=FuzzValidateRelativePath -fuzztime=5s ./internal/scanner`, `go test -fuzz=FuzzScanForNullingIndicators -fuzztime=5s ./internal/aipolicy`, `go test -fuzz=FuzzVerifyWebhookSignatures -fuzztime=5s ./internal/billing`, process timeout/cancellation/malformed-output tests |
-| **Anti-RE & Runtime Hygiene** | `build.sourcemap: false` verified in `frontend/vite.config.ts`; `AN-001`–`AN-006` anti-nulling & source-map/debug-exposure checks; `runtimephp` introspection-extension warnings (`xdebug`, `vld`, `uopz`, `runkit*`, `spx`, `tideways`, `xhprof`) |
-| **Frontend Quality & A11y** | `npm ci`, `npm run check` (Svelte/TS typecheck), `npm test`, `npm run build`, WCAG 2.1 AA contrast check, keyboard-only & `prefers-reduced-motion` verification |
-| **Platform Independence** | Separate GitHub Actions runners for Ubuntu 24.04 (`go build -tags webkit2_41`) and Windows x64 (`WebView2`). Never extrapolate one OS result to the other. |
-| **Policy & Config Integrity** | `jq -e .` / `python3 -m json.tool` validation on all JSON policies and `.agents/environment.json`; YAML frontmatter validation on all `.agents/skills/*/SKILL.md` |
-| **Security & Secrets** | Automated secret scan (zero real keys/tokens/vendor binaries), SBOM + dependency license check, fail-closed signature tests, zero shell interpolation audit |
-| **Release Blockers** | Any critical/high CVE, private-key exposure, archive traversal/bomb failure, unauthorized command execution, license verification bypass, unsigned artifact, exposed production source maps/debug symbols, mismatched PHP extension packaging, or unintended source file mutation blocks release immediately. |
+| **Rust & Native C Zend** | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (zero external crates), `make build-native` (`-Wall -Wextra`, 0 warnings), live PHP 8.1–8.5 CLI/HTTP/OPcache + `WPHP02` zero-source payload assertion + 6/6 fail-closed tamper checks |
+| **Go Static, Hardening & Unit** | `gofmt -l .` (empty), `go vet ./...`, `go vet -tags desktop,production,webkit2_41 ./...`, `go test -race -count=1 ./...`, release builds with `-trimpath -buildvcs=false -ldflags="-s -w"` |
+| **7 Go Security Fuzzers** | `FuzzValidateRelativePath`, `FuzzSafeArchiveExtract`, `FuzzVerifyWebhookSignatures`, `FuzzScanForNullingIndicators`, `FuzzAuditLaravelSecurity`, plus protection/envelope fuzzing |
+| **4-Language Codegen Live Gates** | Generate & natively verify `Laravel 13` (`php -l`, boot/smoke, `LSG-001..012`), `Pure Modern PHP` (`php -l`, smoke test, `WPHP02` bytecode encrypt & live run), `Go` (`gofmt`, `go vet`, `go test -race`, `go build`), `Rust` (`cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build`) |
+| **Frontend Quality & A11y** | `npm --prefix frontend ci`, `npm run check`, `npm test`, `npm run build` (assert zero `.map` files), live headless browser QA with 0 console errors, WCAG 2.1 AA contrast & keyboard navigation |
+| **Security & Leak Prevention** | `.githooks/pre-commit`, `security-scan.yml` (`AN-001`–`AN-007` + PEM/secret/forbidden-binary guard), `jq` JSON policy check, independent Ubuntu & Windows CI evidence |
 
 ---
 
@@ -186,12 +124,12 @@ No pull request or release candidate advances without running and recording exac
 
 | Risk ID | Risk Description | Likelihood | Impact | Mitigation Strategy |
 |---|---|---|---|---|
-| **R-01** | **PHP ABI / Loader Mismatch in Production** (CLI passes locally while Web/FPM uses different PHP minor, NTS/ZTS, libc, or lacks loader) | High | Critical | Strict CLI vs Web/FPM separation in UI and `runtimephp`; mark uninspected Web SAPI `Unknown`; block packaging on missing/mismatched loader; never bundle arbitrary `.dll`/`.so`. |
+| **R-01** | **PHP ABI / Loader Mismatch in Production** (CLI passes while Web/FPM uses different PHP minor, NTS/ZTS, or lacks `wallphp_loader`) | High | Critical | Strict CLI vs. Web/FPM separation; `WPHPBC02` embeds & checks exact `ZEND_MODULE_API_NO` fail-closed; mark uninspected Web SAPI `Unknown`; offer `WALLPHP-ENV-V1` shared-host fallback. |
 | **R-02** | **ZIP Slip / Symlink Escape / Decompression Bomb** on untrusted customer archives | Medium | Critical | Dedicated `internal/archive` with canonical root confinement, symlink/reparse-point refusal, strict byte/count/ratio/depth caps, continuous Go fuzzing, and isolated extraction directories. |
-| **R-03** | **Payment Provider Disruption** (e.g., Lemon Squeezy Nov 2026–Mar 2027 sunset) | Medium | High | Provider-agnostic `PaymentProvider` interface in Go; decouple licensing authority (WALLPHP Owner API + Ed25519) from MoR checkout; support Paddle Billing, Polar.sh, and Stripe adapters. |
-| **R-04** | **Vendor Licensing / Redistribution Violation** (accidentally committing or bundling PHPcube/ionCube binaries) | Low | Critical | Hard `.gitignore` + CI binary/license gate + `AGENTS.md` rule prohibiting vendor binaries in git; users supply licensed local tools or host-provided loaders. |
-| **R-05** | **Wails WebKitGTK / WebView2 Platform Drift** (Ubuntu 24.04 uses `webkit2gtk-4.1`, Windows uses WebView2) | Medium | Medium | Pin Wails v2 with `-tags webkit2_41` in `.agents/environment.json` and Ubuntu CI; test Windows WebView2 independently; track Wails v3 / Go 1.26 separately via ADR before upgrading. |
-| **R-06** | **Signing Key Compromise** (Ed25519 private key leaked in desktop binary or repo) | Low | Critical | Private keys live exclusively server-side/HSM/offline; desktop ships public keys only; key IDs (`kid`) support rotation and revocation; secret scanning runs on every commit. |
-| **R-07** | **Overstating AI / Encoding Security Guarantees** (misleading users into treating static directives or obfuscation as unbreakable) | Medium | High | Enforce mandatory honesty callouts in UI (`AI Policy & Anti-Nulling`), docs, and release gates: static directives govern compliant systems; technical protection raises attack cost but cannot stop a privileged host admin. |
-| **R-08** | **Third-Party Plugin Compromise** (unsandboxed native code execution) | Medium | High | Reject Go `.so` plugins permanently; restrict Phase 1–2 to compiled interfaces + Ed25519-signed declarative Skill Packs with deny-by-default scopes; require pure-Go `wazero` Wasm sandbox for future third-party executable plugins. |
-| **R-09** | **Reverse Engineering & Runtime Introspection of Desktop/Protected Software** (symbol/source-map leaks, active PHP debuggers/dumpers, binary tampering) | High | High | Apply the 7-layer defense-in-depth plan (`docs/09-research/REVERSE-ENGINEERING-THREATS.md`): server-side crown-jewel isolation, stripped `-trimpath -buildvcs=false -ldflags="-s -w"` Go builds, `sourcemap: false`, licensed PHPcube V2 / ionCube 15 bytecode encoding, Ed25519 manifest verification + `AN-001`–`AN-006`, and `runtimephp` debugger/introspection module warnings (`xdebug`/`vld`/`uopz`/`runkit*`). |
+| **R-03** | **Payment Provider Disruption** (Lemon Squeezy Nov 2026–Mar 2027 sunset) | Medium | High | Provider-agnostic `PaymentProvider` interface in Go; decouple Ed25519 licensing authority from MoR checkout; support Paddle Billing, Polar.sh, and Stripe. |
+| **R-04** | **Secret or Compiled Binary Leakage into Git / Artifacts** | Medium | Critical | `.gitignore`, `.githooks/pre-commit`, `AN-007` secret-leak detector, CI `security-scan.yml` rejecting `.so`/`.dll`/`.exe`/`.a`/`.pem`/keys, `0600` vault strictly outside webroot. |
+| **R-05** | **Wails WebKitGTK / WebView2 Platform Drift** | Medium | Medium | Pin Wails v2 with `-tags desktop,production,webkit2_41` on Ubuntu 24.04 and `-tags desktop,production` + WebView2/NSIS on Windows; run stub-regression binary tests in CI. |
+| **R-06** | **Signing Key Compromise** | Low | Critical | Private Ed25519 keys stay server-side/HSM/offline; desktop ships public keys only; `wallphp.key_file` + `wallphp_native_peek_key_id` enable zero-downtime key rotation. |
+| **R-07** | **Overstating AI / Bytecode Security Guarantees** | Medium | High | Mandatory honesty banners in UI, CLI, docs, and release gates: static directives govern compliant AI systems; `WPHP02` bytecode eliminates source in RAM/disk and raises attack cost, but cannot stop a privileged `root` host admin. |
+| **R-08** | **Third-Party Plugin Compromise** | Medium | High | Reject Go `.so` plugins permanently; restrict runtime extensions to Tier-1 Ed25519-signed declarative Skill Packs with deny-by-default scopes and planned Tier-2 pure-Go `wazero` Wasm sandbox. |
+| **R-09** | **Reverse Engineering & Runtime Introspection** | High | High | 7-layer defense-in-depth (`docs/09-research/REVERSE-ENGINEERING-THREATS.md`): server-side crown-jewel isolation, stripped `-trimpath -buildvcs=false -ldflags="-s -w"` Go builds, `sourcemap: false`, first-party **`WPHP02` binary Zend bytecode** + `WPHP01` comment-stripping, `PR_SET_DUMPABLE=0` / `RLIMIT_CORE=0`, `strict_runtime` blocking 10 introspection modules + `phpdbg` + `TracerPid`, and `AN-001`–`AN-007`. |

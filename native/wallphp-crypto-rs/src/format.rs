@@ -4,6 +4,7 @@ use crate::openssl_ffi::{
 };
 
 pub const FRAME_MAGIC: [u8; 6] = *b"WPHP01";
+pub const BYTECODE_MAGIC: [u8; 8] = *b"WPHPBC02";
 pub const FRAME_VERSION: u16 = 1;
 pub const MAX_CIPHERTEXT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_FILE_BYTES: usize = MAX_CIPHERTEXT_BYTES + 64 * 1024;
@@ -12,8 +13,9 @@ pub const FLAG_STRICT_RUNTIME: u32 = 1 << 0;
 pub const FLAG_DOMAIN_BOUND: u32 = 1 << 1;
 pub const FLAG_TIME_LIMITED: u32 = 1 << 2;
 pub const FLAG_COMMENTS_STRIPPED: u32 = 1 << 3;
+pub const FLAG_BYTECODE_PAYLOAD: u32 = 1 << 4;
 
-/// Friendly PHP loader guard emitted before the binary WPHP01 payload.
+/// Friendly PHP loader guard emitted before the binary WPHP01/WPHP02 payload.
 /// If wallphp_loader is missing on a server, PHP stops cleanly without leaking ciphertext.
 pub const PHP_GUARD_STUB: &[u8] = b"<?php if(!extension_loaded('wallphp_loader')){if(PHP_SAPI==='cli'){fwrite(STDERR,\"WALLPHP Native Loader (wallphp_loader) is required to run this protected file.\\n\");}else{http_response_code(500);echo \"WALLPHP Native Loader (wallphp_loader) is required to run this protected file.\\n\";}exit(1);}__halt_compiler();\n";
 
@@ -30,6 +32,7 @@ pub struct SealOptions {
     pub strict_runtime: bool,
     pub include_php_guard_stub: bool,
     pub strip_comments: bool,
+    pub payload_is_bytecode: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -517,11 +520,16 @@ pub fn seal_php_source(
     if opts.expires_at_unix > 0 {
         flags |= FLAG_TIME_LIMITED;
     }
-    if opts.strip_comments {
+    if opts.payload_is_bytecode {
+        if plaintext.len() < 20 || plaintext[..BYTECODE_MAGIC.len()] != BYTECODE_MAGIC {
+            return Err("invalid WPHPBC02 bytecode payload header".to_string());
+        }
+        flags |= FLAG_BYTECODE_PAYLOAD;
+    } else if opts.strip_comments {
         flags |= FLAG_COMMENTS_STRIPPED;
     }
 
-    let mut stripped_buf: Option<Vec<u8>> = if opts.strip_comments {
+    let mut stripped_buf: Option<Vec<u8>> = if !opts.payload_is_bytecode && opts.strip_comments {
         Some(strip_php_comments(plaintext))
     } else {
         None

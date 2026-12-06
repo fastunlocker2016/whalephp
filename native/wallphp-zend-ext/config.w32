@@ -4,5 +4,5 @@ if (PHP_WALLPHP_LOADER != "no") {
     ADD_FLAG("CFLAGS_WALLPHP_LOADER", "/I ..\\wallphp-crypto-rs\\include");
     CHECK_LIB("wallphp_crypto.lib", "wallphp_loader", "..\\wallphp-crypto-rs\\target\\release");
     CHECK_LIB("libcrypto.lib", "wallphp_loader", PHP_WALLPHP_LOADER);
-    EXTENSION("wallphp_loader", "wallphp_loader.c", PHP_WALLPHP_LOADER_SHARED, "/DZEND_ENABLE_STATIC_TSRMLS_CACHE=1");
+    EXTENSION("wallphp_loader", "wallphp_loader.c wallphp_bytecode.c", PHP_WALLPHP_LOADER_SHARED, "/DZEND_ENABLE_STATIC_TSRMLS_CACHE=1");
 }

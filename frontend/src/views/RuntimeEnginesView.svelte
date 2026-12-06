@@ -634,11 +634,11 @@
               </tr>
               <tr>
                 <th>Execution Mode</th>
-                <td class="mono">zend_compile_file -> in-RAM zend_compile_string (userland eval: {nativeStatus.usesUserlandEval ? 'yes' : 'no'})</td>
+                <td class="mono">zend_compile_file -> WPHPBC02 zend_ast_process in RAM (userland eval: {nativeStatus.usesUserlandEval ? 'yes' : 'no'})</td>
               </tr>
               <tr>
                 <th>Strict Anti-Debugger Guard</th>
-                <td class="mono">{nativeStatus.strictRuntimeDefault ? 'Enabled (blocks xdebug, vld, uopz, runkit7, TracerPid)' : 'Configurable'}</td>
+                <td class="mono">{nativeStatus.strictRuntimeDefault ? 'Enabled (blocks xdebug, vld, uopz, runkit7, pcov, phpdbg, TracerPid)' : 'Configurable'}</td>
               </tr>
             </tbody>
           </table>
@@ -649,7 +649,7 @@
           <div class="section-header">
             <div>
               <h3 id="native-php-matrix-heading" class="section-title">Multi-Version PHP Support Matrix</h3>
-              <div class="mono text-caption text-muted">One WPHP01 encrypted format · Per-minor ABI loader builds</div>
+              <div class="mono text-caption text-muted">WPHP02 (WPHPBC02 binary bytecode) + WPHP01 · Per-minor ABI loader builds</div>
             </div>
             <StatusBadge status="Verified" label="PHP 8.1–8.5 Matrix" />
           </div>

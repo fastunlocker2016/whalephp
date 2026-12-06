@@ -37,6 +37,7 @@
 #endif
 
 #include "wallphp_crypto.h"
+#include "wallphp_bytecode.h"
 #include "php_wallphp_loader.h"
 
 #define WALLPHP_MAX_FILE_BYTES (16u * 1024u * 1024u + 64u * 1024u)
@@ -45,6 +46,76 @@
 ZEND_DECLARE_MODULE_GLOBALS(wallphp_loader)
 
 static zend_op_array *(*wallphp_orig_compile_file)(zend_file_handle *file_handle, int type) = NULL;
+static zend_ast_process_t wallphp_orig_ast_process = NULL;
+
+/*
+ * Scoped zend_ast_process hook powering WPHP02/WPHPBC02 native binary bytecode:
+ * 1) Capture mode (build-time via wallphp_loader_compile_bytecode): serializes CG(ast)
+ *    into binary WPHPBC02 (stripping all comments/docblocks/source text) and swaps CG(ast)
+ *    with an empty statement list so compiler symbol tables stay clean.
+ * 2) Inject mode (runtime via wallphp_compile_file on FLAG_BYTECODE_PAYLOAD): deserializes
+ *    verified WPHPBC02 directly into CG(ast_arena) so Zend compiles native opcodes with
+ *    ZERO PHP source text in RAM.
+ */
+static void wallphp_ast_process_hook(zend_ast *ast) {
+    if (WALLPHP_G(bc_capture_active)) {
+        uint8_t *buf = NULL;
+        size_t len = 0;
+
+        WALLPHP_G(bc_capture_active) = 0;
+        WALLPHP_G(bc_capture_err)[0] = '\0';
+        if (WALLPHP_G(bc_captured_buf)) {
+            efree(WALLPHP_G(bc_captured_buf));
+            WALLPHP_G(bc_captured_buf) = NULL;
+            WALLPHP_G(bc_captured_len) = 0;
+        }
+
+        if (wallphp_bc_serialize_ast(ast, &buf, &len, WALLPHP_G(bc_capture_err), sizeof(WALLPHP_G(bc_capture_err)))) {
+            WALLPHP_G(bc_captured_buf) = buf;
+            WALLPHP_G(bc_captured_len) = len;
+        }
+
+        /* Replace AST with an empty statement list so classes/functions are not registered during batch compile */
+        if (ast) {
+            zend_ast_destroy(ast);
+        }
+        CG(ast) = zend_ast_create_list_0(ZEND_AST_STMT_LIST);
+        return;
+    }
+
+    if (WALLPHP_G(bc_inject_buf) != NULL) {
+        const uint8_t *bc_buf = WALLPHP_G(bc_inject_buf);
+        size_t bc_len = WALLPHP_G(bc_inject_len);
+        zend_ast *bc_root = NULL;
+
+        WALLPHP_G(bc_inject_buf) = NULL;
+        WALLPHP_G(bc_inject_len) = 0;
+        WALLPHP_G(bc_inject_ok) = 0;
+        WALLPHP_G(bc_inject_err)[0] = '\0';
+
+        bc_root = wallphp_bc_deserialize_ast(bc_buf, bc_len, WALLPHP_G(bc_inject_err), sizeof(WALLPHP_G(bc_inject_err)));
+        if (bc_root != NULL) {
+            if (ast) {
+                zend_ast_destroy(ast);
+            }
+            CG(ast) = bc_root;
+            WALLPHP_G(bc_inject_ok) = 1;
+            if (wallphp_orig_ast_process) {
+                wallphp_orig_ast_process(CG(ast));
+            }
+        } else {
+            if (ast) {
+                zend_ast_destroy(ast);
+            }
+            CG(ast) = zend_ast_create_list_0(ZEND_AST_STMT_LIST);
+        }
+        return;
+    }
+
+    if (wallphp_orig_ast_process) {
+        wallphp_orig_ast_process(ast);
+    }
+}
 
 static void wallphp_secure_zero(void *ptr, size_t len) {
     volatile unsigned char *p = (volatile unsigned char *)ptr;
@@ -511,8 +582,58 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
         }
         zend_hash_add_empty_element(&EG(included_files), opened_zstr);
 
-        /* Compile decrypted source directly into Zend opcodes in RAM — ZERO eval(), ZERO temp files */
-        {
+        /*
+         * Compile decrypted payload directly into Zend opcodes in RAM — ZERO eval(), ZERO temp files.
+         * - WPHP02 (WALLPHP_FLAG_BYTECODE_PAYLOAD): inject precompiled WPHPBC02 binary Zend AST directly
+         *   into CG(ast_arena) via zend_ast_process — ZERO PHP source text even in RAM!
+         * - WPHP01 (legacy/portable source mode): compile stripped source via zend_compile_string.
+         */
+        if (out_flags & WALLPHP_FLAG_BYTECODE_PAYLOAD) {
+            WALLPHP_G(bc_inject_buf) = plain_buf;
+            WALLPHP_G(bc_inject_len) = plain_len;
+            WALLPHP_G(bc_inject_ok) = 0;
+            WALLPHP_G(bc_inject_err)[0] = '\0';
+
+#if PHP_VERSION_ID >= 80200
+            {
+                zend_string *dummy = zend_string_init("<?php ;", 7, 0);
+                op_array = zend_compile_string(dummy, ZSTR_VAL(opened_zstr), ZEND_COMPILE_POSITION_AT_SHEBANG);
+                zend_string_release_ex(dummy, 0);
+            }
+#elif PHP_VERSION_ID >= 80000
+            {
+                zend_string *dummy = zend_string_init(";", 1, 0);
+                op_array = zend_compile_string(dummy, ZSTR_VAL(opened_zstr));
+                zend_string_release_ex(dummy, 0);
+            }
+#else
+            {
+                zval dummy_zv;
+                ZVAL_STRINGL(&dummy_zv, ";", 1);
+                op_array = zend_compile_string(&dummy_zv, (char *)ZSTR_VAL(opened_zstr));
+                zval_ptr_dtor(&dummy_zv);
+            }
+#endif
+
+            WALLPHP_G(bc_inject_buf) = NULL;
+            WALLPHP_G(bc_inject_len) = 0;
+            wallphp_native_free_buffer(plain_buf, plain_len);
+
+            if (!WALLPHP_G(bc_inject_ok) || !op_array) {
+                if (op_array) {
+                    destroy_op_array(op_array);
+                    efree(op_array);
+                }
+                zend_string_release(opened_zstr);
+                if (resolved) zend_string_release(resolved);
+                zend_error_noreturn(E_COMPILE_ERROR,
+                    "WALLPHP Native Bytecode Loader rejected protected file '%s': %s",
+                    display_name,
+                    WALLPHP_G(bc_inject_err)[0] ? WALLPHP_G(bc_inject_err) : "bytecode deserialization failed");
+                return NULL;
+            }
+            WALLPHP_G(bytecode_files_loaded)++;
+        } else {
 #if PHP_VERSION_ID >= 80200
             zend_string *src_zstr = zend_string_init((const char *)plain_buf, plain_len, 0);
             wallphp_native_free_buffer(plain_buf, plain_len);
@@ -574,6 +695,15 @@ static void php_wallphp_loader_init_globals(zend_wallphp_loader_globals *globals
     globals->disable_core_dumps = 1;
     globals->hide_error_paths = 0;
     globals->files_loaded = 0;
+    globals->bytecode_files_loaded = 0;
+    globals->bc_capture_active = 0;
+    globals->bc_captured_buf = NULL;
+    globals->bc_captured_len = 0;
+    globals->bc_capture_err[0] = '\0';
+    globals->bc_inject_buf = NULL;
+    globals->bc_inject_len = 0;
+    globals->bc_inject_ok = 0;
+    globals->bc_inject_err[0] = '\0';
 }
 
 PHP_MINIT_FUNCTION(wallphp_loader) {
@@ -597,6 +727,9 @@ PHP_MINIT_FUNCTION(wallphp_loader) {
 
     wallphp_orig_compile_file = zend_compile_file;
     zend_compile_file = wallphp_compile_file;
+
+    wallphp_orig_ast_process = zend_ast_process;
+    zend_ast_process = wallphp_ast_process_hook;
     return SUCCESS;
 }
 
@@ -605,11 +738,23 @@ PHP_MSHUTDOWN_FUNCTION(wallphp_loader) {
         zend_compile_file = wallphp_orig_compile_file;
         wallphp_orig_compile_file = NULL;
     }
+    if (zend_ast_process == wallphp_ast_process_hook) {
+        zend_ast_process = wallphp_orig_ast_process;
+        wallphp_orig_ast_process = NULL;
+    }
     UNREGISTER_INI_ENTRIES();
     return SUCCESS;
 }
 
 PHP_RINIT_FUNCTION(wallphp_loader) {
+    WALLPHP_G(bc_capture_active) = 0;
+    WALLPHP_G(bc_captured_buf) = NULL;
+    WALLPHP_G(bc_captured_len) = 0;
+    WALLPHP_G(bc_capture_err)[0] = '\0';
+    WALLPHP_G(bc_inject_buf) = NULL;
+    WALLPHP_G(bc_inject_len) = 0;
+    WALLPHP_G(bc_inject_ok) = 0;
+    WALLPHP_G(bc_inject_err)[0] = '\0';
     return SUCCESS;
 }
 
@@ -618,8 +763,8 @@ PHP_MINFO_FUNCTION(wallphp_loader) {
     php_info_print_table_header(2, "WALLPHP Native Loader", "enabled");
     php_info_print_table_row(2, "Extension Version", PHP_WALLPHP_LOADER_VERSION);
     php_info_print_table_row(2, "Rust Crypto Core", wallphp_native_version());
-    php_info_print_table_row(2, "Format", "WPHP01 (AES-256-GCM + Ed25519 + HKDF-SHA256)");
-    php_info_print_table_row(2, "Zend Compile Hook", "zend_compile_file (in-RAM, zero eval)");
+    php_info_print_table_row(2, "Format", "WPHP02 (WPHPBC02 Binary Bytecode) + WPHP01 (AES-256-GCM + Ed25519 + HKDF-SHA256)");
+    php_info_print_table_row(2, "Zend Compile Hook", "zend_compile_file + zend_ast_process (zero source in RAM, zero eval)");
     php_info_print_table_row(2, "Key Rotation", "Multi-key keyring via wallphp.key_file (key.<id>.master/public)");
     php_info_print_table_row(2, "Core Dump Protection", WALLPHP_G(disable_core_dumps) ? "enabled (PR_SET_DUMPABLE=0, RLIMIT_CORE=0)" : "disabled");
     php_info_print_table_end();
@@ -628,6 +773,11 @@ PHP_MINFO_FUNCTION(wallphp_loader) {
 
 /* PHP Function Argument Info (mandatory in PHP 8+) */
 ZEND_BEGIN_ARG_INFO_EX(arginfo_wallphp_void, 0, 0, 0)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO_EX(arginfo_wallphp_compile_bytecode, 0, 0, 1)
+    ZEND_ARG_INFO(0, input)
+    ZEND_ARG_INFO(0, is_file)
 ZEND_END_ARG_INFO()
 
 PHP_FUNCTION(wallphp_loader_version) {
@@ -643,6 +793,8 @@ PHP_FUNCTION(wallphp_loader_abi) {
     add_assoc_string(return_value, "php_version", PHP_VERSION);
     add_assoc_long(return_value, "php_version_id", PHP_VERSION_ID);
     add_assoc_long(return_value, "zend_module_api_no", ZEND_MODULE_API_NO);
+    add_assoc_bool(return_value, "bytecode_supported", 1);
+    add_assoc_string(return_value, "bytecode_format", WALLPHP_BC_MAGIC);
 #ifdef ZTS
     add_assoc_string(return_value, "thread_safety", "ZTS");
 #else
@@ -667,7 +819,7 @@ PHP_FUNCTION(wallphp_loader_info) {
 
     array_init(return_value);
     add_assoc_string(return_value, "engine", "WALLPHP Native Loader");
-    add_assoc_string(return_value, "format", "WPHP01");
+    add_assoc_string(return_value, "format", "WPHP02");
     add_assoc_string(return_value, "version", PHP_WALLPHP_LOADER_VERSION);
     add_assoc_string(return_value, "core", (char *)wallphp_native_version());
     add_assoc_string(return_value, "php_version", PHP_VERSION);
@@ -678,16 +830,113 @@ PHP_FUNCTION(wallphp_loader_info) {
     add_assoc_bool(return_value, "disable_core_dumps", WALLPHP_G(disable_core_dumps) ? 1 : 0);
     add_assoc_bool(return_value, "hide_error_paths", WALLPHP_G(hide_error_paths) ? 1 : 0);
     add_assoc_bool(return_value, "key_rotation_supported", 1);
+    add_assoc_bool(return_value, "bytecode_supported", 1);
+    add_assoc_string(return_value, "bytecode_format", WALLPHP_BC_MAGIC);
     add_assoc_bool(return_value, "has_master_key", has_mk ? 1 : 0);
     add_assoc_bool(return_value, "has_public_key", has_pk ? 1 : 0);
     add_assoc_long(return_value, "protected_files_loaded", WALLPHP_G(files_loaded));
+    add_assoc_long(return_value, "bytecode_files_loaded", WALLPHP_G(bytecode_files_loaded));
     add_assoc_bool(return_value, "uses_userland_eval", 0);
 }
 
+/*
+ * Compile a PHP file (default) or PHP source string into binary WPHPBC02 Zend AST-bytecode
+ * with all comments, docblocks, and raw source text stripped.
+ */
+PHP_FUNCTION(wallphp_loader_compile_bytecode) {
+    char *input = NULL;
+    size_t input_len = 0;
+    zend_bool is_file = 1;
+    zend_op_array *op_array = NULL;
+
+    ZEND_PARSE_PARAMETERS_START(1, 2)
+        Z_PARAM_STRING(input, input_len)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_BOOL(is_file)
+    ZEND_PARSE_PARAMETERS_END();
+
+    if (input_len == 0) {
+        zend_throw_exception(zend_ce_exception, "WALLPHP bytecode compiler input is empty", 0);
+        RETURN_THROWS();
+    }
+
+    WALLPHP_G(bc_capture_active) = 1;
+    if (WALLPHP_G(bc_captured_buf)) {
+        efree(WALLPHP_G(bc_captured_buf));
+        WALLPHP_G(bc_captured_buf) = NULL;
+        WALLPHP_G(bc_captured_len) = 0;
+    }
+    WALLPHP_G(bc_capture_err)[0] = '\0';
+
+    if (is_file) {
+        zend_file_handle fh;
+        if (strlen(input) != input_len) {
+            WALLPHP_G(bc_capture_active) = 0;
+            zend_throw_exception(zend_ce_exception, "WALLPHP bytecode compiler rejected path with NUL byte", 0);
+            RETURN_THROWS();
+        }
+        zend_stream_init_filename(&fh, input);
+        /* Invoke core Zend compile_file directly to bypass OPcache and wallphp_compile_file */
+        op_array = compile_file(&fh, ZEND_INCLUDE);
+        zend_destroy_file_handle(&fh);
+    } else {
+#if PHP_VERSION_ID >= 80200
+        zend_string *src_zstr = zend_string_init(input, input_len, 0);
+        op_array = zend_compile_string(src_zstr, "wallphp-bytecode-input", ZEND_COMPILE_POSITION_AT_SHEBANG);
+        zend_string_release_ex(src_zstr, 0);
+#elif PHP_VERSION_ID >= 80000
+        zend_string *src_zstr = zend_string_init(input, input_len, 0);
+        op_array = zend_compile_string(src_zstr, "wallphp-bytecode-input");
+        zend_string_release_ex(src_zstr, 0);
+#else
+        zval src_zv;
+        ZVAL_STRINGL(&src_zv, input, input_len);
+        op_array = zend_compile_string(&src_zv, "wallphp-bytecode-input");
+        zval_ptr_dtor(&src_zv);
+#endif
+    }
+
+    WALLPHP_G(bc_capture_active) = 0;
+
+    if (op_array) {
+        destroy_op_array(op_array);
+        efree(op_array);
+        op_array = NULL;
+    }
+
+    if (EG(exception)) {
+        if (WALLPHP_G(bc_captured_buf)) {
+            efree(WALLPHP_G(bc_captured_buf));
+            WALLPHP_G(bc_captured_buf) = NULL;
+            WALLPHP_G(bc_captured_len) = 0;
+        }
+        RETURN_THROWS();
+    }
+
+    if (!WALLPHP_G(bc_captured_buf) || WALLPHP_G(bc_captured_len) < WALLPHP_BC_HEADER_LEN) {
+        const char *msg = WALLPHP_G(bc_capture_err)[0]
+            ? WALLPHP_G(bc_capture_err)
+            : "failed to capture Zend AST for WPHPBC02 bytecode";
+        if (WALLPHP_G(bc_captured_buf)) {
+            efree(WALLPHP_G(bc_captured_buf));
+            WALLPHP_G(bc_captured_buf) = NULL;
+            WALLPHP_G(bc_captured_len) = 0;
+        }
+        zend_throw_exception(zend_ce_exception, msg, 0);
+        RETURN_THROWS();
+    }
+
+    RETVAL_STRINGL((const char *)WALLPHP_G(bc_captured_buf), WALLPHP_G(bc_captured_len));
+    efree(WALLPHP_G(bc_captured_buf));
+    WALLPHP_G(bc_captured_buf) = NULL;
+    WALLPHP_G(bc_captured_len) = 0;
+}
+
 static const zend_function_entry wallphp_loader_functions[] = {
-    PHP_FE(wallphp_loader_version, arginfo_wallphp_void)
-    PHP_FE(wallphp_loader_abi,     arginfo_wallphp_void)
-    PHP_FE(wallphp_loader_info,    arginfo_wallphp_void)
+    PHP_FE(wallphp_loader_version,          arginfo_wallphp_void)
+    PHP_FE(wallphp_loader_abi,              arginfo_wallphp_void)
+    PHP_FE(wallphp_loader_info,             arginfo_wallphp_void)
+    PHP_FE(wallphp_loader_compile_bytecode, arginfo_wallphp_compile_bytecode)
     PHP_FE_END
 };
 

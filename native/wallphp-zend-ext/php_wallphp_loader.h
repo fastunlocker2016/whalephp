@@ -4,7 +4,7 @@
 extern zend_module_entry wallphp_loader_module_entry;
 #define phpext_wallphp_loader_ptr &wallphp_loader_module_entry
 
-#define PHP_WALLPHP_LOADER_VERSION "0.8.0"
+#define PHP_WALLPHP_LOADER_VERSION "0.9.0"
 #define PHP_WALLPHP_LOADER_EXTNAME "wallphp_loader"
 
 #ifdef ZTS
@@ -20,6 +20,16 @@ ZEND_BEGIN_MODULE_GLOBALS(wallphp_loader)
     zend_bool disable_core_dumps;
     zend_bool hide_error_paths;
     zend_long files_loaded;
+    zend_long bytecode_files_loaded;
+    /* Scoped per-request WPHPBC02 AST capture/injection state */
+    zend_bool bc_capture_active;
+    uint8_t *bc_captured_buf;
+    size_t bc_captured_len;
+    char bc_capture_err[256];
+    const uint8_t *bc_inject_buf;
+    size_t bc_inject_len;
+    zend_bool bc_inject_ok;
+    char bc_inject_err[256];
 ZEND_END_MODULE_GLOBALS(wallphp_loader)
 
 #ifdef ZTS
@@ -36,5 +46,6 @@ PHP_MINFO_FUNCTION(wallphp_loader);
 PHP_FUNCTION(wallphp_loader_version);
 PHP_FUNCTION(wallphp_loader_abi);
 PHP_FUNCTION(wallphp_loader_info);
+PHP_FUNCTION(wallphp_loader_compile_bytecode);
 
 #endif /* PHP_WALLPHP_LOADER_H */
