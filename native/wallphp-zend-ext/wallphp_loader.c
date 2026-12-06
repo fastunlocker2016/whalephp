@@ -1,17 +1,24 @@
 /*
- * WhalePHP First-Party Native PHP Zend Loader Extension (whalephp v1.0.0)
+ * WhalePHP First-Party Native PHP Zend Loader Extension (whalephp v2.0.0)
  *
- * Hooks Zend's zend_compile_file() and zend_ast_process() directly inside PHP
- * (CLI, php -S, PHP-FPM, Apache). Detects WPHP03 ASCII-armored files
- * (WHALEPHP:B64 ... WHALEPHP:END) as well as legacy WPHP02/WPHP01 frames,
- * enforces Certificate/Key Revocation (whalephp.revoked_keys & revoked.<id>=1),
- * verifies Ed25519 signatures, policy expiry, domain locks, and opaque SHA-256
- * path relocation bindings via the Rust OpenSSL 3 core (libwallphp_crypto),
- * deserializes WPHPBC03/WPHPBC02 binary Zend AST directly into CG(ast_arena)
- * with ZERO PHP source text and ZERO eval(), and scrubs RAM via OPENSSL_cleanse().
- *
- * Portable across PHP 8.1, 8.2, 8.3, 8.4, and 8.5 (including PHP 8.5 built-in
- * OPcache with zend_add_system_entropy() cache isolation).
+ * Security & Licensing Architecture:
+ * - Hooks Zend's zend_compile_file() and zend_ast_process() directly inside PHP
+ *   (CLI, php -S, PHP-FPM, Apache).
+ * - Production runtime-only builds (-DWHALEPHP_RUNTIME_ONLY=1) completely omit the
+ *   build-time AST serializer and expose ONLY `get_module` in the ELF dynamic table.
+ * - Performs atomic single-open file inspection (O_RDONLY + fstat(S_ISREG)) to prevent
+ *   TOCTOU double-open races.
+ * - Executes hostile-runtime detection (phpdbg, Xdebug/VLD/uopz/runkit, unauthorized
+ *   zend_extensions allowlist, LD_PRELOAD/LD_AUDIT, /proc/self/status TracerPid,
+ *   /proc/self/maps Frida/Valgrind/ltrace) BEFORE key loading or decryption.
+ * - Captures HTTP_HOST and SERVER_ADDR immutably during RINIT before userland PHP runs,
+ *   blocking $_SERVER['HTTP_HOST'] spoofing attacks across CLI and Web SAPIs.
+ * - Enforces Ed25519-signed CRLs (whalephp.revocation_file), HMAC monotonic anti-rollback
+ *   watermarks (whalephp.watermark_file), and signed .whalelic customer runtime licenses
+ *   (whalephp.license_file) BEFORE decrypting WPHP04/WPHP03/WPHP02/WPHP01 frames.
+ * - Deserializes WPHPBC04 (HKDF/SHA-256-CTR string-literal vault + optional private-symbol
+ *   stripping + optional debug-info line scrubbing) directly into CG(ast_arena) with ZERO
+ *   PHP source text and ZERO eval(), and scrubs RAM via OPENSSL_cleanse().
  */
 
 #ifdef HAVE_CONFIG_H
@@ -39,7 +46,11 @@
 #include <sys/prctl.h>
 #endif
 #ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include "wallphp_crypto.h"
@@ -47,6 +58,7 @@
 #include "php_wallphp_loader.h"
 
 #define WALLPHP_MAX_FILE_BYTES (22u * 1024u * 1024u)
+#define WALLPHP_MAX_META_BYTES (2u * 1024u * 1024u)
 #define WALLPHP_PEEK_BYTES     1024u
 
 ZEND_DECLARE_MODULE_GLOBALS(wallphp_loader)
@@ -70,6 +82,30 @@ static const char *whalephp_eff_key_file(void) {
     return "";
 }
 
+static const char *whalephp_eff_license_file(void) {
+    const char *p = WALLPHP_G(license_file);
+    if (p && p[0] != '\0') return p;
+    p = getenv("WHALEPHP_LICENSE_FILE");
+    if (p && p[0] != '\0') return p;
+    return "";
+}
+
+static const char *whalephp_eff_revocation_file(void) {
+    const char *p = WALLPHP_G(revocation_file);
+    if (p && p[0] != '\0') return p;
+    p = getenv("WHALEPHP_REVOCATION_FILE");
+    if (p && p[0] != '\0') return p;
+    return "";
+}
+
+static const char *whalephp_eff_watermark_file(void) {
+    const char *p = WALLPHP_G(watermark_file);
+    if (p && p[0] != '\0') return p;
+    p = getenv("WHALEPHP_WATERMARK_FILE");
+    if (p && p[0] != '\0') return p;
+    return "";
+}
+
 static zend_bool whalephp_eff_strict_runtime(void) {
     return (WALLPHP_G(strict_runtime) && WALLPHP_G(legacy_strict_runtime)) ? 1 : 0;
 }
@@ -82,74 +118,8 @@ static zend_bool whalephp_eff_hide_error_paths(void) {
     return (WALLPHP_G(hide_error_paths) || WALLPHP_G(legacy_hide_error_paths)) ? 1 : 0;
 }
 
-/*
- * Scoped zend_ast_process hook powering WPHP03/WPHPBC03 & WPHP02/WPHPBC02 binary bytecode:
- * 1) Capture mode (build-time via whalephp_compile_bytecode): serializes CG(ast)
- *    into binary WPHPBC03 (semantic-stripped, 0 source/comments/docblocks/local var names)
- *    or WPHPBC02 and swaps CG(ast) with an empty statement list so compiler tables stay clean.
- * 2) Inject mode (runtime via wallphp_compile_file on WALLPHP_FLAG_BYTECODE_PAYLOAD):
- *    deserializes verified WPHPBC03/WPHPBC02 directly into CG(ast_arena) so Zend compiles
- *    native opcodes with ZERO PHP source text in RAM.
- */
-static void wallphp_ast_process_hook(zend_ast *ast) {
-    if (WALLPHP_G(bc_capture_active)) {
-        uint8_t *buf = NULL;
-        size_t len = 0;
-        int strip_sem = WALLPHP_G(bc_capture_strip_semantics) ? 1 : 0;
-
-        WALLPHP_G(bc_capture_active) = 0;
-        WALLPHP_G(bc_capture_err)[0] = '\0';
-        if (WALLPHP_G(bc_captured_buf)) {
-            efree(WALLPHP_G(bc_captured_buf));
-            WALLPHP_G(bc_captured_buf) = NULL;
-            WALLPHP_G(bc_captured_len) = 0;
-        }
-
-        if (wallphp_bc_serialize_ast(ast, strip_sem, &buf, &len, WALLPHP_G(bc_capture_err), sizeof(WALLPHP_G(bc_capture_err)))) {
-            WALLPHP_G(bc_captured_buf) = buf;
-            WALLPHP_G(bc_captured_len) = len;
-        }
-
-        /* Replace AST with an empty statement list so classes/functions are not registered during batch compile */
-        if (ast) {
-            zend_ast_destroy(ast);
-        }
-        CG(ast) = zend_ast_create_list_0(ZEND_AST_STMT_LIST);
-        return;
-    }
-
-    if (WALLPHP_G(bc_inject_buf) != NULL) {
-        const uint8_t *bc_buf = WALLPHP_G(bc_inject_buf);
-        size_t bc_len = WALLPHP_G(bc_inject_len);
-        zend_ast *bc_root = NULL;
-
-        WALLPHP_G(bc_inject_buf) = NULL;
-        WALLPHP_G(bc_inject_len) = 0;
-        WALLPHP_G(bc_inject_ok) = 0;
-        WALLPHP_G(bc_inject_err)[0] = '\0';
-
-        bc_root = wallphp_bc_deserialize_ast(bc_buf, bc_len, WALLPHP_G(bc_inject_err), sizeof(WALLPHP_G(bc_inject_err)));
-        if (bc_root != NULL) {
-            if (ast) {
-                zend_ast_destroy(ast);
-            }
-            CG(ast) = bc_root;
-            WALLPHP_G(bc_inject_ok) = 1;
-            if (wallphp_orig_ast_process) {
-                wallphp_orig_ast_process(CG(ast));
-            }
-        } else {
-            if (ast) {
-                zend_ast_destroy(ast);
-            }
-            CG(ast) = zend_ast_create_list_0(ZEND_AST_STMT_LIST);
-        }
-        return;
-    }
-
-    if (wallphp_orig_ast_process) {
-        wallphp_orig_ast_process(ast);
-    }
+static zend_bool whalephp_eff_scrub_debug_info(void) {
+    return WALLPHP_G(scrub_debug_info) ? 1 : 0;
 }
 
 static void wallphp_secure_zero(void *ptr, size_t len) {
@@ -220,6 +190,138 @@ static int wallphp_val_is_truthy(const char *v) {
     return 0;
 }
 
+/* Compute privacy-preserving SHA-256 machine fingerprint from host machine-id */
+static void wallphp_compute_machine_fp(char out_hex65[65]) {
+    char raw[256];
+    size_t raw_len = 0;
+
+    out_hex65[0] = '\0';
+    memset(raw, 0, sizeof(raw));
+
+#ifndef _WIN32
+    {
+        static const char *id_paths[] = {
+            "/etc/machine-id",
+            "/var/lib/dbus/machine-id",
+            NULL
+        };
+        int i;
+        for (i = 0; id_paths[i] != NULL && raw_len == 0; i++) {
+            FILE *fp = fopen(id_paths[i], "rb");
+            if (fp) {
+                size_t n = fread(raw, 1, sizeof(raw) - 1, fp);
+                fclose(fp);
+                while (n > 0 && isspace((unsigned char)raw[n - 1])) n--;
+                raw[n] = '\0';
+                raw_len = n;
+            }
+        }
+        if (raw_len == 0) {
+            if (gethostname(raw, sizeof(raw) - 1) == 0) {
+                raw[sizeof(raw) - 1] = '\0';
+                raw_len = strlen(raw);
+            }
+        }
+    }
+#endif
+
+    if (raw_len > 0) {
+        char salted[320];
+        int slen = snprintf(salted, sizeof(salted), "whalephp-host-v1:%.*s", (int)raw_len, raw);
+        if (slen > 0 && (size_t)slen < sizeof(salted)) {
+            (void)wallphp_native_sha256_hex((const uint8_t *)salted, (size_t)slen, out_hex65, 65);
+        }
+        wallphp_secure_zero(salted, sizeof(salted));
+    }
+    wallphp_secure_zero(raw, sizeof(raw));
+}
+
+/*
+ * Scoped zend_ast_process hook powering WPHP04/WPHP03/WPHP02 binary bytecode:
+ * 1) Capture mode (builder-only via whalephp_compile_bytecode): serializes CG(ast)
+ *    into binary WPHPBC04/WPHPBC03/WPHPBC02 and swaps CG(ast) with an empty list.
+ * 2) Inject mode (runtime via wallphp_compile_file on WALLPHP_FLAG_BYTECODE_PAYLOAD):
+ *    deserializes verified WPHPBC04/WPHPBC03/WPHPBC02 directly into CG(ast_arena)
+ *    so Zend compiles native opcodes with ZERO PHP source text in RAM.
+ */
+static void wallphp_ast_process_hook(zend_ast *ast) {
+#ifndef WHALEPHP_RUNTIME_ONLY
+    if (WALLPHP_G(bc_capture_active)) {
+        uint8_t *buf = NULL;
+        size_t len = 0;
+        int strip_sem = WALLPHP_G(bc_capture_strip_semantics) ? 1 : 0;
+        int use_vault = WALLPHP_G(bc_capture_string_vault) ? 1 : 0;
+        int strip_priv = WALLPHP_G(bc_capture_private_symbols) ? 1 : 0;
+
+        WALLPHP_G(bc_capture_active) = 0;
+        WALLPHP_G(bc_capture_err)[0] = '\0';
+        if (WALLPHP_G(bc_captured_buf)) {
+            efree(WALLPHP_G(bc_captured_buf));
+            WALLPHP_G(bc_captured_buf) = NULL;
+            WALLPHP_G(bc_captured_len) = 0;
+        }
+
+        if (wallphp_bc_serialize_ast_v4(
+                ast,
+                strip_sem,
+                use_vault,
+                strip_priv,
+                &buf,
+                &len,
+                WALLPHP_G(bc_capture_err),
+                sizeof(WALLPHP_G(bc_capture_err)))) {
+            WALLPHP_G(bc_captured_buf) = buf;
+            WALLPHP_G(bc_captured_len) = len;
+        }
+
+        if (ast) {
+            zend_ast_destroy(ast);
+        }
+        CG(ast) = zend_ast_create_list_0(ZEND_AST_STMT_LIST);
+        return;
+    }
+#endif
+
+    if (WALLPHP_G(bc_inject_buf) != NULL) {
+        const uint8_t *bc_buf = WALLPHP_G(bc_inject_buf);
+        size_t bc_len = WALLPHP_G(bc_inject_len);
+        zend_ast *bc_root = NULL;
+
+        WALLPHP_G(bc_inject_buf) = NULL;
+        WALLPHP_G(bc_inject_len) = 0;
+        WALLPHP_G(bc_inject_ok) = 0;
+        WALLPHP_G(bc_inject_err)[0] = '\0';
+
+        bc_root = wallphp_bc_deserialize_ast_ex(
+            bc_buf,
+            bc_len,
+            whalephp_eff_scrub_debug_info() ? 1 : 0,
+            WALLPHP_G(bc_inject_err),
+            sizeof(WALLPHP_G(bc_inject_err))
+        );
+        if (bc_root != NULL) {
+            if (ast) {
+                zend_ast_destroy(ast);
+            }
+            CG(ast) = bc_root;
+            WALLPHP_G(bc_inject_ok) = 1;
+            if (wallphp_orig_ast_process) {
+                wallphp_orig_ast_process(CG(ast));
+            }
+        } else {
+            if (ast) {
+                zend_ast_destroy(ast);
+            }
+            CG(ast) = zend_ast_create_list_0(ZEND_AST_STMT_LIST);
+        }
+        return;
+    }
+
+    if (wallphp_orig_ast_process) {
+        wallphp_orig_ast_process(ast);
+    }
+}
+
 /*
  * Check fail-closed Certificate/Key Revocation List (CKL) BEFORE decryption:
  *   1. whalephp.revoked_keys INI CSV
@@ -275,12 +377,6 @@ static int wallphp_is_key_revoked(const char *key_id) {
     return 0;
 }
 
-/*
- * Load keys from a 0600 keyring file.
- * Supports zero-downtime multi-key rotation via `key.<key_id>.master` / `key.<key_id>.public`
- * as well as single-key entries (`WHALEPHP_MASTER_KEY`, `WALLPHP_NATIVE_KEY`, `master_key`,
- * `WHALEPHP_PUBLIC_KEY`, `WALLPHP_PUBLIC_KEY`, `public_key`).
- */
 static void wallphp_load_keys_from_file(const char *path,
                                         const char *key_id,
                                         uint8_t master_key[32], int *has_master,
@@ -414,7 +510,15 @@ static void wallphp_resolve_keys_for_id(const char *key_id,
     }
 }
 
-/* Check for active reverse-engineering/introspection extensions, phpdbg SAPI, or attached debugger */
+/*
+ * Hardened pre-decrypt hostile runtime check:
+ * 1. Rejects phpdbg SAPI
+ * 2. Rejects blocked PHP debugger/introspection modules
+ * 3. Walks Zend's `zend_extensions` list, allowlisting ONLY Zend OPcache
+ * 4. Rejects dynamic linker injection (LD_PRELOAD, LD_AUDIT, DYLD_INSERT_LIBRARIES)
+ * 5. Checks Linux /proc/self/status TracerPid > 0
+ * 6. Scans Linux /proc/self/maps for Frida, Valgrind, and ltrace instrumentation
+ */
 static const char *wallphp_detect_hostile_runtime(void) {
     static const char *blocked_modules[] = {
         "xdebug",
@@ -427,9 +531,12 @@ static const char *wallphp_detect_hostile_runtime(void) {
         "tideways_xhprof",
         "pcov",
         "zend_test",
+        "dbg",
+        "ddtrace",
         NULL
     };
     int i;
+    const char *env_val;
 
     if (sapi_module.name && strcmp(sapi_module.name, "phpdbg") == 0) {
         return "phpdbg";
@@ -440,6 +547,33 @@ static const char *wallphp_detect_hostile_runtime(void) {
         if (zend_hash_str_exists(&module_registry, blocked_modules[i], len)) {
             return blocked_modules[i];
         }
+    }
+
+    /* Walk zend_extensions list: allowlist ONLY Zend OPcache (prevents renamed opcode-dumper zend_extensions) */
+    {
+        zend_llist_element *el;
+        for (el = zend_extensions.head; el != NULL; el = el->next) {
+            const zend_extension *ext = (const zend_extension *)el->data;
+            if (!ext || !ext->name) {
+                return "unknown-zend_extension";
+            }
+            if (strcmp(ext->name, "Zend OPcache") != 0 && strcmp(ext->name, "OPcache") != 0) {
+                return ext->name;
+            }
+        }
+    }
+
+    env_val = getenv("LD_PRELOAD");
+    if (env_val && env_val[0] != '\0') {
+        return "LD_PRELOAD";
+    }
+    env_val = getenv("LD_AUDIT");
+    if (env_val && env_val[0] != '\0') {
+        return "LD_AUDIT";
+    }
+    env_val = getenv("DYLD_INSERT_LIBRARIES");
+    if (env_val && env_val[0] != '\0') {
+        return "DYLD_INSERT_LIBRARIES";
     }
 
 #ifdef __linux__
@@ -460,55 +594,128 @@ static const char *wallphp_detect_hostile_runtime(void) {
             }
         }
     }
+    {
+        FILE *fp = fopen("/proc/self/maps", "r");
+        if (fp) {
+            char line[512];
+            const char *found = NULL;
+            while (fgets(line, sizeof(line), fp) != NULL) {
+                if (strstr(line, "frida-agent") != NULL || strstr(line, "frida-gadget") != NULL) {
+                    found = "frida(/proc/self/maps)";
+                    break;
+                }
+                if (strstr(line, "vgpreload") != NULL) {
+                    found = "valgrind(/proc/self/maps)";
+                    break;
+                }
+                if (strstr(line, "libltrace") != NULL) {
+                    found = "ltrace(/proc/self/maps)";
+                    break;
+                }
+            }
+            fclose(fp);
+            if (found != NULL) {
+                return found;
+            }
+        }
+    }
 #endif
 
     return NULL;
 }
 
-/* Resolve live runtime host from $_SERVER['HTTP_HOST'], $_SERVER['SERVER_NAME'], INI, or env */
-static const char *wallphp_resolve_runtime_host(char *buf, size_t buf_len) {
-    zval *server_zv = NULL;
-    zval *host_zv = NULL;
+static void wallphp_copy_str(char *dst, size_t dst_len, const char *src, size_t src_len) {
+    size_t n;
+    if (!dst || dst_len == 0) return;
+    if (!src || src_len == 0) {
+        dst[0] = '\0';
+        return;
+    }
+    n = src_len < (dst_len - 1) ? src_len : (dst_len - 1);
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+/*
+ * Capture immutable SAPI request host & server IP once during RINIT before ANY userland
+ * PHP code runs. This prevents userland `$_SERVER['HTTP_HOST'] = 'licensed.example.com'`
+ * from spoofing domain or server-IP locks on CLI, php -S, PHP-FPM, or Apache.
+ */
+static void wallphp_capture_rinit_sapi_identity(void) {
     const char *ini_host;
+    const char *ini_ip;
+    int is_cli_sapi = (sapi_module.name == NULL ||
+                       strcmp(sapi_module.name, "cli") == 0 ||
+                       strcmp(sapi_module.name, "phpdbg") == 0);
 
-    if (buf && buf_len > 0) {
-        buf[0] = '\0';
-    }
+    WALLPHP_G(rinit_host)[0] = '\0';
+    WALLPHP_G(rinit_server_ip)[0] = '\0';
 
-    zend_is_auto_global_str(ZEND_STRL("_SERVER"));
-    server_zv = zend_hash_str_find(&EG(symbol_table), ZEND_STRL("_SERVER"));
-    if (server_zv && Z_TYPE_P(server_zv) == IS_ARRAY) {
-        host_zv = zend_hash_str_find(Z_ARRVAL_P(server_zv), ZEND_STRL("HTTP_HOST"));
-        if (!host_zv || Z_TYPE_P(host_zv) != IS_STRING || Z_STRLEN_P(host_zv) == 0) {
-            host_zv = zend_hash_str_find(Z_ARRVAL_P(server_zv), ZEND_STRL("SERVER_NAME"));
-        }
-        if (host_zv && Z_TYPE_P(host_zv) == IS_STRING && Z_STRLEN_P(host_zv) > 0) {
-            size_t n = Z_STRLEN_P(host_zv);
-            if (n >= buf_len) n = buf_len - 1;
-            memcpy(buf, Z_STRVAL_P(host_zv), n);
-            buf[n] = '\0';
-            return buf;
-        }
-    }
-
+    /* 1. Host resolution: PHP_INI_SYSTEM -> sapi_getenv -> non-CLI RINIT _SERVER -> process env */
     ini_host = whalephp_pick_str(WALLPHP_G(allowed_host), WALLPHP_G(legacy_allowed_host));
     if (ini_host[0] != '\0') {
-        strncpy(buf, ini_host, buf_len - 1);
-        buf[buf_len - 1] = '\0';
-        return buf;
+        wallphp_copy_str(WALLPHP_G(rinit_host), sizeof(WALLPHP_G(rinit_host)), ini_host, strlen(ini_host));
     }
-
-    {
+    if (WALLPHP_G(rinit_host)[0] == '\0') {
+        char *sh = sapi_getenv("HTTP_HOST", 9);
+        if (!sh || sh[0] == '\0') {
+            if (sh) efree(sh);
+            sh = sapi_getenv("SERVER_NAME", 11);
+        }
+        if (sh && sh[0] != '\0') {
+            wallphp_copy_str(WALLPHP_G(rinit_host), sizeof(WALLPHP_G(rinit_host)), sh, strlen(sh));
+        }
+        if (sh) efree(sh);
+    }
+    if (WALLPHP_G(rinit_host)[0] == '\0' && !is_cli_sapi) {
+        zval *server_zv = NULL;
+        zend_is_auto_global_str(ZEND_STRL("_SERVER"));
+        server_zv = zend_hash_str_find(&EG(symbol_table), ZEND_STRL("_SERVER"));
+        if (server_zv && Z_TYPE_P(server_zv) == IS_ARRAY) {
+            zval *hv = zend_hash_str_find(Z_ARRVAL_P(server_zv), ZEND_STRL("HTTP_HOST"));
+            if (!hv || Z_TYPE_P(hv) != IS_STRING || Z_STRLEN_P(hv) == 0) {
+                hv = zend_hash_str_find(Z_ARRVAL_P(server_zv), ZEND_STRL("SERVER_NAME"));
+            }
+            if (hv && Z_TYPE_P(hv) == IS_STRING && Z_STRLEN_P(hv) > 0) {
+                wallphp_copy_str(WALLPHP_G(rinit_host), sizeof(WALLPHP_G(rinit_host)), Z_STRVAL_P(hv), Z_STRLEN_P(hv));
+            }
+        }
+    }
+    if (WALLPHP_G(rinit_host)[0] == '\0') {
         const char *env_host = getenv("WHALEPHP_SERVER_HOST");
         if (!env_host || !*env_host) env_host = getenv("WALLPHP_SERVER_HOST");
         if (env_host && env_host[0] != '\0') {
-            strncpy(buf, env_host, buf_len - 1);
-            buf[buf_len - 1] = '\0';
-            return buf;
+            wallphp_copy_str(WALLPHP_G(rinit_host), sizeof(WALLPHP_G(rinit_host)), env_host, strlen(env_host));
         }
     }
 
-    return "";
+    /* 2. Server IP resolution: PHP_INI_SYSTEM -> sapi_getenv -> non-CLI RINIT _SERVER -> process env */
+    ini_ip = WALLPHP_G(server_ip);
+    if (ini_ip && ini_ip[0] != '\0') {
+        wallphp_copy_str(WALLPHP_G(rinit_server_ip), sizeof(WALLPHP_G(rinit_server_ip)), ini_ip, strlen(ini_ip));
+    }
+    if (WALLPHP_G(rinit_server_ip)[0] == '\0') {
+        char *sip = sapi_getenv("SERVER_ADDR", 11);
+        if (sip && sip[0] != '\0') {
+            wallphp_copy_str(WALLPHP_G(rinit_server_ip), sizeof(WALLPHP_G(rinit_server_ip)), sip, strlen(sip));
+        }
+        if (sip) efree(sip);
+    }
+    if (WALLPHP_G(rinit_server_ip)[0] == '\0' && !is_cli_sapi) {
+        zval *server_zv = zend_hash_str_find(&EG(symbol_table), ZEND_STRL("_SERVER"));
+        if (server_zv && Z_TYPE_P(server_zv) == IS_ARRAY) {
+            zval *iv = zend_hash_str_find(Z_ARRVAL_P(server_zv), ZEND_STRL("SERVER_ADDR"));
+            if (iv && Z_TYPE_P(iv) == IS_STRING && Z_STRLEN_P(iv) > 0) {
+                wallphp_copy_str(WALLPHP_G(rinit_server_ip), sizeof(WALLPHP_G(rinit_server_ip)), Z_STRVAL_P(iv), Z_STRLEN_P(iv));
+            }
+        }
+    }
+    if (WALLPHP_G(rinit_server_ip)[0] == '\0') {
+        const char *env_ip = getenv("WHALEPHP_SERVER_IP");
+        if (env_ip && env_ip[0] != '\0') {
+            wallphp_copy_str(WALLPHP_G(rinit_server_ip), sizeof(WALLPHP_G(rinit_server_ip)), env_ip, strlen(env_ip));
+        }
+    }
 }
 
 static int wallphp_is_local_file_candidate(const char *path) {
@@ -518,13 +725,14 @@ static int wallphp_is_local_file_candidate(const char *path) {
     return 1;
 }
 
-static uint8_t *wallphp_read_entire_file(const char *path, size_t *out_len) {
+static uint8_t *wallphp_read_bounded_file(const char *path, size_t max_bytes, size_t *out_len) {
     FILE *fp;
     long sz;
     uint8_t *buf;
     size_t nread;
 
     *out_len = 0;
+    if (!path || !*path) return NULL;
     fp = fopen(path, "rb");
     if (!fp) return NULL;
 
@@ -533,7 +741,7 @@ static uint8_t *wallphp_read_entire_file(const char *path, size_t *out_len) {
         return NULL;
     }
     sz = ftell(fp);
-    if (sz <= 0 || (size_t)sz > WALLPHP_MAX_FILE_BYTES) {
+    if (sz <= 0 || (size_t)sz > max_bytes) {
         fclose(fp);
         return NULL;
     }
@@ -554,14 +762,348 @@ static uint8_t *wallphp_read_entire_file(const char *path, size_t *out_len) {
     return buf;
 }
 
+/*
+ * Atomic single-open read:
+ * Opens `path` ONCE, verifies S_ISREG + bounded size via fstat(fd), reads the first
+ * WALLPHP_PEEK_BYTES from that same fd, and only allocates + reads the rest of the file
+ * if wallphp_native_has_magic() matches. Eliminates double-open TOCTOU windows.
+ *
+ * Returns:
+ *   1  -> protected WhalePHP file read into *out_buf / *out_len
+ *   0  -> normal (non-protected) file or cannot open; caller delegates to original compiler
+ *  -1  -> protected file magic matched, but full read failed (fail closed!)
+ */
+static int wallphp_open_and_read_if_protected(const char *path, uint8_t **out_buf, size_t *out_len) {
+    *out_buf = NULL;
+    *out_len = 0;
+
+#ifndef _WIN32
+    {
+        int fd;
+        struct stat st;
+        uint8_t peek_buf[WALLPHP_PEEK_BYTES];
+        ssize_t n;
+        size_t total_size;
+        uint8_t *buf;
+        size_t off;
+
+        fd = open(path, O_RDONLY);
+        if (fd < 0) {
+            return 0;
+        }
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || (size_t)st.st_size > WALLPHP_MAX_FILE_BYTES) {
+            close(fd);
+            return 0;
+        }
+        total_size = (size_t)st.st_size;
+        n = read(fd, peek_buf, sizeof(peek_buf));
+        if (n <= 0 || !wallphp_native_has_magic(peek_buf, (size_t)n)) {
+            close(fd);
+            return 0;
+        }
+
+        buf = (uint8_t *)emalloc(total_size);
+        if (!buf) {
+            close(fd);
+            return -1;
+        }
+        if ((size_t)n > total_size) {
+            efree(buf);
+            close(fd);
+            return -1;
+        }
+        memcpy(buf, peek_buf, (size_t)n);
+        off = (size_t)n;
+        while (off < total_size) {
+            ssize_t r = read(fd, buf + off, total_size - off);
+            if (r < 0) {
+                if (errno == EINTR) continue;
+                efree(buf);
+                close(fd);
+                return -1;
+            }
+            if (r == 0) {
+                break;
+            }
+            off += (size_t)r;
+        }
+        close(fd);
+        if (off != total_size) {
+            efree(buf);
+            return -1;
+        }
+        *out_buf = buf;
+        *out_len = total_size;
+        return 1;
+    }
+#else
+    {
+        FILE *fp = fopen(path, "rb");
+        uint8_t peek_buf[WALLPHP_PEEK_BYTES];
+        size_t peek_len;
+        long sz;
+        uint8_t *buf;
+        size_t nread;
+
+        if (!fp) return 0;
+        peek_len = fread(peek_buf, 1, sizeof(peek_buf), fp);
+        if (peek_len == 0 || !wallphp_native_has_magic(peek_buf, peek_len)) {
+            fclose(fp);
+            return 0;
+        }
+        if (fseek(fp, 0, SEEK_END) != 0) {
+            fclose(fp);
+            return -1;
+        }
+        sz = ftell(fp);
+        if (sz <= 0 || (size_t)sz > WALLPHP_MAX_FILE_BYTES) {
+            fclose(fp);
+            return -1;
+        }
+        rewind(fp);
+        buf = (uint8_t *)emalloc((size_t)sz);
+        if (!buf) {
+            fclose(fp);
+            return -1;
+        }
+        nread = fread(buf, 1, (size_t)sz, fp);
+        fclose(fp);
+        if (nread != (size_t)sz) {
+            efree(buf);
+            return -1;
+        }
+        *out_buf = buf;
+        *out_len = nread;
+        return 1;
+    }
+#endif
+}
+
+static void wallphp_persist_watermark_best_effort(const char *wm_path, const uint8_t *buf, size_t len) {
+    FILE *fp;
+    if (!wm_path || !*wm_path || !buf || len == 0) return;
+#ifndef _WIN32
+    {
+        char tmp_path[512];
+        int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", wm_path, (long)getpid());
+        if (n > 0 && (size_t)n < sizeof(tmp_path)) {
+            fp = fopen(tmp_path, "wb");
+            if (fp) {
+                if (fwrite(buf, 1, len, fp) == len && fflush(fp) == 0) {
+                    fclose(fp);
+                    if (rename(tmp_path, wm_path) == 0) {
+                        return;
+                    }
+                    unlink(tmp_path);
+                    return;
+                }
+                fclose(fp);
+                unlink(tmp_path);
+            }
+        }
+    }
+#endif
+    fp = fopen(wm_path, "wb");
+    if (fp) {
+        (void)fwrite(buf, 1, len, fp);
+        fclose(fp);
+    }
+}
+
+/*
+ * Verify signed CRL, monotonic anti-rollback watermark, and signed .whalelic runtime
+ * license BEFORE decrypting any payload. Updates WALLPHP_G(lic_*) request cache.
+ *
+ * Returns 1 on allow, 0 on fail-closed reject (with diagnostic in err_buf).
+ */
+static int wallphp_enforce_runtime_governance(
+    const uint8_t pub_key[32],
+    int64_t now_unix,
+    const char *frame_key_id,
+    const char *frame_product_id,
+    int license_mandatory,
+    char *err_buf,
+    size_t err_buf_len
+) {
+    const char *crl_path = whalephp_eff_revocation_file();
+    const char *wm_path = whalephp_eff_watermark_file();
+    const char *lic_path = whalephp_eff_license_file();
+    uint8_t *crl_bytes = NULL;
+    size_t crl_len = 0;
+
+    /* 1. Signed CRL check (mandatory if whalephp.require_signed_crl=1 or revocation_file is set) */
+    if (WALLPHP_G(require_signed_crl) && crl_path[0] == '\0') {
+        snprintf(err_buf, err_buf_len, "whalephp.require_signed_crl=1 requires a readable whalephp.revocation_file");
+        return 0;
+    }
+    if (crl_path[0] != '\0') {
+        int rc;
+        crl_bytes = wallphp_read_bounded_file(crl_path, WALLPHP_MAX_META_BYTES, &crl_len);
+        if (!crl_bytes || crl_len == 0) {
+            snprintf(err_buf, err_buf_len, "unable to read signed revocation file '%s'", crl_path);
+            return 0;
+        }
+        rc = wallphp_native_verify_signed_crl(
+            crl_bytes,
+            crl_len,
+            pub_key,
+            32,
+            now_unix,
+            (frame_key_id && frame_key_id[0]) ? frame_key_id : NULL,
+            NULL,
+            err_buf,
+            err_buf_len
+        );
+        if (rc != WALLPHP_OK) {
+            efree(crl_bytes);
+            return 0;
+        }
+    }
+
+    /* 2. Monotonic anti-rollback clock watermark */
+    if (wm_path[0] != '\0') {
+        uint8_t *wm_bytes = NULL;
+        size_t wm_len = 0;
+        uint8_t *updated_buf = NULL;
+        size_t updated_len = 0;
+        int rc;
+
+        wm_bytes = wallphp_read_bounded_file(wm_path, 4096u, &wm_len);
+        rc = wallphp_native_check_watermark(
+            wm_bytes,
+            wm_len,
+            pub_key,
+            32,
+            WALLPHP_G(machine_fp),
+            now_unix,
+            &updated_buf,
+            &updated_len,
+            err_buf,
+            err_buf_len
+        );
+        if (wm_bytes) efree(wm_bytes);
+        if (rc != WALLPHP_OK) {
+            if (updated_buf) wallphp_native_free_buffer(updated_buf, updated_len);
+            if (crl_bytes) efree(crl_bytes);
+            return 0;
+        }
+        if (updated_buf && updated_len > 0) {
+            wallphp_persist_watermark_best_effort(wm_path, updated_buf, updated_len);
+            wallphp_native_free_buffer(updated_buf, updated_len);
+        }
+    }
+
+    /* 3. Signed customer .whalelic runtime license verification */
+    if (license_mandatory || lic_path[0] != '\0') {
+        uint8_t *lic_bytes = NULL;
+        size_t lic_len = 0;
+        int64_t expires_unix = 0;
+        int rc;
+
+        WALLPHP_G(lic_evaluated) = 1;
+        WALLPHP_G(lic_verified) = 0;
+        WALLPHP_G(lic_id)[0] = '\0';
+        WALLPHP_G(lic_plan)[0] = '\0';
+        WALLPHP_G(lic_product_id)[0] = '\0';
+        WALLPHP_G(lic_features_csv)[0] = '\0';
+        WALLPHP_G(lic_expires_unix) = 0;
+        WALLPHP_G(lic_error)[0] = '\0';
+
+        if (lic_path[0] == '\0') {
+            snprintf(err_buf, err_buf_len, "protected artifact requires a verified .whalelic license (set whalephp.license_file)");
+            wallphp_copy_str(WALLPHP_G(lic_error), sizeof(WALLPHP_G(lic_error)), err_buf, strlen(err_buf));
+            if (crl_bytes) efree(crl_bytes);
+            return 0;
+        }
+
+        lic_bytes = wallphp_read_bounded_file(lic_path, WALLPHP_MAX_META_BYTES, &lic_len);
+        if (!lic_bytes || lic_len == 0) {
+            snprintf(err_buf, err_buf_len, "unable to read .whalelic license file '%s'", lic_path);
+            wallphp_copy_str(WALLPHP_G(lic_error), sizeof(WALLPHP_G(lic_error)), err_buf, strlen(err_buf));
+            if (crl_bytes) efree(crl_bytes);
+            return 0;
+        }
+
+        rc = wallphp_native_verify_runtime_license(
+            lic_bytes,
+            lic_len,
+            pub_key,
+            32,
+            crl_bytes,
+            crl_len,
+            (uint32_t)PHP_VERSION_ID,
+            now_unix,
+            WALLPHP_G(rinit_host),
+            WALLPHP_G(rinit_server_ip),
+            WALLPHP_G(machine_fp),
+            (frame_product_id && frame_product_id[0]) ? frame_product_id : NULL,
+            WALLPHP_G(lic_id),
+            sizeof(WALLPHP_G(lic_id)),
+            WALLPHP_G(lic_plan),
+            sizeof(WALLPHP_G(lic_plan)),
+            WALLPHP_G(lic_features_csv),
+            sizeof(WALLPHP_G(lic_features_csv)),
+            &expires_unix,
+            err_buf,
+            err_buf_len
+        );
+        efree(lic_bytes);
+
+        if (rc != WALLPHP_OK) {
+            wallphp_copy_str(WALLPHP_G(lic_error), sizeof(WALLPHP_G(lic_error)), err_buf, strlen(err_buf));
+            if (crl_bytes) efree(crl_bytes);
+            return 0;
+        }
+
+        WALLPHP_G(lic_verified) = 1;
+        WALLPHP_G(lic_expires_unix) = expires_unix;
+        if (frame_product_id && frame_product_id[0]) {
+            wallphp_copy_str(WALLPHP_G(lic_product_id), sizeof(WALLPHP_G(lic_product_id)), frame_product_id, strlen(frame_product_id));
+        }
+    }
+
+    if (crl_bytes) efree(crl_bytes);
+    return 1;
+}
+
+/* Lazy license evaluation helper for whalephp_license_*() called from unprotected bootstrap scripts */
+static void wallphp_ensure_license_evaluated(void) {
+    uint8_t mk[32], pk[32];
+    int has_mk = 0, has_pk = 0;
+    char err_buf[256];
+
+    if (WALLPHP_G(lic_evaluated)) {
+        return;
+    }
+    WALLPHP_G(lic_evaluated) = 1;
+    WALLPHP_G(lic_verified) = 0;
+
+    if (whalephp_eff_license_file()[0] == '\0') {
+        snprintf(WALLPHP_G(lic_error), sizeof(WALLPHP_G(lic_error)), "no whalephp.license_file configured");
+        return;
+    }
+
+    wallphp_resolve_keys_for_id(NULL, mk, &has_mk, pk, &has_pk);
+    wallphp_secure_zero(mk, sizeof(mk));
+    if (!has_pk) {
+        wallphp_secure_zero(pk, sizeof(pk));
+        snprintf(WALLPHP_G(lic_error), sizeof(WALLPHP_G(lic_error)), "missing whalephp.public_key for license verification");
+        return;
+    }
+
+    err_buf[0] = '\0';
+    (void)wallphp_enforce_runtime_governance(pk, (int64_t)time(NULL), NULL, NULL, 1, err_buf, sizeof(err_buf));
+    wallphp_secure_zero(pk, sizeof(pk));
+}
+
 static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int type) {
     const char *raw_name = NULL;
     size_t raw_len = 0;
     zend_string *resolved = NULL;
     const char *fs_path = NULL;
-    FILE *peek_fp = NULL;
-    uint8_t peek_buf[WALLPHP_PEEK_BYTES];
-    size_t peek_len = 0;
+    uint8_t *file_bytes = NULL;
+    size_t file_len = 0;
+    int read_rc;
 
     if (!file_handle) {
         return wallphp_orig_compile_file(file_handle, type);
@@ -599,36 +1141,29 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
         }
     }
 
-    /* Fast path: peek first 1024 bytes for WPHP03 armor or WPHP01/WPHP02 magic */
-    peek_fp = fopen(fs_path, "rb");
-    if (!peek_fp) {
-        if (resolved) zend_string_release(resolved);
-        return wallphp_orig_compile_file(file_handle, type);
-    }
-    peek_len = fread(peek_buf, 1, sizeof(peek_buf), peek_fp);
-    fclose(peek_fp);
-
-    if (peek_len == 0 || !wallphp_native_has_magic(peek_buf, peek_len)) {
+    /* Atomic single-open inspect + read (zero double-open TOCTOU) */
+    read_rc = wallphp_open_and_read_if_protected(fs_path, &file_bytes, &file_len);
+    if (read_rc == 0) {
         if (resolved) zend_string_release(resolved);
         return wallphp_orig_compile_file(file_handle, type);
     }
 
-    /* Protected WhalePHP file detected — verify CKL, signature, policy, & decrypt fail-closed */
+    /* Protected WhalePHP file detected — enforce hostile runtime guard, CKL, CRL, watermark, .whalelic, & decrypt fail-closed */
     {
-        uint8_t *file_bytes = NULL;
-        size_t file_len = 0;
         uint8_t master_key[32];
         uint8_t pub_key[32];
         int has_master = 0;
         int has_pub = 0;
         char frame_key_id[136];
-        char runtime_host[256];
+        char frame_product_id[136];
+        uint32_t peek_flags = 0;
         char err_buf[256];
         uint32_t out_flags = 0;
         uint8_t *plain_buf = NULL;
         size_t plain_len = 0;
         int rc;
         int strip_open_tag = 0;
+        int64_t now_unix = (int64_t)time(NULL);
         const char *display_name = whalephp_eff_hide_error_paths() ? "[protected-script]" : raw_name;
         zend_op_array *op_array = NULL;
         zend_string *opened_zstr = NULL;
@@ -639,16 +1174,38 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
 
         err_buf[0] = '\0';
         frame_key_id[0] = '\0';
-        file_bytes = wallphp_read_entire_file(fs_path, &file_len);
-        if (!file_bytes) {
+        frame_product_id[0] = '\0';
+
+        if (read_rc < 0 || !file_bytes) {
             if (resolved) zend_string_release(resolved);
             zend_error_noreturn(E_COMPILE_ERROR,
                 "WhalePHP Loader: unable to read protected file '%s'", display_name);
             return NULL;
         }
 
-        /* Peek frame key_id for CKL revocation enforcement and zero-downtime key rotation */
-        (void)wallphp_native_peek_key_id(file_bytes, file_len, frame_key_id, sizeof(frame_key_id));
+        /* Peek unverified header metadata for pre-decrypt checks (signature still verified by Rust core!) */
+        (void)wallphp_native_peek_header_info(
+            file_bytes,
+            file_len,
+            frame_key_id,
+            sizeof(frame_key_id),
+            frame_product_id,
+            sizeof(frame_product_id),
+            &peek_flags
+        );
+
+        /* PRE-DECRYPT anti-introspection / anti-debugger / LD_PRELOAD / zend_extensions guard */
+        if (whalephp_eff_strict_runtime() || (peek_flags & WALLPHP_FLAG_STRICT_RUNTIME)) {
+            const char *blocked = wallphp_detect_hostile_runtime();
+            if (blocked != NULL) {
+                efree(file_bytes);
+                if (resolved) zend_string_release(resolved);
+                zend_error_noreturn(E_COMPILE_ERROR,
+                    "WhalePHP Loader blocked execution before decryption under strict runtime policy (detected %s)",
+                    blocked);
+                return NULL;
+            }
+        }
 
         if (frame_key_id[0] != '\0' && wallphp_is_key_revoked(frame_key_id)) {
             efree(file_bytes);
@@ -672,7 +1229,25 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
             return NULL;
         }
 
-        wallphp_resolve_runtime_host(runtime_host, sizeof(runtime_host));
+        /* PRE-DECRYPT signed CRL, monotonic clock watermark, and signed .whalelic enforcement */
+        if (!wallphp_enforce_runtime_governance(
+                pub_key,
+                now_unix,
+                frame_key_id,
+                frame_product_id,
+                (peek_flags & WALLPHP_FLAG_LICENSE_REQUIRED) ? 1 : 0,
+                err_buf,
+                sizeof(err_buf))) {
+            wallphp_secure_zero(master_key, sizeof(master_key));
+            wallphp_secure_zero(pub_key, sizeof(pub_key));
+            efree(file_bytes);
+            if (resolved) zend_string_release(resolved);
+            zend_error_noreturn(E_COMPILE_ERROR,
+                "WhalePHP Loader rejected protected file '%s': %s",
+                display_name,
+                err_buf[0] ? err_buf : "runtime license/governance verification failed");
+            return NULL;
+        }
 
         rc = wallphp_native_open_payload(
             file_bytes,
@@ -682,8 +1257,8 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
             pub_key,
             sizeof(pub_key),
             (uint32_t)PHP_VERSION_ID,
-            (int64_t)time(NULL),
-            runtime_host,
+            now_unix,
+            WALLPHP_G(rinit_host),
             fs_path,
             strip_open_tag,
             &out_flags,
@@ -707,8 +1282,8 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
             return NULL;
         }
 
-        /* Enforce strict anti-introspection / anti-debugger policy if INI or artifact demands it */
-        if (whalephp_eff_strict_runtime() || (out_flags & WALLPHP_FLAG_STRICT_RUNTIME)) {
+        /* Defense-in-depth post-verify check if verified flags elevated STRICT_RUNTIME or LICENSE_REQUIRED */
+        if ((out_flags & WALLPHP_FLAG_STRICT_RUNTIME) && !(peek_flags & WALLPHP_FLAG_STRICT_RUNTIME) && !whalephp_eff_strict_runtime()) {
             const char *blocked = wallphp_detect_hostile_runtime();
             if (blocked != NULL) {
                 wallphp_native_free_buffer(plain_buf, plain_len);
@@ -718,6 +1293,14 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
                     blocked);
                 return NULL;
             }
+        }
+        if ((out_flags & WALLPHP_FLAG_LICENSE_REQUIRED) && !WALLPHP_G(lic_verified)) {
+            wallphp_native_free_buffer(plain_buf, plain_len);
+            if (resolved) zend_string_release(resolved);
+            zend_error_noreturn(E_COMPILE_ERROR,
+                "WhalePHP Loader rejected protected file '%s': verified .whalelic license required",
+                display_name);
+            return NULL;
         }
 
         /* Register resolved file path so require_once/include_once and __FILE__/__DIR__ work natively */
@@ -730,12 +1313,7 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
         }
         zend_hash_add_empty_element(&EG(included_files), opened_zstr);
 
-        /*
-         * Compile decrypted payload directly into Zend opcodes in RAM — ZERO eval(), ZERO temp files.
-         * - WPHP03/WPHP02 (WALLPHP_FLAG_BYTECODE_PAYLOAD): inject precompiled WPHPBC03/WPHPBC02
-         *   binary Zend AST directly into CG(ast_arena) via zend_ast_process — ZERO PHP source text!
-         * - WPHP01 (legacy source mode): compile stripped source via zend_compile_string.
-         */
+        /* Compile decrypted payload directly into Zend opcodes in RAM — ZERO eval(), ZERO temp files. */
         if (out_flags & WALLPHP_FLAG_BYTECODE_PAYLOAD) {
             WALLPHP_G(bc_inject_buf) = plain_buf;
             WALLPHP_G(bc_inject_len) = plain_len;
@@ -822,7 +1400,7 @@ static zend_op_array *wallphp_compile_file(zend_file_handle *file_handle, int ty
     }
 }
 
-/* INI entries: canonical whalephp.* + backward-compatible wallphp.* aliases */
+/* INI entries: canonical whalephp.* + backward-compatible wallphp.* aliases (all PHP_INI_SYSTEM) */
 PHP_INI_BEGIN()
     STD_PHP_INI_ENTRY("whalephp.public_key",           "",  PHP_INI_SYSTEM, OnUpdateString, public_key,               zend_wallphp_loader_globals, wallphp_loader_globals)
     STD_PHP_INI_ENTRY("whalephp.master_key",           "",  PHP_INI_SYSTEM, OnUpdateString, master_key,               zend_wallphp_loader_globals, wallphp_loader_globals)
@@ -830,9 +1408,15 @@ PHP_INI_BEGIN()
     STD_PHP_INI_ENTRY("whalephp.key_file",             "",  PHP_INI_SYSTEM, OnUpdateString, key_file,                 zend_wallphp_loader_globals, wallphp_loader_globals)
     STD_PHP_INI_ENTRY("whalephp.allowed_host",         "",  PHP_INI_SYSTEM, OnUpdateString, allowed_host,             zend_wallphp_loader_globals, wallphp_loader_globals)
     STD_PHP_INI_ENTRY("whalephp.revoked_keys",         "",  PHP_INI_SYSTEM, OnUpdateString, revoked_keys,             zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_ENTRY("whalephp.license_file",         "",  PHP_INI_SYSTEM, OnUpdateString, license_file,             zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_ENTRY("whalephp.revocation_file",      "",  PHP_INI_SYSTEM, OnUpdateString, revocation_file,          zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_ENTRY("whalephp.watermark_file",       "",  PHP_INI_SYSTEM, OnUpdateString, watermark_file,           zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_ENTRY("whalephp.server_ip",            "",  PHP_INI_SYSTEM, OnUpdateString, server_ip,                zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_BOOLEAN("whalephp.require_signed_crl", "0", PHP_INI_SYSTEM, OnUpdateBool,   require_signed_crl,       zend_wallphp_loader_globals, wallphp_loader_globals)
     STD_PHP_INI_BOOLEAN("whalephp.strict_runtime",     "1", PHP_INI_SYSTEM, OnUpdateBool,   strict_runtime,           zend_wallphp_loader_globals, wallphp_loader_globals)
     STD_PHP_INI_BOOLEAN("whalephp.disable_core_dumps", "1", PHP_INI_SYSTEM, OnUpdateBool,   disable_core_dumps,       zend_wallphp_loader_globals, wallphp_loader_globals)
     STD_PHP_INI_BOOLEAN("whalephp.hide_error_paths",   "0", PHP_INI_SYSTEM, OnUpdateBool,   hide_error_paths,         zend_wallphp_loader_globals, wallphp_loader_globals)
+    STD_PHP_INI_BOOLEAN("whalephp.scrub_debug_info",   "0", PHP_INI_SYSTEM, OnUpdateBool,   scrub_debug_info,         zend_wallphp_loader_globals, wallphp_loader_globals)
 
     STD_PHP_INI_ENTRY("wallphp.public_key",            "",  PHP_INI_SYSTEM, OnUpdateString, legacy_public_key,        zend_wallphp_loader_globals, wallphp_loader_globals)
     STD_PHP_INI_ENTRY("wallphp.decrypt_key",           "",  PHP_INI_SYSTEM, OnUpdateString, legacy_decrypt_key,       zend_wallphp_loader_globals, wallphp_loader_globals)
@@ -844,47 +1428,25 @@ PHP_INI_BEGIN()
 PHP_INI_END()
 
 static void php_wallphp_loader_init_globals(zend_wallphp_loader_globals *globals) {
-    globals->public_key = NULL;
-    globals->master_key = NULL;
-    globals->decrypt_key = NULL;
-    globals->key_file = NULL;
-    globals->allowed_host = NULL;
-    globals->revoked_keys = NULL;
+    memset(globals, 0, sizeof(*globals));
     globals->strict_runtime = 1;
     globals->disable_core_dumps = 1;
-    globals->hide_error_paths = 0;
-
-    globals->legacy_public_key = NULL;
-    globals->legacy_decrypt_key = NULL;
-    globals->legacy_key_file = NULL;
-    globals->legacy_allowed_host = NULL;
     globals->legacy_strict_runtime = 1;
     globals->legacy_disable_core_dumps = 1;
-    globals->legacy_hide_error_paths = 0;
-
-    globals->files_loaded = 0;
-    globals->bytecode_files_loaded = 0;
-    globals->bc_capture_active = 0;
+#ifndef WHALEPHP_RUNTIME_ONLY
     globals->bc_capture_strip_semantics = 1;
-    globals->bc_captured_buf = NULL;
-    globals->bc_captured_len = 0;
-    globals->bc_capture_err[0] = '\0';
-    globals->bc_inject_buf = NULL;
-    globals->bc_inject_len = 0;
-    globals->bc_inject_ok = 0;
-    globals->bc_inject_err[0] = '\0';
+#endif
 }
 
 PHP_MINIT_FUNCTION(whalephp) {
     ZEND_INIT_MODULE_GLOBALS(wallphp_loader, php_wallphp_loader_init_globals, NULL);
     REGISTER_INI_ENTRIES();
+    wallphp_compute_machine_fp(WALLPHP_G(machine_fp));
 
 #if PHP_VERSION_ID >= 70400
-    /* Contribute WhalePHP format version to zend_system_id so opcache.file_cache stays isolated across upgrades */
-    (void)zend_add_system_entropy("whalephp", "format", "WPHP03-1.0.0", 12);
+    (void)zend_add_system_entropy("whalephp", "format", "WPHP04-2.0.0", 12);
 #endif
 
-    /* Prevent process core dumps and non-root ptrace attachment from leaking decrypted RAM */
     if (whalephp_eff_disable_core_dumps()) {
 #ifdef __linux__
         (void)prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
@@ -921,15 +1483,30 @@ PHP_MSHUTDOWN_FUNCTION(whalephp) {
 }
 
 PHP_RINIT_FUNCTION(whalephp) {
+#ifndef WHALEPHP_RUNTIME_ONLY
     WALLPHP_G(bc_capture_active) = 0;
     WALLPHP_G(bc_capture_strip_semantics) = 1;
+    WALLPHP_G(bc_capture_string_vault) = 0;
+    WALLPHP_G(bc_capture_private_symbols) = 0;
     WALLPHP_G(bc_captured_buf) = NULL;
     WALLPHP_G(bc_captured_len) = 0;
     WALLPHP_G(bc_capture_err)[0] = '\0';
+#endif
     WALLPHP_G(bc_inject_buf) = NULL;
     WALLPHP_G(bc_inject_len) = 0;
     WALLPHP_G(bc_inject_ok) = 0;
     WALLPHP_G(bc_inject_err)[0] = '\0';
+
+    WALLPHP_G(lic_evaluated) = 0;
+    WALLPHP_G(lic_verified) = 0;
+    WALLPHP_G(lic_id)[0] = '\0';
+    WALLPHP_G(lic_plan)[0] = '\0';
+    WALLPHP_G(lic_product_id)[0] = '\0';
+    WALLPHP_G(lic_features_csv)[0] = '\0';
+    WALLPHP_G(lic_expires_unix) = 0;
+    WALLPHP_G(lic_error)[0] = '\0';
+
+    wallphp_capture_rinit_sapi_identity();
     return SUCCESS;
 }
 
@@ -938,10 +1515,15 @@ PHP_MINFO_FUNCTION(whalephp) {
     php_info_print_table_header(2, "WhalePHP Native Zend Loader", "enabled");
     php_info_print_table_row(2, "Extension Name", PHP_WALLPHP_LOADER_EXTNAME);
     php_info_print_table_row(2, "Extension Version", PHP_WALLPHP_LOADER_VERSION);
+#ifdef WHALEPHP_RUNTIME_ONLY
+    php_info_print_table_row(2, "Build Profile", "runtime-only (hardened, 1 exported ELF symbol)");
+#else
+    php_info_print_table_row(2, "Build Profile", "builder (workstation/CI AST bytecode compiler)");
+#endif
     php_info_print_table_row(2, "Rust Crypto Core", wallphp_native_version());
-    php_info_print_table_row(2, "Formats", "WPHP03 (Armored Base64 + WPHPBC03 Anti-AI Bytecode), WPHP02, WPHP01");
-    php_info_print_table_row(2, "Zend Compile Hook", "zend_compile_file + zend_ast_process + zend_add_system_entropy");
-    php_info_print_table_row(2, "Key Rotation & CKL", "whalephp.key_file (key.<id>.master/public, revoked.<id>=1) + whalephp.revoked_keys");
+    php_info_print_table_row(2, "Formats", "WPHP04 (String Vault + Runtime License + WPHPBC04), WPHP03, WPHP02, WPHP01");
+    php_info_print_table_row(2, "Runtime Licensing", "Ed25519 .whalelic + Signed CRL + HMAC Anti-Rollback Watermark");
+    php_info_print_table_row(2, "Hostile Runtime Guard", "Pre-decrypt zend_extensions allowlist + LD_PRELOAD + /proc/self/maps + TracerPid");
     php_info_print_table_row(2, "Core Dump Protection", whalephp_eff_disable_core_dumps() ? "enabled (PR_SET_DUMPABLE=0, RLIMIT_CORE=0)" : "disabled");
     php_info_print_table_end();
     DISPLAY_INI_ENTRIES();
@@ -951,11 +1533,19 @@ PHP_MINFO_FUNCTION(whalephp) {
 ZEND_BEGIN_ARG_INFO_EX(arginfo_wallphp_void, 0, 0, 0)
 ZEND_END_ARG_INFO()
 
+ZEND_BEGIN_ARG_INFO_EX(arginfo_wallphp_feature, 0, 0, 1)
+    ZEND_ARG_INFO(0, feature)
+ZEND_END_ARG_INFO()
+
+#ifndef WHALEPHP_RUNTIME_ONLY
 ZEND_BEGIN_ARG_INFO_EX(arginfo_wallphp_compile_bytecode, 0, 0, 1)
     ZEND_ARG_INFO(0, input)
     ZEND_ARG_INFO(0, is_file)
     ZEND_ARG_INFO(0, strip_semantics)
+    ZEND_ARG_INFO(0, use_string_vault)
+    ZEND_ARG_INFO(0, strip_private_symbols)
 ZEND_END_ARG_INFO()
+#endif
 
 PHP_FUNCTION(whalephp_version) {
     ZEND_PARSE_PARAMETERS_NONE();
@@ -967,14 +1557,24 @@ PHP_FUNCTION(whalephp_abi) {
     array_init(return_value);
     add_assoc_string(return_value, "extension_name", PHP_WALLPHP_LOADER_EXTNAME);
     add_assoc_string(return_value, "extension_version", PHP_WALLPHP_LOADER_VERSION);
+#ifdef WHALEPHP_RUNTIME_ONLY
+    add_assoc_string(return_value, "build_profile", "runtime-only");
+    add_assoc_bool(return_value, "compiler_enabled", 0);
+#else
+    add_assoc_string(return_value, "build_profile", "builder");
+    add_assoc_bool(return_value, "compiler_enabled", 1);
+#endif
     add_assoc_string(return_value, "core_version", (char *)wallphp_native_version());
     add_assoc_string(return_value, "php_version", PHP_VERSION);
     add_assoc_long(return_value, "php_version_id", PHP_VERSION_ID);
     add_assoc_long(return_value, "zend_module_api_no", ZEND_MODULE_API_NO);
     add_assoc_bool(return_value, "bytecode_supported", 1);
     add_assoc_bool(return_value, "semantic_stripping_supported", 1);
+    add_assoc_bool(return_value, "string_vault_supported", 1);
+    add_assoc_bool(return_value, "runtime_licensing_supported", 1);
+    add_assoc_bool(return_value, "signed_crl_supported", 1);
     add_assoc_bool(return_value, "revocation_supported", 1);
-    add_assoc_string(return_value, "bytecode_format", WALLPHP_BC_MAGIC_V3);
+    add_assoc_string(return_value, "bytecode_format", WALLPHP_BC_MAGIC_V4);
 #ifdef ZTS
     add_assoc_string(return_value, "thread_safety", "ZTS");
 #else
@@ -1000,7 +1600,12 @@ PHP_FUNCTION(whalephp_info) {
     array_init(return_value);
     add_assoc_string(return_value, "engine", "WhalePHP Native Zend Loader");
     add_assoc_string(return_value, "extension", PHP_WALLPHP_LOADER_EXTNAME);
-    add_assoc_string(return_value, "format", "WPHP03");
+#ifdef WHALEPHP_RUNTIME_ONLY
+    add_assoc_string(return_value, "build_profile", "runtime-only");
+#else
+    add_assoc_string(return_value, "build_profile", "builder");
+#endif
+    add_assoc_string(return_value, "format", "WPHP04");
     add_assoc_string(return_value, "version", PHP_WALLPHP_LOADER_VERSION);
     add_assoc_string(return_value, "core", (char *)wallphp_native_version());
     add_assoc_string(return_value, "php_version", PHP_VERSION);
@@ -1010,34 +1615,139 @@ PHP_FUNCTION(whalephp_info) {
     add_assoc_bool(return_value, "strict_runtime", whalephp_eff_strict_runtime() ? 1 : 0);
     add_assoc_bool(return_value, "disable_core_dumps", whalephp_eff_disable_core_dumps() ? 1 : 0);
     add_assoc_bool(return_value, "hide_error_paths", whalephp_eff_hide_error_paths() ? 1 : 0);
+    add_assoc_bool(return_value, "scrub_debug_info", whalephp_eff_scrub_debug_info() ? 1 : 0);
+    add_assoc_bool(return_value, "require_signed_crl", WALLPHP_G(require_signed_crl) ? 1 : 0);
     add_assoc_bool(return_value, "key_rotation_supported", 1);
     add_assoc_bool(return_value, "revocation_supported", 1);
+    add_assoc_bool(return_value, "signed_crl_supported", 1);
+    add_assoc_bool(return_value, "runtime_licensing_supported", 1);
     add_assoc_bool(return_value, "bytecode_supported", 1);
     add_assoc_bool(return_value, "semantic_stripping_supported", 1);
-    add_assoc_string(return_value, "bytecode_format", WALLPHP_BC_MAGIC_V3);
+    add_assoc_bool(return_value, "string_vault_supported", 1);
+    add_assoc_string(return_value, "bytecode_format", WALLPHP_BC_MAGIC_V4);
     add_assoc_bool(return_value, "has_master_key", has_mk ? 1 : 0);
     add_assoc_bool(return_value, "has_public_key", has_pk ? 1 : 0);
+    add_assoc_bool(return_value, "has_license_file", whalephp_eff_license_file()[0] != '\0' ? 1 : 0);
+    add_assoc_bool(return_value, "license_verified", WALLPHP_G(lic_verified) ? 1 : 0);
     add_assoc_long(return_value, "protected_files_loaded", WALLPHP_G(files_loaded));
     add_assoc_long(return_value, "bytecode_files_loaded", WALLPHP_G(bytecode_files_loaded));
     add_assoc_bool(return_value, "uses_userland_eval", 0);
 }
 
+/* Native C PHP API: whalephp_license_status(): array */
+PHP_FUNCTION(whalephp_license_status) {
+    zval features_arr;
+    const char *p;
+
+    ZEND_PARSE_PARAMETERS_NONE();
+    wallphp_ensure_license_evaluated();
+
+    array_init(return_value);
+    add_assoc_bool(return_value, "verified", WALLPHP_G(lic_verified) ? 1 : 0);
+    add_assoc_string(return_value, "license_id", WALLPHP_G(lic_id));
+    add_assoc_string(return_value, "plan_code", WALLPHP_G(lic_plan));
+    add_assoc_string(return_value, "product_id", WALLPHP_G(lic_product_id));
+    add_assoc_long(return_value, "expires_at", (zend_long)WALLPHP_G(lic_expires_unix));
+    add_assoc_string(return_value, "error", WALLPHP_G(lic_error));
+
+    array_init(&features_arr);
+    p = WALLPHP_G(lic_features_csv);
+    while (*p) {
+        const char *start;
+        const char *end;
+        while (*p && (*p == ',' || isspace((unsigned char)*p))) p++;
+        if (!*p) break;
+        start = p;
+        while (*p && *p != ',') p++;
+        end = p;
+        while (end > start && isspace((unsigned char)end[-1])) end--;
+        if (end > start) {
+            add_next_index_stringl(&features_arr, start, (size_t)(end - start));
+        }
+    }
+    add_assoc_zval(return_value, "features", &features_arr);
+}
+
+/* Native C PHP API: whalephp_license_has_feature(string $feature): bool */
+PHP_FUNCTION(whalephp_license_has_feature) {
+    char *feature = NULL;
+    size_t feature_len = 0;
+
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_STRING(feature, feature_len)
+    ZEND_PARSE_PARAMETERS_END();
+
+    if (feature_len == 0) {
+        RETURN_FALSE;
+    }
+    wallphp_ensure_license_evaluated();
+    if (!WALLPHP_G(lic_verified)) {
+        RETURN_FALSE;
+    }
+    if (wallphp_csv_contains_token(WALLPHP_G(lic_features_csv), "*") ||
+        wallphp_csv_contains_token(WALLPHP_G(lic_features_csv), feature)) {
+        RETURN_TRUE;
+    }
+    RETURN_FALSE;
+}
+
+/* Native C PHP API: whalephp_license_require(string $feature): bool */
+PHP_FUNCTION(whalephp_license_require) {
+    char *feature = NULL;
+    size_t feature_len = 0;
+
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_STRING(feature, feature_len)
+    ZEND_PARSE_PARAMETERS_END();
+
+    wallphp_ensure_license_evaluated();
+    if (!WALLPHP_G(lic_verified)) {
+        zend_throw_exception_ex(
+            zend_ce_exception,
+            403,
+            "WhalePHP license check failed: %s",
+            WALLPHP_G(lic_error)[0] ? WALLPHP_G(lic_error) : "no verified runtime license"
+        );
+        RETURN_THROWS();
+    }
+    if (feature_len > 0 &&
+        !wallphp_csv_contains_token(WALLPHP_G(lic_features_csv), "*") &&
+        !wallphp_csv_contains_token(WALLPHP_G(lic_features_csv), feature)) {
+        zend_throw_exception_ex(
+            zend_ce_exception,
+            403,
+            "WhalePHP license '%s' does not entitle feature '%.*s'",
+            WALLPHP_G(lic_id),
+            (int)feature_len,
+            feature
+        );
+        RETURN_THROWS();
+    }
+    RETURN_TRUE;
+}
+
+#ifndef WHALEPHP_RUNTIME_ONLY
 /*
- * Compile a PHP file (default) or PHP source string into binary WPHPBC03 (default,
- * semantic-stripped) or WPHPBC02 Zend AST-bytecode with zero source text or docblocks.
+ * Build-time only (excluded from production WHALEPHP_RUNTIME_ONLY .so):
+ * Compile a PHP file (default) or PHP source string into binary WPHPBC04/WPHPBC03/WPHPBC02
+ * Zend AST-bytecode with zero source text or docblocks.
  */
 PHP_FUNCTION(whalephp_compile_bytecode) {
     char *input = NULL;
     size_t input_len = 0;
     zend_bool is_file = 1;
     zend_bool strip_semantics = 1;
+    zend_bool use_string_vault = 0;
+    zend_bool strip_private_symbols = 0;
     zend_op_array *op_array = NULL;
 
-    ZEND_PARSE_PARAMETERS_START(1, 3)
+    ZEND_PARSE_PARAMETERS_START(1, 5)
         Z_PARAM_STRING(input, input_len)
         Z_PARAM_OPTIONAL
         Z_PARAM_BOOL(is_file)
         Z_PARAM_BOOL(strip_semantics)
+        Z_PARAM_BOOL(use_string_vault)
+        Z_PARAM_BOOL(strip_private_symbols)
     ZEND_PARSE_PARAMETERS_END();
 
     if (input_len == 0) {
@@ -1047,6 +1757,8 @@ PHP_FUNCTION(whalephp_compile_bytecode) {
 
     WALLPHP_G(bc_capture_active) = 1;
     WALLPHP_G(bc_capture_strip_semantics) = strip_semantics ? 1 : 0;
+    WALLPHP_G(bc_capture_string_vault) = use_string_vault ? 1 : 0;
+    WALLPHP_G(bc_capture_private_symbols) = strip_private_symbols ? 1 : 0;
     if (WALLPHP_G(bc_captured_buf)) {
         efree(WALLPHP_G(bc_captured_buf));
         WALLPHP_G(bc_captured_buf) = NULL;
@@ -1116,17 +1828,25 @@ PHP_FUNCTION(whalephp_compile_bytecode) {
     WALLPHP_G(bc_captured_buf) = NULL;
     WALLPHP_G(bc_captured_len) = 0;
 }
+#endif /* !WHALEPHP_RUNTIME_ONLY */
 
 static const zend_function_entry whalephp_functions[] = {
     PHP_FE(whalephp_version,                arginfo_wallphp_void)
     PHP_FE(whalephp_abi,                    arginfo_wallphp_void)
     PHP_FE(whalephp_info,                   arginfo_wallphp_void)
+    PHP_FE(whalephp_license_status,         arginfo_wallphp_void)
+    PHP_FE(whalephp_license_has_feature,    arginfo_wallphp_feature)
+    PHP_FE(whalephp_license_require,        arginfo_wallphp_feature)
+#ifndef WHALEPHP_RUNTIME_ONLY
     PHP_FE(whalephp_compile_bytecode,       arginfo_wallphp_compile_bytecode)
+#endif
     /* Backward-compatible function aliases */
     PHP_FALIAS(wallphp_loader_version,          whalephp_version,          arginfo_wallphp_void)
     PHP_FALIAS(wallphp_loader_abi,              whalephp_abi,              arginfo_wallphp_void)
     PHP_FALIAS(wallphp_loader_info,             whalephp_info,             arginfo_wallphp_void)
+#ifndef WHALEPHP_RUNTIME_ONLY
     PHP_FALIAS(wallphp_loader_compile_bytecode, whalephp_compile_bytecode, arginfo_wallphp_compile_bytecode)
+#endif
     PHP_FE_END
 };
 

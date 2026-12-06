@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.0.0] — Full Licensing Authority (`.walllic` / `.whalelic` / Signed CRL), `WPHP04`/`WPHPBC04` String Vault, 1-Symbol ELF Lockdown & Production MySQL Owner API
+
+### Added
+- **Architecture Decision Record ([ADR-0007](docs/07-decisions/ADR-0007-v2-full-licensing-and-re-hardening.md)):** Codified the full two-tier licensing system (Workstation Limited Evaluation Mode vs. Pro/Enterprise `.walllic`, Hybrid Customer PHP Server `.whalelic` + Ed25519 Signed CRL + HMAC anti-rollback clock watermark), `WPHP04`/`WPHPBC04` String-Literal Vault + opt-in Private-Symbol Stripping, Runtime-Only vs. Builder `.so` split, 1-symbol ELF export lockdown, and production MySQL 8.x Owner API storage.
+- **Rust Cryptographic & Licensing Core (`native/wallphp-crypto-rs` `v2.0.0`, 0 external crates):**
+  - Added `src/license.rs` with strict zero-crate JSON parser/serializer, `.whalelic` runtime license verification, Ed25519 signed CRL (`revocations.sig.json`) verification, HMAC-SHA256 monotonic anti-rollback watermark verification, and HKDF/SHA-256-CTR string-vault XOR masking.
+  - Added `WPHP04` flags (`FLAG_STRING_VAULT`, `FLAG_PRIVATE_SYMBOLS_STRIPPED`, `FLAG_REQUIRE_APP_LICENSE`), `WPHPBC04` bytecode verification, `peek_frame_metadata`, and `wallphp-encoder` subcommands (`issue-license`, `verify-license`, `sign-crl`, `--string-vault`, `--strip-private-symbols`, `--require-license`).
+  - Enabled release hardening (`lto = "fat"`, `panic = "abort"`, `strip = "symbols"`).
+- **Hardened Native PHP Zend Extension (`native/wallphp-zend-ext` `v2.0.0`):**
+  - **Runtime-Only vs. Builder Split + 1-Symbol ELF Lockdown:** Production `whalephp_php8.x.so` (`-DWHALEPHP_RUNTIME_ONLY=1`) completely removes AST compilation/serialization code; `whalephp.map` anonymous ELF version script + `-fvisibility=hidden` + `-Wl,--exclude-libs,ALL` + RELRO/BIND_NOW reduces dynamic exports from **1,846 → 1 (`get_module` ONLY)** (enforced via `make check-exports` across PHP 8.1–8.5 CI matrix).
+  - **`WPHPBC04` String-Literal Vault & Opt-In `final class` Private-Symbol Stripping (`wallphp_bytecode.c`):** 36-byte header with random 16-byte `vault_nonce`, per-string HKDF/SHA-256-CTR masking, conservative opt-in private-symbol alpha-renaming (`_C0`, `_m0`, `_p0`), and `whalephp.scrub_debug_info=1` line-number scrubbing.
+  - **Pre-Decrypt Hostile Runtime Guard & Immutable `RINIT` SAPI Capture (`wallphp_loader.c`):** Rejects `xdebug`/`vld`/`uopz`/`runkit7`/`pcov`/`phpdbg`, non-allowlisted `zend_extensions`, `LD_PRELOAD`/`LD_AUDIT`/`DYLD_INSERT_LIBRARIES`, Frida/Valgrind/ltrace mappings, and `TracerPid` *before* key lookup or decryption; captures SAPI host/IP immutably at `RINIT` fixing `$_SERVER['HTTP_HOST']` spoofing; uses atomic single-open `open(O_RDONLY)` + `fstat(S_ISREG)`.
+  - **Customer PHP Server Runtime Licensing API:** Verifies `.whalelic`, signed CRL (`whalephp.revocation_file`, `whalephp.require_signed_crl`), and HMAC anti-rollback watermark (`whalephp.watermark_file`) pre-decrypt, and exposes `whalephp_license_status()`, `whalephp_license_has_feature()`, and `whalephp_license_require()` to protected PHP applications.
+- **Go Licensing Authority, SQLite Persistence & Production MySQL 8.x Owner API:**
+  - `internal/licensing`: Added `CryptoSigner`, salted `CurrentDeviceIDHash` / `CurrentMachineFingerprintSHA256`, HMAC anti-rollback watermarks, byte-for-byte Go↔Rust canonical JSON Ed25519 `.whalelic` & signed CRL issuance/verification (proven cross-language against Rust `wallphp-encoder verify-license`), and `EvaluateFeatureGate` (Limited Evaluation Mode).
+  - `internal/storage/sqlite`: Added migration `0002_license_state.sql` persisting verified `.walllic`, signed CRL, trusted public keys, and HMAC-protected clock watermark.
+  - `internal/storage/mysql`, `migrations/mysql/002_revocations_and_app_licenses.sql`, `internal/ownerapi`, `cmd/wallphp-api`: Implemented real MySQL 8.x `licensing.Store` (`SELECT ... FOR UPDATE` atomic seat quotas) and `billing.EventStore` (MySQL 1062 idempotent webhook deduplication), fail-closed `WALLPHP_MYSQL_DSN` startup, and new Owner API endpoints (`GET /v1/keys`, `GET /v1/revocations`, `POST /v1/licenses/{refresh,deactivate}`, `POST /v1/billing/{checkout,portal}`, `POST /v1/admin/{keys/rotate,keys/revoke,app-licenses}`).
+- **Desktop Core, CLI (`wallphp-cli license ...`) & Svelte 5 UI (`v2.0.0`, 48 RPC Methods):**
+  - Enforced Limited Evaluation Mode across `ExecuteProtection`, `AutoImportAndEncrypt`, `GenerateMultiLangProject`, `IssueRuntimeAppLicense`, and `SignRevocationListLocal` (with free 7-day watermarked `--eval-demo` / `evaluationDemo` builds).
+  - Upgraded `BillingLicensingView.svelte` (Evaluation vs. Pro/Enterprise badge, online activation/refresh/CRL sync/deactivation, offline `.walllic` verifier, and Customer `.whalelic` Runtime License Generator) and `ProtectionStudioView.svelte` (`WPHP04` String Vault, Private-Symbol Strip, Require `.whalelic`, and Evaluation Demo toggles).
+  - Upgraded `demo-live-native` & `internal/nativeengine` to a **12/12 live red-team fail-closed test matrix** against runtime-only `whalephp.so`.
+
+---
+
 ## [1.0.0] — WhalePHP `WPHP03` ASCII-Armored Bytecode Engine, `whalephp` Zend Module & Complete Repository Cleanup
 
 ### Added

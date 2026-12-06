@@ -1,22 +1,22 @@
-# WhalePHP (`v1.0.0`) — First-Party PHP Encryption & Native Bytecode Protection Platform
+# WhalePHP (`v2.0.0`) — First-Party Licensed PHP Encryption & Native Bytecode Protection Platform
 
 **Product:** WhalePHP (CLI/service binaries: `wallphp`, `wallphp-cli`, `wallphp-api`, `wallphp-encoder`; PHP Zend extension: **`whalephp`**)  
 **Repository:** `fastunlocker2016/whalephp`  
-**Tagline:** Protect. Verify. Deploy.
+**Tagline:** Protect. License. Verify. Deploy.
 
-**WhalePHP `v1.0.0`** is a **100% first-party, proprietary PHP code protection platform** built with a **zero-external-crate Rust cryptographic core** (OpenSSL 3 `libcrypto`), a **native C PHP 8.1–8.5 Zend Engine loader extension (`whalephp.so` / `php_whalephp.dll`)**, a **Go 1.26+ modular monolith core & CLI**, and a **Wails v2 + Svelte 5 desktop application** — with **zero third-party PHPcube or ionCube dependencies or licenses**.
+**WhalePHP `v2.0.0`** is a **100% first-party, proprietary, fully licensed PHP code protection platform** built with a **zero-external-crate Rust cryptographic & licensing core** (OpenSSL 3 `libcrypto`), a **hardened runtime-only C PHP 8.1–8.5 Zend Engine loader extension (`whalephp.so` exporting ONLY `get_module`)**, a **Go 1.26+ modular monolith desktop core, CLI & MySQL 8.x Owner API**, and a **Wails v2 + Svelte 5 desktop application** — with **zero third-party PHPcube or ionCube dependencies or licenses**.
 
-> **Honest Security Boundary (`REG-12`):** WhalePHP eliminates PHP source code, comments, docblocks, semantic local variable names, and disk filenames from protected releases, verifies Ed25519 signatures and CKL key revocation *before* AES-256-GCM decryption, and injects precompiled `WPHPBC03` binary Zend AST-bytecode directly into Zend's compiler in RAM with **zero userland `eval()`**. Per [`AGENTS.md`](AGENTS.md), no client-side PHP loader can mathematically stop a privileged `root` host administrator inspecting live CPU/RAM execution; keep irreplaceable Tier-0 algorithms behind an authenticated remote service boundary.
+> **Honest Security Boundary (`REG-12`):** WhalePHP `v2.0.0` eliminates PHP source code, comments, docblocks, semantic local variable names, plaintext string literals (`WPHPBC04` String Vault), and disk filenames from protected releases, locks `whalephp.so` down to **1 exported ELF symbol (`get_module`)**, enforces pre-decrypt hostile-environment guards (`xdebug`/`vld`/`uopz`/`LD_PRELOAD`/`Frida`/`TracerPid`), verifies **hybrid Ed25519 `.whalelic` customer licenses + signed CRLs (`revocations.sig.json`) + HMAC anti-rollback watermarks + immutable `RINIT` host/IP locks** *before* AES-256-GCM decryption, and injects precompiled `WPHPBC04` binary Zend AST-bytecode directly into Zend's compiler in RAM with **zero userland `eval()`**. Per [`AGENTS.md`](AGENTS.md), no client-side PHP loader can mathematically stop a privileged `root` host administrator inspecting live CPU/RAM execution; keep irreplaceable Tier-0 algorithms behind an authenticated remote service boundary.
 
 ---
 
-## What a WhalePHP `v1.0.0` Encrypted PHP File Looks Like (`WPHP03` / `WPHPBC03`)
+## What a WhalePHP `v2.0.0` Encrypted PHP File Looks Like (`WPHP04` / `WPHPBC04`)
 
-Every protected `.php` file is **100% printable 7-bit ASCII** (immune to FTP ASCII-mode corruption, Git CRLF rewriting, and NUL-byte scanner false positives), contains **zero plaintext PHP source**, **zero comments/docblocks**, **zero semantic local variable names**, and **zero disk filename leaks**:
+Every protected `.php` file is **100% printable 7-bit ASCII** (immune to FTP ASCII-mode corruption, Git CRLF rewriting, and NUL-byte scanner false positives), contains **zero plaintext PHP source**, **zero comments/docblocks**, **zero semantic local variable names**, **zero plaintext string literals**, and **zero disk filename leaks**:
 
 ```php
 <?php
-// WhalePHP Protected File - WPHP03 Native Binary Bytecode
+// WhalePHP Protected File - WPHP04 Licensed String-Vault Binary Bytecode
 // Requires the WhalePHP Zend Engine Loader Extension (whalephp)
 if (!extension_loaded('whalephp')) {
     if (PHP_SAPI === 'cli') {
@@ -27,21 +27,21 @@ if (!extension_loaded('whalephp')) {
     }
     exit(1);
 }
-/* WHALEPHP:B64:eyJhbGciOiJFZDI1NTE5IiwiZW5jIjoiQTI1NkdDTSIsImtkZiI6IkhLREYtU0hBMjU2IiwiZm10IjoiV1BIUDAzIiwiYmMiOiJXUEhQQkMwMyJ9
-   eyJraWQiOiJ0ZW5hbnQtYWNtZS12MSIsInByb2QiOiJhY21lLWJpbGxpbmciLCJwYXRoIjoic2hhMjU2OjkzMWUwMDJiOWQwMWRjY2Q2N2E1N2E0NjdlYjY1YzU3NDM3MDI5ZWFmODc3MjZkYThhMzU5YTE5YWVhNjliZGUiLCJkb21haW4iOiJsb2NhbGhvc3QsMTI3LjAuMC4xLGJpbGxpbmcuYWNtZS5leGFtcGxlIiwiZXhwIjoxODkzNDU2MDAwLCJmbGFncyI6MjQ3fQ
+/* WHALEPHP:B64:eyJhbGciOiJFZDI1NTE5IiwiZW5jIjoiQTI1NkdDTSIsImtkZiI6IkhLREYtU0hBMjU2IiwiZm10IjoiV1BIUDA0IiwiYmMiOiJXUEhQQkMwNCJ9
+   eyJraWQiOiJ0ZW5hbnQtYWNtZS12MSIsInByb2QiOiJhY21lLWJpbGxpbmciLCJwYXRoIjoic2hhMjU2OjkzMWUwMDJiOWQwMWRjY2Q2N2E1N2E0NjdlYjY1YzU3NDM3MDI5ZWFmODc3MjZkYThhMzU5YTE5YWVhNjliZGUiLCJkb21haW4iOiJsb2NhbGhvc3QsMTI3LjAuMC4xLGJpbGxpbmcuYWNtZS5leGFtcGxlIiwiZXhwIjoxODkzNDU2MDAwLCJmbGFncyI6MTc4M30
    V1BIUDAxAQD3AAAA5DgBAI9fAQA9KxVrAAAAAIDY23AAAAAADgB0ZW5hbnQtYWNtZS12MQwAYWNt
    ZS1iaWxsaW5nRwBzaGEyNTY6OTMxZTAwMmI5ZDAxZGNjZDY3YTU3YTQ2N2ViNjVjNTc0MzcwMjll
    YWY4NzcyNmRhOGEzNTlhMTlhZWE2OWJkZSgAbG9jYWxob3N0LDEyNy4wLjAuMSxiaWxsaW5nLmFj
    bWUuZXhhbXBsZQmHBDxHoKIx9onFp4ojxfaWveuyGEue8l12Ia/TDQAArWsa3rTDZZC25KVXJOXG
-   ... (wrapped 76-char authenticated AES-256-GCM + Ed25519 binary WPHP03 frame) ...
+   ... (wrapped 76-char authenticated AES-256-GCM + Ed25519 binary WPHP04 frame) ...
    WHALEPHP:END */
 ```
 
-- **Line 1 (JOSE Header):** `{"alg":"Ed25519","enc":"A256GCM","kdf":"HKDF-SHA256","fmt":"WPHP03","bc":"WPHPBC03"}` — verified in constant time (`CRYPTO_memcmp`) against the Ed25519-signed binary frame.
-- **Line 2 (Claims Summary):** Key ID (`kid`), product (`prod`), opaque `sha256:<hex>` relative-path hash (`path` — zero filename leakage on disk), domain lock (`domain`), expiry (`exp`), and flags (`flags`).
-- **Body:** Base64-encoded binary frame containing AES-256-GCM encrypted `WPHPBC03` binary Zend AST-bytecode (scope-safe local variable alpha-renaming `$unitPriceCents` → `$_w0`, zero docblocks) + 64-byte RFC 8032 Ed25519 signature.
+- **Line 1 (JOSE Header):** `{"alg":"Ed25519","enc":"A256GCM","kdf":"HKDF-SHA256","fmt":"WPHP04","bc":"WPHPBC04"}` — verified in constant time (`CRYPTO_memcmp`) against the Ed25519-signed binary frame.
+- **Line 2 (Claims Summary):** Key ID (`kid`), product (`prod`), opaque `sha256:<hex>` relative-path hash (`path` — zero filename leakage on disk), domain lock (`domain`), expiry (`exp`), and `WPHP04` policy flags (`FLAG_STRING_VAULT`, `FLAG_PRIVATE_SYMBOLS_STRIPPED`, `FLAG_REQUIRE_APP_LICENSE`).
+- **Body:** Base64-encoded binary frame containing AES-256-GCM encrypted `WPHPBC04` binary Zend AST-bytecode (HKDF/SHA-256-CTR keyed string-literal vault, scope-safe local-variable alpha-renaming `$unitPriceCents` → `$_w0`, optional `final class` private-symbol stripping `_C0`/`_m0`/`_p0`, zero docblocks) + 64-byte RFC 8032 Ed25519 signature.
 
-See the full byte-accurate live capture in [Live Before & After Encryption Demo](docs/02-encryption/ENCRYPTION-DEMO-BEFORE-AFTER.md) and the full wire spec in [`WHALEPHP-FORMAT-SPEC.md`](docs/02-encryption/WHALEPHP-FORMAT-SPEC.md).
+See the full wire spec in [`WHALEPHP-FORMAT-SPEC.md`](docs/02-encryption/WHALEPHP-FORMAT-SPEC.md), [ADR-0007](docs/07-decisions/ADR-0007-v2-full-licensing-and-re-hardening.md), and [Live Before & After Encryption Demo](docs/02-encryption/ENCRYPTION-DEMO-BEFORE-AFTER.md).
 
 ---
 
@@ -49,50 +49,58 @@ See the full byte-accurate live capture in [Live Before & After Encryption Demo]
 
 ```mermaid
 flowchart LR
-    subgraph Desktop["WhalePHP Desktop & CLI (Go 1.26+ · Wails v2 · Svelte 5 · pure-Go SQLite)"]
+    subgraph Authority["WhalePHP Owner API (Go · MySQL 8.x · Ed25519 KMS)"]
+        API["cmd/wallphp-api\n/v1/keys · /v1/revocations · /v1/licenses/* · /v1/billing/*"]
+        MySQL["MySQL 8.x\nlicenses · activations · revocations · app_licenses · payment_events"]
+        API <--> MySQL
+    end
+
+    subgraph Desktop["WhalePHP Desktop & CLI (Go 1.26+ · Wails v2 · Svelte 5 · SQLite)"]
         UI["Svelte 5 UI (Presentational Only)"]
-        App["Go Application Core\nauto-encrypt · protect · codegen · audit-regulations"]
+        App["Go Core · Limited Evaluation Mode vs Pro/Enterprise .walllic\nHMAC Anti-Rollback Watermark · .whalelic / CRL Minter"]
         Vault["Owner-Only 0600 Vault\n~/.wallphp/vault (Outside Webroot)"]
         UI <--> App
         App --> Vault
+        App <-->|Signed .walllic & CRL| API
     end
 
     subgraph BuildPipeline["Isolated Protection Pipeline (Zero Source Mutation)"]
-        BC["whalephp_compile_bytecode()\nWPHPBC03 AST + Local Var Alpha-Renaming"]
-        Enc["Rust wallphp-encoder (0 Crates · OpenSSL 3)\nHKDF-SHA256 + AES-256-GCM + Ed25519 -> WPHP03 ASCII"]
+        BC["whalephp_builder_php8.x.so\nWPHPBC04 String Vault + Local-Var & Private-Symbol Strip"]
+        Enc["Rust wallphp-encoder (0 Crates · OpenSSL 3)\nHKDF-SHA256 + AES-256-GCM + Ed25519 -> WPHP04 ASCII"]
         BC --> Enc
     end
 
     subgraph ProdServer["Customer PHP 8.1–8.5 Server (CLI / PHP-FPM / OPcache)"]
-        Ext["whalephp.so / php_whalephp.dll\nzend_compile_file() + zend_ast_process()"]
-        CKL["Fail-Closed Checks\nCKL Revocation · Ed25519 · Domain · Expiry · Opaque Path · 10 Debugger Blocks"]
-        Zend["Zend Compiler + OPcache\nzend_add_system_entropy() · 0 userland eval()"]
-        Ext --> CKL --> Zend
+        Ext["whalephp.so (Runtime-Only · 1 ELF Symbol: get_module)\nImmutable RINIT Host/IP · Pre-Decrypt Anti-RE Guard"]
+        Lic["Pre-Decrypt Fail-Closed Gate\nSigned CRL · HMAC Watermark · .whalelic · Ed25519 · Opaque Path"]
+        Zend["Zend Compiler + OPcache\nzend_add_system_entropy(WPHP04-2.0.0) · 0 eval()"]
+        Ext --> Lic --> Zend
     end
 
     App --> BC
-    Enc -->|WPHP03 .php + SHA-256 ZIP| Ext
+    Enc -->|WPHP04 .php + .whalelic + revocations.sig.json| Ext
 ```
 
 ---
 
-## Key Capabilities (`v1.0.0`)
+## Key Capabilities (`v2.0.0`)
 
-1. **100% First-Party `WPHP03` / `WPHPBC03` Native Engine ([ADR-0006](docs/07-decisions/ADR-0006-whalephp-v1-armored-wphp03-and-repo-reorg.md)):**
-   - **Rust Cryptographic Core (`native/wallphp-crypto-rs`, 0 external crates):** Uses OpenSSL 3 `libcrypto` for AES-256-GCM, RFC 8032 Ed25519, RFC 5869 HKDF-SHA256, `RAND_bytes`, `CRYPTO_memcmp`, and `OPENSSL_cleanse`. Backward-compatible with `WPHP02` and `WPHP01`.
-   - **Native C PHP Zend Extension (`native/wallphp-zend-ext` → `whalephp`):** Registers `extension_loaded('whalephp')`, hooks `zend_compile_file` + `zend_ast_process` beneath OPcache (including PHP 8.5 built-in OPcache), isolates `opcache.file_cache` via `zend_add_system_entropy()`, supports PIE `composer.json` installation, and compiles cleanly across **PHP 8.1, 8.2, 8.3, 8.4, and 8.5**.
-   - **7/7 Live Fail-Closed Security Suite:** Verifies bit-flip tamper rejection, wrong-key rejection, expired license rejection, unauthorized domain lock rejection, relocated/swapped opaque-path rejection, missing-loader guard exit, and **`whalephp.revoked_keys` / `revoked.<id>=1` CKL key revocation** before decryption.
-   - **Zero-Extension Shared-Host Fallback:** Built-in `WALLPHP-ENV-V1` (AES-256-GCM + Ed25519) Portable Envelope when a shared host forbids custom PHP extensions.
-2. **Automated Multi-File Import & 1-Click Encryption:** Drag & drop `.php` files, folders, or `.zip` archives into **Protection Studio (`Alt+5`)** or run `wallphp-cli auto-encrypt` for automatic isolated staging (`~/.wallphp/{imports,encrypted,exports,vault}`), SHA-256 ZIP export, `0600` keyring generation, and live PHP verification.
-3. **Automated `REG-01`–`REG-12` Compliance & Anti-Nulling Auditor:** `wallphp-cli audit-regulations` and `wallphp-cli anti-null` (`AN-001`–`AN-007`) enforce anti-leak, anti-AI, Ed25519 manifest integrity, and production hygiene rules automatically.
-4. **4-Language Proprietary Code Studio (`Alt+4`):** Clean, runnable project generation & native compiler verification for **Laravel 13**, **Pure Modern PHP 8.3–8.5**, **Go**, and **Rust** with optional 1-click `WPHP03` bytecode protection.
-5. **Runtime Bootstrapper & Owner API:** SHA-256 verified portable toolchain installer (`internal/bootstrap`), local-first pure-Go SQLite desktop state, and provider-agnostic Merchant-of-Record Owner API (`cmd/wallphp-api`, MySQL 8.x, Paddle Billing / Polar.sh / Stripe).
+1. **End-to-End Full Licensing Authority ([ADR-0007](docs/07-decisions/ADR-0007-v2-full-licensing-and-re-hardening.md)):**
+   - **Workstation & CLI Limited Evaluation Mode:** Read-only inspection, AI/REG audits, dry-run plans, and 7-day watermarked demo builds (`--eval-demo`) remain free; production encryption, multi-file auto-encrypt export, 4-language code generation, and customer `.whalelic`/CRL minting fail closed until a hardware-bound Ed25519 `.walllic` license is activated (`wallphp-cli license activate|import|status|refresh|deactivate|sync-crl`).
+   - **Customer PHP Server Runtime Licensing (`.whalelic` + Signed CRL):** Hybrid air-gapped `.whalelic` licenses (bound to `product_id`, domains, server IPs, server machine fingerprint, PHP range, expiry, and entitled feature flags) + Ed25519 signed revocation lists (`revocations.sig.json`) + HMAC-SHA256 monotonic anti-rollback clock watermark, verified **before decryption** inside `whalephp.so` and exposed to protected PHP code via `whalephp_license_status()`, `whalephp_license_has_feature()`, and `whalephp_license_require()`.
+   - **Production MySQL 8.x Owner API (`cmd/wallphp-api`):** Fail-closed `WALLPHP_MYSQL_DSN` storage with `SELECT ... FOR UPDATE` atomic seat quotas, idempotent Paddle Billing / Polar.sh / Stripe webhooks (Lemon Squeezy permanently 410 Gone), key rotation/revocation (`/v1/keys`, `/v1/revocations`, `/v1/admin/keys/*`), and customer `.whalelic` issuance.
+2. **Hardened `WPHP04` / `WPHPBC04` Native Engine & Anti-RE Lockdown:**
+   - **Runtime-Only vs. Builder Split + 1-Symbol ELF Lockdown:** Production `whalephp_php8.x.so` compiles with `-DWHALEPHP_RUNTIME_ONLY=1` (stripping all AST serializer/renamer code), `-fvisibility=hidden`, LTO, RELRO/BIND_NOW, and an anonymous ELF linker version script exporting **ONLY `get_module`** (**1,846 → 1** exported symbol, enforced in CI via `make check-exports`).
+   - **`WPHPBC04` String-Literal Vault & Opt-In Private-Symbol Stripping:** Random 16-byte per-file `vault_nonce` + HKDF/SHA-256-CTR masking eliminates plaintext string literals from decrypted bytecode; conservative opt-in `final class` private-symbol alpha-renaming (`_C0`, `_m0`, `_p0`) + `whalephp.scrub_debug_info=1` line-number scrubbing raise static and dynamic RE cost.
+   - **Pre-Decrypt Hostile Environment Guard & Immutable `RINIT` Host Capture:** Blocks `xdebug`, `vld`, `uopz`, `runkit7`, `pcov`, `phpdbg`, unknown `zend_extensions`, `LD_PRELOAD`/`LD_AUDIT`/`DYLD_INSERT_LIBRARIES`, Frida/Valgrind/ltrace mappings, and `TracerPid` **before** touching keys or decrypting; captures SAPI host/IP immutably at `RINIT` (blocking `$_SERVER['HTTP_HOST']` spoofing).
+   - **12/12 Live Fail-Closed Red-Team Suite (`demo-live-native`):** Proves live PHP 8.1–8.5 CLI/HTTP execution, OPcache compatibility, `.whalelic` feature gating, and 12 live attack rejections against runtime-only `whalephp.so`.
+3. **Automated Multi-File Import, 4-Language Code Studio & `REG-01`–`REG-12` Compliance:** Drag-and-drop multi-file/folder/ZIP encryption (`Alt+5`), 4-language Code Studio (`Alt+4`: Laravel 13, Pure Modern PHP, Go, Rust), SHA-256 verified runtime bootstrapper (`internal/bootstrap`), and automated `wallphp-cli audit-regulations` / `anti-null`.
 
 ---
 
-## Quickstart: Build, Encrypt & Test Locally
+## Quickstart: Build, License, Encrypt & Test Locally
 
-### Linux / Ubuntu 24.04 (Build Native `whalephp.so`, Rust Encoder, CLI & Desktop)
+### Linux / Ubuntu 24.04 (Build Runtime-Only + Builder `whalephp.so`, Rust Encoder, CLI & Desktop)
 
 ```bash
 # 1. Install build prerequisites (Ubuntu 24.04)
@@ -102,21 +110,23 @@ sudo apt-get update && sudo apt-get install -y \
 # 2. Activate local anti-leak git pre-commit hook (one-time per clone)
 make install-hooks
 
-# 3. Verify Rust core (0 external crates) and build whalephp_php8.x.so + wallphp-encoder
+# 3. Verify Rust core (0 external crates) and build runtime-only + builder whalephp_php8.x.so + 1-symbol ELF check
 make test-rust
 make build-native
 
-# 4. Build hardened CLI & API binaries
+# 4. Build hardened CLI & Owner API binaries
 make build-cli build-api
 ./bin/wallphp-cli version --json
 ./bin/wallphp-cli native-status
 
-# 5. Run live WPHP03/WPHPBC03 PHP HTTP server demo + 7/7 fail-closed security suite
+# 5. Run live WPHP04/WPHPBC04 licensed PHP HTTP server demo + 12/12 red-team security suite
 ./bin/wallphp-cli demo-live-native
 
-# 6. Auto-encrypt PHP files/folders in 1 command & verify REG-01..REG-12 compliance
-./bin/wallphp-cli auto-encrypt ./my-php-project/
+# 6. Check workstation license status or activate against Owner API (or run 7-day --eval-demo)
+./bin/wallphp-cli license status
+./bin/wallphp-cli auto-encrypt --eval-demo ./my-php-project/
 ./bin/wallphp-cli audit-regulations --target ~/.wallphp/encrypted/<batch-id>
+
 
 # 7. Run Desktop GUI (native GTK/WebKit2GTK 4.1) or headless loopback browser preview
 make build-desktop-linux && ./bin/wallphp

@@ -11,6 +11,7 @@ if test "$PHP_WHALEPHP" != "no"; then
   PHP_ADD_LIBRARY([dl], [1], [WHALEPHP_SHARED_LIBADD])
   PHP_ADD_LIBRARY([pthread], [1], [WHALEPHP_SHARED_LIBADD])
   PHP_ADD_LIBRARY([m], [1], [WHALEPHP_SHARED_LIBADD])
+  WHALEPHP_SHARED_LIBADD="$WHALEPHP_SHARED_LIBADD -Wl,--version-script=whalephp.map -Wl,--exclude-libs,ALL -Wl,-z,relro,-z,now"
   PHP_SUBST([WHALEPHP_SHARED_LIBADD])
-  PHP_NEW_EXTENSION([whalephp], [wallphp_loader.c wallphp_bytecode.c], [$ext_shared],, [-DCOMPILE_DL_WHALEPHP=1])
+  PHP_NEW_EXTENSION([whalephp], [wallphp_loader.c wallphp_bytecode.c], [$ext_shared],, [-DCOMPILE_DL_WHALEPHP=1 -DWHALEPHP_RUNTIME_ONLY=1 -fvisibility=hidden -fstack-protector-strong -D_FORTIFY_SOURCE=2])
 fi

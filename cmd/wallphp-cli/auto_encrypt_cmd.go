@@ -23,6 +23,10 @@ func cmdAutoEncrypt(args []string, stdout, stderr io.Writer) int {
 	expiresUnix := fs.Int64("expires-unix", 0, "Optional UTC Unix expiry timestamp for wallphp-native (0 = perpetual)")
 	noLive := fs.Bool("no-live-test", false, "Skip live PHP execution verification after encryption")
 	noHTTP := fs.Bool("no-http-test", false, "Skip live loopback HTTP verification after encryption")
+	stringVault := fs.Bool("string-vault", true, "Enable WPHPBC04 per-file keyed string-literal vault")
+	stripPrivate := fs.Bool("strip-private-symbols", false, "Enable opt-in WPHPBC04 final-class private-symbol alpha-renaming")
+	requireLic := fs.Bool("require-license", false, "Require verified customer .whalelic runtime license in whalephp.so")
+	evalDemo := fs.Bool("eval-demo", false, "Run as a 7-day watermarked Limited Evaluation Mode demo build")
 	dataDir := fs.String("data-dir", "", "Optional WALLPHP managed workspace directory (defaults to ~/.wallphp)")
 	asJSON := fs.Bool("json", false, "Output machine-readable JSON")
 
@@ -31,7 +35,7 @@ func cmdAutoEncrypt(args []string, stdout, stderr io.Writer) int {
 	}
 	inputs := fs.Args()
 	if len(inputs) == 0 {
-		fmt.Fprintln(stderr, "Usage: wallphp-cli auto-encrypt [--engine auto|wallphp-native|sealed-envelope] [--domain ...] [--json] <file1.php> [file2.php ... | folder | archive.zip]")
+		fmt.Fprintln(stderr, "Usage: wallphp-cli auto-encrypt [--engine auto|whalephp-native|sealed-envelope] [--domain ...] [--eval-demo] [--json] <file1.php> [file2.php ... | folder | archive.zip]")
 		return exitError
 	}
 
@@ -46,14 +50,19 @@ func cmdAutoEncrypt(args []string, stdout, stderr io.Writer) int {
 
 	runLive := !*noLive
 	runHTTP := !*noHTTP
+	useVault := *stringVault
 	res, err := desktop.AutoImportAndEncrypt(app.AutoEncryptRequest{
-		LocalPaths:    inputs,
-		Engine:        strings.TrimSpace(*engine),
-		ProductID:     strings.TrimSpace(*productID),
-		AllowedDomain: strings.TrimSpace(*domain),
-		ExpiresAtUnix: *expiresUnix,
-		RunLiveTest:   &runLive,
-		RunHTTPTest:   &runHTTP,
+		LocalPaths:            inputs,
+		Engine:                strings.TrimSpace(*engine),
+		ProductID:             strings.TrimSpace(*productID),
+		AllowedDomain:         strings.TrimSpace(*domain),
+		ExpiresAtUnix:         *expiresUnix,
+		RunLiveTest:           &runLive,
+		RunHTTPTest:           &runHTTP,
+		StringVault:           &useVault,
+		StripPrivateSymbols:   *stripPrivate,
+		RequireRuntimeLicense: *requireLic,
+		EvaluationDemo:        *evalDemo,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "error: auto-encrypt failed: %v\n", err)

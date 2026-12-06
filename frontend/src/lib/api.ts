@@ -44,12 +44,14 @@ import type {
   AutoWorkspaceInfo,
   BatchZipExportDTO,
   BillingStatusResponse,
+  CRLSyncResult,
   ConsentPreferences,
   DesktopAppBridge,
   EnvironmentBootstrapPlanResponse,
   EnvironmentBootstrapRequest,
   EnvironmentBootstrapResultResponse,
   EnvironmentStatusResponse,
+  FeatureGateDecision,
   JobRecord,
   LaravelGenerateRequest,
   LaravelGenerateResponse,
@@ -69,6 +71,9 @@ import type {
   MultiLangVerifyRequest,
   MultiLangVerifyResponse,
   NativeEngineStatusResponse,
+  OnlineActivateRequest,
+  OnlineDeactivateRequest,
+  OnlineRefreshRequest,
   OverviewResponse,
   PHPRuntimeResponse,
   PluginItem,
@@ -81,7 +86,11 @@ import type {
   ProtectionPlanRequest,
   ProtectionPlanResult,
   RunInspectionRequest,
+  RuntimeAppLicenseRequest,
+  RuntimeAppLicenseResult,
   RuntimeMode,
+  SignCRLRequest,
+  SignCRLResult,
   VendorPreflightResponse
 } from './types';
 
@@ -192,14 +201,14 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
       localFirstOnly: this.consent.localFirstOnly,
       aiEgressBlocked: this.consent.blockAIEgress,
       offlineMode: this.consent.offlineMode,
-      appVersion: '1.0.0',
+      appVersion: '2.0.0',
       projectCount: this.projects.length,
       activeJobCount,
       lastInspectionAt: latestJob?.finishedAt ?? latestJob?.startedAt ?? null,
       lastInspectionStatus: latestJob?.state ?? 'Unknown',
       phpCliVersion: `${this.phpRuntime.cli.phpVersion} (${this.phpRuntime.cli.threadSafety})`,
       webSapiStatus: this.phpRuntime.webSapi.status,
-      vendorStatusSummary: 'WhalePHP Native Engine (whalephp · WPHP03 Armored Bytecode): Verified · Zero Third-Party Licenses',
+      vendorStatusSummary: 'WhalePHP Native Engine (whalephp · WPHP04 String-Vault Bytecode): Verified · Zero Third-Party Licenses',
       licenseStatus: this.billing.licenseStatus,
       warnings: createInitialWarnings(),
       recentProjects: this.projects.slice(0, 5).map((p) => ({ ...p })),
@@ -532,6 +541,8 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
     return {
       valid: true,
       verdict: 'ED25519 SIGNATURE VALID (PREVIEW SCHEMA CHECK)',
+      tier: planCode.toLowerCase().includes('enterprise') ? 'enterprise' : 'pro',
+      licenseId: String(payload.license_id ?? payload.LicenseID ?? 'lic_preview_verified'),
       keyId,
       planCode,
       status,
@@ -539,6 +550,216 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
       unlockedSkills: skills,
       detail:
         'Payload structure and signature envelope validated in Preview Mode. In Wails desktop builds, Go internal/licensing.Verifier verifies the cryptographic Ed25519 signature against pinned public keys.'
+    };
+  }
+
+  async ActivateLicenseOnline(req: OnlineActivateRequest): Promise<LicenseVerificationResult> {
+    if (this.consent.offlineMode) {
+      throw new Error('Strict Offline Mode is enabled; disable offline mode before contacting the Owner API.');
+    }
+    const apiUrl = req.ownerApiUrl.trim();
+    const key = req.licenseKey.trim();
+    if (!apiUrl || (!apiUrl.startsWith('https://') && !apiUrl.startsWith('http://127.0.0.1') && !apiUrl.startsWith('http://localhost'))) {
+      throw new Error('ownerApiUrl must use https:// (plain http:// is allowed only for localhost/127.0.0.1).');
+    }
+    if (key.length < 8) {
+      throw new Error('Provide a valid WhalePHP license key to activate this workstation.');
+    }
+    const isEnterprise = key.toUpperCase().includes('ENT');
+    const nowIso = new Date().toISOString();
+    const expIso = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    this.billing = {
+      ...this.billing,
+      licenseStatus: 'Active',
+      tier: isEnterprise ? 'enterprise' : 'pro',
+      evaluationMode: false,
+      licenseId: isEnterprise ? 'lic_whalephp_ent_2026' : 'lic_whalephp_pro_2026',
+      planTier: isEnterprise ? 'WhalePHP Enterprise Workstation (v2.0.0)' : 'WhalePHP Pro Workstation (v2.0.0)',
+      signatureVerified: true,
+      ownerApiUrl: apiUrl,
+      lastOnlineSyncAt: nowIso,
+      crlSynced: true,
+      issuedAt: nowIso,
+      expiresAt: expIso,
+      clockWatermarkUnix: Math.floor(Date.now() / 1000)
+    };
+    return {
+      valid: true,
+      verdict: 'ONLINE ACTIVATION VERIFIED (PREVIEW MODE)',
+      tier: this.billing.tier,
+      licenseId: this.billing.licenseId,
+      keyId: this.billing.keyId,
+      planCode: isEnterprise ? 'enterprise_yearly' : 'pro_yearly',
+      status: 'active',
+      expiresAt: expIso,
+      unlockedSkills: [...this.billing.unlockedSkills],
+      detail: `Workstation activated against ${apiUrl} in Preview Mode. Live Go builds verify Ed25519 signatures and persist encrypted state in SQLite.`
+    };
+  }
+
+  async RefreshLicenseOnline(req: OnlineRefreshRequest): Promise<LicenseVerificationResult> {
+    if (this.consent.offlineMode) {
+      throw new Error('Strict Offline Mode is enabled; online refresh is disabled.');
+    }
+    const apiUrl = (req.ownerApiUrl || this.billing.ownerApiUrl || '').trim();
+    if (!apiUrl) {
+      throw new Error('Owner API URL is required to refresh the workstation lease.');
+    }
+    const nowIso = new Date().toISOString();
+    this.billing = {
+      ...this.billing,
+      ownerApiUrl: apiUrl,
+      lastOnlineSyncAt: nowIso,
+      crlSynced: true,
+      clockWatermarkUnix: Math.floor(Date.now() / 1000)
+    };
+    return {
+      valid: !this.billing.evaluationMode,
+      verdict: this.billing.evaluationMode ? 'EVALUATION MODE' : 'LEASE REFRESHED (PREVIEW MODE)',
+      tier: this.billing.tier,
+      licenseId: this.billing.licenseId,
+      keyId: this.billing.keyId,
+      planCode: this.billing.planTier,
+      status: this.billing.licenseStatus,
+      expiresAt: this.billing.expiresAt,
+      unlockedSkills: [...this.billing.unlockedSkills],
+      detail: `Refreshed lease and signed CRL from ${apiUrl}.`
+    };
+  }
+
+  async DeactivateLicenseOnline(_req: OnlineDeactivateRequest): Promise<BillingStatusResponse> {
+    this.billing = {
+      ...this.billing,
+      licenseStatus: 'Limited Evaluation Mode',
+      tier: 'evaluation',
+      evaluationMode: true,
+      licenseId: '',
+      planTier: 'Limited Evaluation Mode (Unlicensed)',
+      signatureVerified: false,
+      seatsUsed: 0,
+      unlockedSkills: [],
+      clockWatermarkUnix: Math.floor(Date.now() / 1000)
+    };
+    return this.GetBillingStatus();
+  }
+
+  async SyncRevocationList(ownerApiUrl: string): Promise<CRLSyncResult> {
+    if (this.consent.offlineMode) {
+      throw new Error('Strict Offline Mode is enabled; CRL network sync is disabled.');
+    }
+    const apiUrl = (ownerApiUrl || this.billing.ownerApiUrl || '').trim();
+    if (!apiUrl) {
+      throw new Error('Owner API URL is required to sync the signed revocation list.');
+    }
+    const validUntil = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    this.billing = {
+      ...this.billing,
+      ownerApiUrl: apiUrl,
+      crlSynced: true,
+      crlRevokedCount: 0,
+      lastOnlineSyncAt: new Date().toISOString()
+    };
+    return {
+      verified: true,
+      keyId: this.billing.keyId,
+      revokedKeysCount: 0,
+      revokedLicenseCount: 0,
+      validUntil,
+      activeLicenseValid: !this.billing.evaluationMode,
+      detail: `Verified Ed25519 signed CRL from ${apiUrl}/v1/revocations (0 revoked keys, 0 revoked licenses).`
+    };
+  }
+
+  async IssueRuntimeAppLicense(req: RuntimeAppLicenseRequest): Promise<RuntimeAppLicenseResult> {
+    if (this.billing.evaluationMode) {
+      throw new Error('licensing: active Pro or Enterprise .walllic license required (running in Limited Evaluation Mode): feature "runtime_license_mint" requires an active WhalePHP Pro or Enterprise license');
+    }
+    const productId = req.productId.trim();
+    if (!productId) {
+      throw new Error('productId is required to mint a customer .whalelic runtime license.');
+    }
+    const planCode = (req.planCode || 'pro').trim();
+    const keyId = (req.keyId || 'whalephp-app-k1').trim();
+    const licenseId = (req.licenseId || `whlic_${Date.now().toString(36)}`).trim();
+    const validDays = req.validDays && req.validDays > 0 ? req.validDays : 365;
+    const nowUnix = Math.floor(Date.now() / 1000);
+    const expUnix = nowUnix + validDays * 86400;
+    const expIso = new Date(expUnix * 1000).toISOString();
+    const signedPayload = {
+      payload: {
+        allowed_domains: req.allowedDomains ?? [],
+        allowed_server_ips: req.allowedServerIps ?? [],
+        customer_hash: 'sha256:preview_customer_hash',
+        expires_at: expUnix,
+        features: req.features ?? [],
+        issued_at: nowUnix,
+        key_id: keyId,
+        license_id: licenseId,
+        machine_fingerprint_sha256: req.machineFingerprintSha256 ?? '',
+        max_php_id: req.maxPhpId ?? 0,
+        min_php_id: req.minPhpId ?? 0,
+        plan: planCode,
+        product_id: productId,
+        schema: 'whalephp-license-v1'
+      },
+      signature_base64: 'PREVIEW_ED25519_SIGNATURE_USE_LIVE_GO_CORE_FOR_PRODUCTION_KEYS'
+    };
+    return {
+      licenseId,
+      productId,
+      planCode,
+      keyId,
+      publicKeyHex: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      expiresAt: expIso,
+      outputPath: req.outputPath,
+      signedJson: JSON.stringify(signedPayload, null, 2),
+      generatedNewKey: !req.signingSeedHex
+    };
+  }
+
+  async SignRevocationListLocal(req: SignCRLRequest): Promise<SignCRLResult> {
+    if (this.billing.evaluationMode) {
+      throw new Error('licensing: active Pro or Enterprise .walllic license required (running in Limited Evaluation Mode): feature "crl_sign" requires an active WhalePHP Pro or Enterprise license');
+    }
+    const keyId = (req.keyId || 'whalephp-app-k1').trim();
+    const validDays = req.validDays && req.validDays > 0 ? req.validDays : 30;
+    const nowUnix = Math.floor(Date.now() / 1000);
+    const validUntilUnix = nowUnix + validDays * 86400;
+    const validUntil = new Date(validUntilUnix * 1000).toISOString();
+    return {
+      keyId,
+      publicKeyHex: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      validUntil,
+      outputPath: req.outputPath,
+      signedJson: JSON.stringify(
+        {
+          payload: {
+            issued_at: nowUnix,
+            key_id: keyId,
+            revoked_key_ids: req.revokedKeyIds ?? [],
+            revoked_license_ids: req.revokedLicenseIds ?? [],
+            schema: 'whalephp-crl-v1',
+            valid_until: validUntilUnix
+          },
+          signature_base64: 'PREVIEW_ED25519_CRL_SIGNATURE'
+        },
+        null,
+        2
+      )
+    };
+  }
+
+  async CheckFeatureGate(feature: string): Promise<FeatureGateDecision> {
+    const evalMode = Boolean(this.billing.evaluationMode);
+    const freeFeatures = new Set(['inspect_readonly', 'plan_dry_run', 'audit_ai_reg', 'eval_demo']);
+    const allowed = !evalMode || freeFeatures.has(feature);
+    return {
+      allowed,
+      tier: this.billing.tier || (evalMode ? 'evaluation' : 'pro'),
+      feature,
+      reason: allowed
+        ? undefined
+        : `licensing: active Pro or Enterprise .walllic license required (running in Limited Evaluation Mode): feature "${feature}" requires an active WhalePHP Pro or Enterprise license`
     };
   }
 
@@ -970,6 +1191,34 @@ export class HttpRpcDesktopBridge implements DesktopAppBridge {
     return this.invoke<LicenseVerificationResult>('VerifyLicensePayload', { payloadJson });
   }
 
+  ActivateLicenseOnline(req: OnlineActivateRequest): Promise<LicenseVerificationResult> {
+    return this.invoke<LicenseVerificationResult>('ActivateLicenseOnline', req);
+  }
+
+  RefreshLicenseOnline(req: OnlineRefreshRequest): Promise<LicenseVerificationResult> {
+    return this.invoke<LicenseVerificationResult>('RefreshLicenseOnline', req);
+  }
+
+  DeactivateLicenseOnline(req: OnlineDeactivateRequest): Promise<BillingStatusResponse> {
+    return this.invoke<BillingStatusResponse>('DeactivateLicenseOnline', req);
+  }
+
+  SyncRevocationList(ownerApiUrl: string): Promise<CRLSyncResult> {
+    return this.invoke<CRLSyncResult>('SyncRevocationList', { ownerApiUrl });
+  }
+
+  IssueRuntimeAppLicense(req: RuntimeAppLicenseRequest): Promise<RuntimeAppLicenseResult> {
+    return this.invoke<RuntimeAppLicenseResult>('IssueRuntimeAppLicense', req);
+  }
+
+  SignRevocationListLocal(req: SignCRLRequest): Promise<SignCRLResult> {
+    return this.invoke<SignCRLResult>('SignRevocationListLocal', req);
+  }
+
+  CheckFeatureGate(feature: string): Promise<FeatureGateDecision> {
+    return this.invoke<FeatureGateDecision>('CheckFeatureGate', { feature });
+  }
+
   GetPrivacyPolicy(): Promise<PrivacyPolicyResponse> {
     return this.invoke<PrivacyPolicyResponse>('GetPrivacyPolicy', {});
   }
@@ -1156,6 +1405,34 @@ export class WailsDesktopBridge implements DesktopAppBridge {
     return this.call('VerifyLicensePayload', payloadJson);
   }
 
+  ActivateLicenseOnline(req: OnlineActivateRequest): Promise<LicenseVerificationResult> {
+    return this.call('ActivateLicenseOnline', req);
+  }
+
+  RefreshLicenseOnline(req: OnlineRefreshRequest): Promise<LicenseVerificationResult> {
+    return this.call('RefreshLicenseOnline', req);
+  }
+
+  DeactivateLicenseOnline(req: OnlineDeactivateRequest): Promise<BillingStatusResponse> {
+    return this.call('DeactivateLicenseOnline', req);
+  }
+
+  SyncRevocationList(ownerApiUrl: string): Promise<CRLSyncResult> {
+    return this.call('SyncRevocationList', ownerApiUrl);
+  }
+
+  IssueRuntimeAppLicense(req: RuntimeAppLicenseRequest): Promise<RuntimeAppLicenseResult> {
+    return this.call('IssueRuntimeAppLicense', req);
+  }
+
+  SignRevocationListLocal(req: SignCRLRequest): Promise<SignCRLResult> {
+    return this.call('SignRevocationListLocal', req);
+  }
+
+  CheckFeatureGate(feature: string): Promise<FeatureGateDecision> {
+    return this.call('CheckFeatureGate', feature);
+  }
+
   GetPrivacyPolicy(): Promise<PrivacyPolicyResponse> {
     return this.call('GetPrivacyPolicy');
   }
@@ -1292,6 +1569,13 @@ export const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
   'TogglePlugin',
   'GetBillingStatus',
   'VerifyLicensePayload',
+  'ActivateLicenseOnline',
+  'RefreshLicenseOnline',
+  'DeactivateLicenseOnline',
+  'SyncRevocationList',
+  'IssueRuntimeAppLicense',
+  'SignRevocationListLocal',
+  'CheckFeatureGate',
   'GetPrivacyPolicy',
   'UpdateConsentPreferences',
   'GetVendorPreflight',

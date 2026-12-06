@@ -49,18 +49,17 @@ flowchart TD
   - `-trimpath` to remove absolute build-machine filesystem paths from binaries and panic traces.
   - `-buildvcs=false` to omit build-host VCS metadata from release artifacts.
   - `-ldflags="-s -w"` to strip Go symbol tables and DWARF debug information.
-- **Native Rust & C Loader hardening (`native/wallphp-crypto-rs`, `native/wallphp-zend-ext`):**
-  - Zero third-party `crates.io` supply-chain dependencies; OpenSSL 3 `libcrypto` vetted primitives only.
-  - `-ffunction-sections -fdata-sections -Wl,--gc-sections` + `strip --strip-unneeded` on compiled `wallphp_loader.so` modules.
+- **Native Rust & C Loader hardening (`native/wallphp-crypto-rs`, `native/wallphp-zend-ext` `v2.0.0`):**
+  - Zero third-party `crates.io` supply-chain dependencies; OpenSSL 3 `libcrypto` vetted primitives only; Rust release profile compiled with `lto = "fat"`, `panic = "abort"`, and `strip = "symbols"`.
+  - **Runtime-Only vs. Builder Split + 1-Symbol ELF Lockdown:** Production `whalephp_php8.x.so` compiles with `-DWHALEPHP_RUNTIME_ONLY=1` (stripping all AST serializer/renamer code), `-fvisibility=hidden`, `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=2`, `-Wl,--version-script=whalephp.map`, `-Wl,--exclude-libs,ALL`, `-Wl,-z,relro,-z,now`, and `strip --strip-unneeded`, reducing exported dynamic ELF symbols from **1,846 → 1 (`get_module` ONLY)** — verified on every CI build via `make check-exports`.
 - **Frontend asset hardening (`frontend/vite.config.ts`):**
   - Strictly enforce `build.sourcemap: false` so production builds never ship `.js.map` or `.css.map` files.
   - Keep all security, licensing, cryptographic verification, and policy enforcement in Go/Rust services; the Svelte UI is strictly presentational.
 - **Binary authenticity & anti-tamper:** Publish SHA-256 release digests (`checksums.sha256`), sign Windows installers/binaries when Authenticode certificates are provisioned, and verify Ed25519-signed update manifests before installing updates.
 
-### Layer 3 — First-Party Native Binary Bytecode Engine (`WPHP02` / `WPHP01`, `ADR-0003` & `ADR-0004`)
-- Replace reversible source-only PHP obfuscators with WALLPHP's own proprietary native protection engine (zero third-party PHPcube/ionCube licenses required):
-  - **`WPHP02` Native Binary Zend Bytecode (`WPHPBC02`):** Precompiles PHP through Zend's native parser (`wallphp_loader_compile_bytecode`) into an ABI-pinned binary Zend AST-bytecode stream stripping **all** comments, docblocks, and PHP source text, sealed with HKDF-SHA256 + AES-256-GCM + Ed25519 (`FLAG_BYTECODE_PAYLOAD = 1 << 4`), and executed directly in RAM via `zend_compile_file` + `zend_ast_process` -> `zend_compile_top_stmt` -> native `zend_op_array*` with **zero PHP source text on disk or in RAM**, zero userland `eval()`, and immediate `OPENSSL_cleanse` wiping.
-  - **`WPHP01` Native Stripped-Source Mode:** Comment/docblock-stripped (`--strip-comments`) authenticated container for single-artifact cross-PHP-minor deployments.
+### Layer 3 — First-Party Native Binary Bytecode Engine (`WPHP04` / `WPHPBC04`, `ADR-0003`–`ADR-0007`)
+- Replace reversible source-only PHP obfuscators with WhalePHP's own proprietary native protection engine (zero third-party PHPcube/ionCube licenses required):
+  - **`WPHP04` / `WPHPBC04` String-Vault Binary Zend Bytecode:** Precompiles PHP through `whalephp_builder_php8.x.so` into an ABI-pinned binary Zend AST-bytecode stream stripping all comments, docblocks, and semantic local variable names (`$_w0`, ...), masking every non-empty string literal with a per-file random 16-byte `vault_nonce` + HKDF/SHA-256-CTR stream cipher (`FLAG_STRING_VAULT`), optionally alpha-renaming `final class` private members (`_C0`, `_m0`, `_p0`), and sealing into 7-bit ASCII `/* WHALEPHP:B64:... WHALEPHP:END */` with HKDF-SHA256 + AES-256-GCM + Ed25519 + opaque `sha256:<hex>` path binding. Executed directly in RAM via `zend_compile_file` + `zend_ast_process` with zero userland `eval()` and immediate `OPENSSL_cleanse` wiping.
   - **`WALLPHP-ENV-V1` Portable Envelope:** Zero-extension shared-host fallback where custom `.so` extensions are prohibited.
 - Apply Laravel-aware selective encoding (`DefaultLaravelPolicy()`): protect proprietary services/domain logic while preserving required readable entrypoints, config, migrations, and `vendor/`.
 
@@ -68,20 +67,21 @@ flowchart TD
 - Sign every release/build directory with RFC 8032 Ed25519 (`SignedManifest` / `manifest.sig`) pinning exact canonical relative paths, file sizes, and SHA-256 digests.
 - Fail closed on missing signatures, invalid signatures, wrong/revoked `kid`, modified bytes, missing files, symlinks, or unexpected injected files.
 - Enforce static non-executing anti-nulling, RE-surface & secret-leak rules (`AN-001`–`AN-007`):
-  - `AN-001`: Embedded NUL byte (`0x00`) inside PHP/text source files (skipping authenticated `WPHP01`/`WPHP02` binary tails after `__halt_compiler();`).
+  - `AN-001`: Embedded NUL byte (`0x00`) inside PHP/text source files (skipping authenticated `WPHP01`–`WPHP04` framing).
   - `AN-002`: Suspicious obfuscated dynamic execution chains (`eval`/`assert` with `base64_decode`/`gzinflate`/`str_rot13`).
   - `AN-003`: Explicit nulled/license-bypass distribution markers.
   - `AN-004`: Dangerous PHP runtime hook tampering (`runkit_function_redefine`, `runkit7_function_redefine`, `uopz_set_return`, `uopz_set_hook`, `override_function`).
   - `AN-005`: Missing static AI protection files (`robots.txt`, `ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore`).
   - `AN-006`: Reverse-engineering surface / debug exposure (`.js.map`/`.css.map`/`.ts.map` source maps, `phpinfo()`, `xdebug_*`, `vld_*`, `opcache_get_status()` calls).
-  - `AN-007`: Leaked private keys (PEM), 64-hex `WALLPHP_*` secrets, GitHub PATs, AWS keys, and live Stripe tokens (always redacted in findings).
+  - `AN-007`: Leaked private keys (PEM), 64-hex `WALLPHP_*` / `WHALEPHP_*` secrets, GitHub PATs, AWS keys, and live Stripe tokens (always redacted in findings).
 
-### Layer 5 — Runtime Environment Hardening, Core-Dump Disable & Multi-Key Rotation
-- **`wallphp_loader.so` kernel & runtime defenses:**
-  - `wallphp.disable_core_dumps=1` invokes `prctl(PR_SET_DUMPABLE, 0)` on Linux and `setrlimit(RLIMIT_CORE, 0)` on POSIX at `MINIT` to block core-dump RAM leakage and non-root `ptrace` attachment.
-  - `wallphp.strict_runtime=1` blocks execution fail-closed if any of 10 introspection modules (`xdebug`, `vld`, `uopz`, `runkit7`, `runkit`, `spx`, `xhprof`, `tideways_xhprof`, `pcov`, `zend_test`), the `phpdbg` SAPI, or an attached Linux debugger (`TracerPid > 0`) is present.
-  - `wallphp.key_file` (`chmod 0600`, strictly outside webroot) + `wallphp_native_peek_key_id` enable zero-downtime multi-key rotation (`key.<id>.master` / `key.<id>.public`).
-  - `wallphp.hide_error_paths=1` redacts server filesystem paths in compile-error messages.
+### Layer 5 — Pre-Decrypt Runtime Hardening, Immutable `RINIT` Host & `.whalelic` / Signed CRL Enforcement
+- **`whalephp.so` kernel & pre-decrypt defenses (`v2.0.0`):**
+  - `whalephp.disable_core_dumps=1` invokes `prctl(PR_SET_DUMPABLE, 0)` on Linux and `setrlimit(RLIMIT_CORE, 0)` on POSIX at `MINIT` to block core-dump RAM leakage and non-root `ptrace` attachment.
+  - **Pre-Decrypt Hostile Environment Guard (`whalephp.strict_runtime=1`):** Runs **before** key lookup or AES decryption; blocks 10 introspection modules (`xdebug`, `vld`, `uopz`, `runkit7`, `runkit`, `spx`, `xhprof`, `tideways_xhprof`, `pcov`, `zend_test`), any non-allowlisted `zend_extension` (allowlisting ONLY `Zend OPcache`/`OPcache`), `phpdbg` SAPI, `LD_PRELOAD`/`LD_AUDIT`/`DYLD_INSERT_LIBRARIES`, `/proc/self/maps` Frida/Valgrind/ltrace libraries, and Linux `TracerPid > 0`.
+  - **Immutable `RINIT` SAPI Host/IP Capture:** Captures host & server IP once at request initialization (`PHP_RINIT`) before userland PHP executes, blocking userland `$_SERVER['HTTP_HOST'] = 'spoof'` bypasses in both CLI and web SAPIs.
+  - **Pre-Decrypt `.whalelic`, Signed CRL & HMAC Anti-Rollback Watermark:** Verifies Ed25519-signed `revocations.sig.json` (`whalephp.revocation_file`), HMAC-SHA256 monotonic clock watermark (`whalephp.watermark_file`), and customer `.whalelic` (`whalephp.license_file`) before decrypting protected frames.
+  - **Atomic Single-Open I/O & Debug Scrubbing:** Opens protected scripts once with `open(O_RDONLY)` + `fstat(S_ISREG)` (eliminating TOCTOU swap windows) and supports `whalephp.scrub_debug_info=1` (zeroing reconstructed AST line numbers) plus `whalephp.hide_error_paths=1`.
 - `internal/runtimephp` also warns during desktop preflight whenever introspection extensions are detected, while tracking CLI and Web/FPM SAPIs independently.
 
 ### Layer 6 — Build Pipeline & Artifact Leakage Prevention

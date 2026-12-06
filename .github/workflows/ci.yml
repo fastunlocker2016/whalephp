@@ -275,7 +275,7 @@ jobs:
           Set-Content -Path bin/SHA256SUMS.txt -Value ($lines -join "`n") -Encoding UTF8
           Get-Content bin/SHA256SUMS.txt
 
-      - name: Build Rust WPHP03 Native Encoder for Windows Auto-Installer
+      - name: Build Rust WPHP04 Native Encoder for Windows Auto-Installer
         shell: pwsh
         run: |
           $candidates = @(
@@ -406,12 +406,12 @@ jobs:
           cargo clippy --manifest-path native/wallphp-crypto-rs/Cargo.toml --all-targets -- -D warnings
           cargo test --manifest-path native/wallphp-crypto-rs/Cargo.toml
 
-      - name: Build wallphp-encoder and whalephp_php${{ matrix.php-version }}.so
+      - name: Build wallphp-encoder, runtime-only & builder whalephp_php${{ matrix.php-version }}.so, and enforce 1-symbol ELF export gate
         run: |
-          make -C native/wallphp-zend-ext PHP_CONFIG="$PHP_CFG" all
+          make -C native/wallphp-zend-ext PHP_CONFIG="$PHP_CFG" all check-exports
           ls -lh bin/native/
 
-      - name: Run live encrypted WPHP03 PHP ${{ matrix.php-version }} HTTP server & 7-vector fail-closed security suite
+      - name: Run live encrypted WPHP04 PHP ${{ matrix.php-version }} HTTP server & 12-vector fail-closed red-team suite
         run: |
           mkdir -p frontend/dist
           printf '<!doctype html>\n<title>WhalePHP CI placeholder</title>\n' > frontend/dist/index.html
@@ -421,15 +421,16 @@ jobs:
 
       - name: Generate SHA-256 checksums for PHP ${{ matrix.php-version }} native artifacts
         run: |
-          (cd bin/native && sha256sum "whalephp_php${{ matrix.php-version }}.so" wallphp-encoder > SHA256SUMS.txt)
+          (cd bin/native && sha256sum "whalephp_php${{ matrix.php-version }}.so" "whalephp_builder_php${{ matrix.php-version }}.so" wallphp-encoder > SHA256SUMS.txt)
           cat bin/native/SHA256SUMS.txt
 
-      - name: Upload PHP ${{ matrix.php-version }} native loader & encoder artifacts
+      - name: Upload PHP ${{ matrix.php-version }} native loader, builder & encoder artifacts
         uses: actions/upload-artifact@v4
         with:
           name: whalephp-native-loader-ubuntu-php${{ matrix.php-version }}-amd64
           path: |
             bin/native/whalephp_php${{ matrix.php-version }}.so
+            bin/native/whalephp_builder_php${{ matrix.php-version }}.so
             bin/native/wallphp-encoder
             bin/native/SHA256SUMS.txt
           retention-days: 14

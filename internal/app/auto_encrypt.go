@@ -25,6 +25,7 @@ import (
 	"github.com/fastunlocker2016/whalephp/internal/aipolicy"
 	"github.com/fastunlocker2016/whalephp/internal/archive"
 	"github.com/fastunlocker2016/whalephp/internal/config"
+	"github.com/fastunlocker2016/whalephp/internal/licensing"
 	"github.com/fastunlocker2016/whalephp/internal/nativeengine"
 	"github.com/fastunlocker2016/whalephp/internal/protection"
 	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
@@ -230,6 +231,17 @@ func (a *DesktopApp) ExportEncryptedBatchZip(batchID string) (BatchZipExportDTO,
 func (a *DesktopApp) AutoImportAndEncrypt(req AutoEncryptRequest) (AutoEncryptResult, error) {
 	ctx := a.baseContext()
 
+	if req.EvaluationDemo {
+		maxExp := a.clk.Now().UTC().Add(7 * 24 * time.Hour).Unix()
+		if req.ExpiresAtUnix <= 0 || req.ExpiresAtUnix > maxExp {
+			req.ExpiresAtUnix = maxExp
+		}
+	} else {
+		if err := a.RequireFeature(licensing.FeatureAutoEncrypt); err != nil {
+			return AutoEncryptResult{}, err
+		}
+	}
+
 	if len(req.UploadedFiles) == 0 && len(req.LocalPaths) == 0 {
 		return AutoEncryptResult{}, errors.New("import at least one PHP file, folder, or ZIP archive to encrypt")
 	}
@@ -394,6 +406,16 @@ func (a *DesktopApp) AutoImportAndEncrypt(req AutoEncryptRequest) (AutoEncryptRe
 
 	vendorOpts := map[string]string{
 		"strict_runtime": strconv.FormatBool(strictRT),
+		"string_vault":   "true",
+	}
+	if req.StringVault != nil && !*req.StringVault {
+		vendorOpts["string_vault"] = "false"
+	}
+	if req.StripPrivateSymbols {
+		vendorOpts["strip_private_symbols"] = "true"
+	}
+	if req.RequireRuntimeLicense {
+		vendorOpts["require_license"] = "true"
 	}
 	if domain := strings.TrimSpace(req.AllowedDomain); domain != "" {
 		vendorOpts["allowed_domain"] = domain

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fastunlocker2016/whalephp/internal/codegen"
+	"github.com/fastunlocker2016/whalephp/internal/licensing"
 )
 
 // PlanProjectGeneration performs a strictly read-only dry-run plan for Laravel 13, Pure Modern PHP,
@@ -32,6 +33,9 @@ func (a *DesktopApp) PlanProjectGeneration(req MultiLangGenerateRequest) (MultiL
 // into an isolated output directory, runs language-native verification gates, optionally registers
 // the project in SQLite, and for PHP/Laravel optionally triggers 1-click automated WPHP02 bytecode protection.
 func (a *DesktopApp) GenerateMultiLangProject(req MultiLangGenerateRequest) (MultiLangGenerateResponse, error) {
+	if err := a.RequireFeature(licensing.FeatureCodegenMultiLang); err != nil {
+		return MultiLangGenerateResponse{}, err
+	}
 	ctx := a.baseContext()
 	outDir := strings.TrimSpace(req.OutputDir)
 	if outDir == "" {

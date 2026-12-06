@@ -305,6 +305,9 @@ type MoRProviderSummary struct {
 // BillingStatusResponse mirrors frontend/src/lib/types.ts BillingStatusResponse.
 type BillingStatusResponse struct {
 	LicenseStatus             string               `json:"licenseStatus"`
+	Tier                      string               `json:"tier"`
+	EvaluationMode            bool                 `json:"evaluationMode"`
+	LicenseID                 string               `json:"licenseId,omitempty"`
 	PlanTier                  string               `json:"planTier"`
 	KeyID                     string               `json:"keyId"`
 	SignatureVerified         bool                 `json:"signatureVerified"`
@@ -314,6 +317,12 @@ type BillingStatusResponse struct {
 	ExpiresAt                 string               `json:"expiresAt"`
 	OfflineGraceDaysRemaining int                  `json:"offlineGraceDaysRemaining"`
 	DeviceHashPrefix          string               `json:"deviceHashPrefix"`
+	MachineFingerprintPrefix  string               `json:"machineFingerprintPrefix,omitempty"`
+	OwnerAPIURL               string               `json:"ownerApiUrl,omitempty"`
+	LastOnlineSyncAt          string               `json:"lastOnlineSyncAt,omitempty"`
+	CRLSynced                 bool                 `json:"crlSynced"`
+	CRLRevokedCount           int                  `json:"crlRevokedCount"`
+	ClockWatermarkUnix        int64                `json:"clockWatermarkUnix"`
 	UnlockedSkills            []string             `json:"unlockedSkills"`
 	ActiveProvider            string               `json:"activeProvider"`
 	PortalURL                 string               `json:"portalUrl"`
@@ -326,12 +335,94 @@ type BillingStatusResponse struct {
 type LicenseVerificationResult struct {
 	Valid          bool     `json:"valid"`
 	Verdict        string   `json:"verdict"`
+	Tier           string   `json:"tier,omitempty"`
+	LicenseID      string   `json:"licenseId,omitempty"`
 	KeyID          string   `json:"keyId"`
 	PlanCode       string   `json:"planCode"`
 	Status         string   `json:"status"`
 	ExpiresAt      string   `json:"expiresAt"`
 	UnlockedSkills []string `json:"unlockedSkills"`
 	Detail         string   `json:"detail"`
+}
+
+// OnlineActivateRequest activates a workstation against the WALLPHP Owner API.
+type OnlineActivateRequest struct {
+	OwnerAPIURL string `json:"ownerApiUrl"`
+	LicenseKey  string `json:"licenseKey"`
+	DeviceLabel string `json:"deviceLabel,omitempty"`
+}
+
+// OnlineRefreshRequest refreshes the active workstation entitlement and signed CRL.
+type OnlineRefreshRequest struct {
+	OwnerAPIURL string `json:"ownerApiUrl,omitempty"`
+	LicenseKey  string `json:"licenseKey,omitempty"`
+}
+
+// OnlineDeactivateRequest deactivates the current workstation seat.
+type OnlineDeactivateRequest struct {
+	OwnerAPIURL string `json:"ownerApiUrl,omitempty"`
+	LicenseKey  string `json:"licenseKey,omitempty"`
+}
+
+// CRLSyncResult reports the outcome of fetching & verifying GET /v1/revocations.
+type CRLSyncResult struct {
+	Verified            bool   `json:"verified"`
+	KeyID               string `json:"keyId"`
+	RevokedKeysCount    int    `json:"revokedKeysCount"`
+	RevokedLicenseCount int    `json:"revokedLicenseCount"`
+	ValidUntil          string `json:"validUntil"`
+	ActiveLicenseValid  bool   `json:"activeLicenseValid"`
+	Detail              string `json:"detail"`
+}
+
+// RuntimeAppLicenseRequest mints a signed `.whalelic` customer PHP server license.
+type RuntimeAppLicenseRequest struct {
+	LicenseID                string   `json:"licenseId,omitempty"`
+	ProductID                string   `json:"productId"`
+	PlanCode                 string   `json:"planCode"`
+	CustomerIdentifier       string   `json:"customerIdentifier,omitempty"`
+	AllowedDomains           []string `json:"allowedDomains,omitempty"`
+	AllowedServerIPs         []string `json:"allowedServerIps,omitempty"`
+	Features                 []string `json:"features,omitempty"`
+	MachineFingerprintSHA256 string   `json:"machineFingerprintSha256,omitempty"`
+	MinPHPID                 uint32   `json:"minPhpId,omitempty"`
+	MaxPHPID                 uint32   `json:"maxPhpId,omitempty"`
+	ValidDays                int      `json:"validDays,omitempty"`
+	KeyID                    string   `json:"keyId,omitempty"`
+	SigningSeedHex           string   `json:"signingSeedHex,omitempty"`
+	OutputPath               string   `json:"outputPath,omitempty"`
+}
+
+// RuntimeAppLicenseResult returns a newly minted Ed25519 `.whalelic` license.
+type RuntimeAppLicenseResult struct {
+	LicenseID       string `json:"licenseId"`
+	ProductID       string `json:"productId"`
+	PlanCode        string `json:"planCode"`
+	KeyID           string `json:"keyId"`
+	PublicKeyHex    string `json:"publicKeyHex"`
+	ExpiresAt       string `json:"expiresAt"`
+	OutputPath      string `json:"outputPath,omitempty"`
+	SignedJSON      string `json:"signedJson"`
+	GeneratedNewKey bool   `json:"generatedNewKey"`
+}
+
+// SignCRLRequest signs a customer `revocations.sig.json` CRL.
+type SignCRLRequest struct {
+	KeyID             string   `json:"keyId"`
+	SigningSeedHex    string   `json:"signingSeedHex"`
+	RevokedKeyIDs     []string `json:"revokedKeyIds,omitempty"`
+	RevokedLicenseIDs []string `json:"revokedLicenseIds,omitempty"`
+	ValidDays         int      `json:"validDays,omitempty"`
+	OutputPath        string   `json:"outputPath,omitempty"`
+}
+
+// SignCRLResult returns a signed CRL JSON payload and optional saved file path.
+type SignCRLResult struct {
+	KeyID        string `json:"keyId"`
+	PublicKeyHex string `json:"publicKeyHex"`
+	ValidUntil   string `json:"validUntil"`
+	OutputPath   string `json:"outputPath,omitempty"`
+	SignedJSON   string `json:"signedJson"`
 }
 
 // PrivacyPolicySection mirrors frontend/src/lib/types.ts PrivacyPolicySection.
@@ -404,23 +495,27 @@ type ProtectionPlanResult struct {
 
 // ProtectionExecuteRequest mirrors frontend/src/lib/types.ts ProtectionExecuteRequest.
 type ProtectionExecuteRequest struct {
-	SourcePath         string `json:"sourcePath"`
-	OutputDir          string `json:"outputDir"`
-	ZipOutputPath      string `json:"zipOutputPath"`
-	InputMode          string `json:"inputMode"`
-	Engine             string `json:"engine"`
-	ProductID          string `json:"productId"`
-	ProtectRoutes      bool   `json:"protectRoutes"`
-	AttachAIDirectives bool   `json:"attachAiDirectives"`
-	RunLiveTest        bool   `json:"runLiveTest"`
-	LiveEntryRelPath   string `json:"liveEntryRelPath"`
-	RunHTTPTest        bool   `json:"runHttpTest"`
-	PHPBinaryPath      string `json:"phpBinaryPath"`
-	EncoderBinaryPath  string `json:"encoderBinaryPath"`
-	LicenseFilePath    string `json:"licenseFilePath"`
-	AllowedDomain      string `json:"allowedDomain,omitempty"`
-	ExpiresAtUnix      int64  `json:"expiresAtUnix,omitempty"`
-	StrictRuntime      *bool  `json:"strictRuntime,omitempty"`
+	SourcePath            string `json:"sourcePath"`
+	OutputDir             string `json:"outputDir"`
+	ZipOutputPath         string `json:"zipOutputPath"`
+	InputMode             string `json:"inputMode"`
+	Engine                string `json:"engine"`
+	ProductID             string `json:"productId"`
+	ProtectRoutes         bool   `json:"protectRoutes"`
+	AttachAIDirectives    bool   `json:"attachAiDirectives"`
+	RunLiveTest           bool   `json:"runLiveTest"`
+	LiveEntryRelPath      string `json:"liveEntryRelPath"`
+	RunHTTPTest           bool   `json:"runHttpTest"`
+	PHPBinaryPath         string `json:"phpBinaryPath"`
+	EncoderBinaryPath     string `json:"encoderBinaryPath"`
+	LicenseFilePath       string `json:"licenseFilePath"`
+	AllowedDomain         string `json:"allowedDomain,omitempty"`
+	ExpiresAtUnix         int64  `json:"expiresAtUnix,omitempty"`
+	StrictRuntime         *bool  `json:"strictRuntime,omitempty"`
+	StringVault           *bool  `json:"stringVault,omitempty"`
+	StripPrivateSymbols   bool   `json:"stripPrivateSymbols,omitempty"`
+	RequireRuntimeLicense bool   `json:"requireRuntimeLicense,omitempty"`
+	EvaluationDemo        bool   `json:"evaluationDemo,omitempty"`
 }
 
 // TamperTestResultDTO mirrors frontend/src/lib/types.ts TamperTestResultDTO.
@@ -693,18 +788,22 @@ type UploadedFileDTO struct {
 
 // AutoEncryptRequest configures 1-click automated multi-file PHP import and encryption.
 type AutoEncryptRequest struct {
-	BatchLabel         string            `json:"batchLabel,omitempty"`
-	UploadedFiles      []UploadedFileDTO `json:"uploadedFiles,omitempty"`
-	LocalPaths         []string          `json:"localPaths,omitempty"`
-	Engine             string            `json:"engine,omitempty"` // "auto" | "wallphp-native" | "sealed-envelope"
-	ProductID          string            `json:"productId,omitempty"`
-	AllowedDomain      string            `json:"allowedDomain,omitempty"`
-	ExpiresAtUnix      int64             `json:"expiresAtUnix,omitempty"`
-	StrictRuntime      *bool             `json:"strictRuntime,omitempty"`
-	AttachAIDirectives *bool             `json:"attachAiDirectives,omitempty"`
-	RunLiveTest        *bool             `json:"runLiveTest,omitempty"`
-	RunHTTPTest        *bool             `json:"runHttpTest,omitempty"`
-	LiveEntryRelPath   string            `json:"liveEntryRelPath,omitempty"`
+	BatchLabel            string            `json:"batchLabel,omitempty"`
+	UploadedFiles         []UploadedFileDTO `json:"uploadedFiles,omitempty"`
+	LocalPaths            []string          `json:"localPaths,omitempty"`
+	Engine                string            `json:"engine,omitempty"` // "auto" | "wallphp-native" | "sealed-envelope"
+	ProductID             string            `json:"productId,omitempty"`
+	AllowedDomain         string            `json:"allowedDomain,omitempty"`
+	ExpiresAtUnix         int64             `json:"expiresAtUnix,omitempty"`
+	StrictRuntime         *bool             `json:"strictRuntime,omitempty"`
+	AttachAIDirectives    *bool             `json:"attachAiDirectives,omitempty"`
+	RunLiveTest           *bool             `json:"runLiveTest,omitempty"`
+	RunHTTPTest           *bool             `json:"runHttpTest,omitempty"`
+	LiveEntryRelPath      string            `json:"liveEntryRelPath,omitempty"`
+	StringVault           *bool             `json:"stringVault,omitempty"`
+	StripPrivateSymbols   bool              `json:"stripPrivateSymbols,omitempty"`
+	RequireRuntimeLicense bool              `json:"requireRuntimeLicense,omitempty"`
+	EvaluationDemo        bool              `json:"evaluationDemo,omitempty"`
 }
 
 // AutoEncryptHistoryItem stores a secret-free summary of a completed automated encryption batch.

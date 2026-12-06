@@ -67,11 +67,11 @@ func TestLiveNativeServerDemoAndPipelineIntegration(t *testing.T) {
 	if demo.HTTPStatus != 200 || !demo.OPcacheCompatible {
 		t.Fatalf("HTTP=%d OPcache=%v", demo.HTTPStatus, demo.OPcacheCompatible)
 	}
-	if demo.SecurityChecksPassed != 7 || demo.SecurityChecksTotal != 7 {
-		t.Fatalf("expected 7/7 security checks passed, got %d/%d: %+v", demo.SecurityChecksPassed, demo.SecurityChecksTotal, demo.SecurityChecks)
+	if demo.SecurityChecksPassed != 12 || demo.SecurityChecksTotal != 12 {
+		t.Fatalf("expected 12/12 security checks passed, got %d/%d: %+v", demo.SecurityChecksPassed, demo.SecurityChecksTotal, demo.SecurityChecks)
 	}
 	if !strings.Contains(demo.ProtectedPreviewHeader, "/* WHALEPHP:B64:") {
-		t.Fatalf("expected WPHP03 armored preview header, got: %s", demo.ProtectedPreviewHeader)
+		t.Fatalf("expected WPHP04 armored preview header, got: %s", demo.ProtectedPreviewHeader)
 	}
 
 	// Also prove full protection.Pipeline integration with EngineWhalePHPNative + Ed25519 manifest + AN-001..AN-006
@@ -361,8 +361,11 @@ func TestLiveNativeBytecodeWPHP03AndABIMismatch(t *testing.T) {
 	if !st.Ready {
 		t.Skipf("native binaries not built in this runner (%s); skipping WPHP03 bytecode test", st.Notes)
 	}
-	if !st.BytecodeSupported || st.BytecodeFormat != "WPHPBC03" {
-		t.Fatalf("expected BytecodeSupported=true and BytecodeFormat=WPHPBC03, got %+v", st)
+	if !st.BytecodeSupported || st.BytecodeFormat != "WPHPBC04" {
+		t.Fatalf("expected BytecodeSupported=true and BytecodeFormat=WPHPBC04, got %+v", st)
+	}
+	if !st.BuilderReady || st.BuilderPath == "" || st.BuildProfile != "runtime-only" {
+		t.Fatalf("expected runtime-only loader + ready builder extension, got profile=%q builderReady=%v builderPath=%q", st.BuildProfile, st.BuilderReady, st.BuilderPath)
 	}
 
 	workDir := t.TempDir()
@@ -389,7 +392,7 @@ trait HelperTrait {
     }
 }
 
-#[BcMeta('wphp03')]
+#[BcMeta('wphp04')]
 final class BytecodeProbe {
     use HelperTrait;
     public function run(Mode $m): array {
@@ -405,25 +408,25 @@ echo json_encode((new BytecodeProbe())->run(Mode::Safe));
 		t.Fatal(err)
 	}
 
-	// 1. Verify raw WPHPBC03 binary bytecode contains ZERO PHP source syntax, ZERO docblocks, ZERO stripped local vars
+	// 1. Verify raw WPHPBC04 binary bytecode (String Vault) contains ZERO PHP source, ZERO docblocks, ZERO plaintext strings
 	bcFile := filepath.Join(workDir, "probe.bc")
-	if err := CompileFileToBytecode(ctx, st.PHPBinary, st.LoaderPath, srcFile, bcFile); err != nil {
+	if err := CompileFileToBytecode(ctx, st.PHPBinary, st.BuilderPath, srcFile, bcFile); err != nil {
 		t.Fatalf("CompileFileToBytecode failed: %v", err)
 	}
 	bcBytes, err := os.ReadFile(bcFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bcBytes) < 20 || string(bcBytes[:8]) != "WPHPBC03" {
-		t.Fatalf("expected WPHPBC03 magic, got len=%d prefix=%q", len(bcBytes), string(bcBytes[:min(8, len(bcBytes))]))
+	if len(bcBytes) < 36 || string(bcBytes[:8]) != "WPHPBC04" {
+		t.Fatalf("expected WPHPBC04 magic, got len=%d prefix=%q", len(bcBytes), string(bcBytes[:min(8, len(bcBytes))]))
 	}
-	for _, forbidden := range []string{"<?php", "TOP_SECRET_INTERNAL_DOCBLOCK", "final class BytecodeProbe", "match ($m)", "secretMultiplierLocal"} {
+	for _, forbidden := range []string{"<?php", "TOP_SECRET_INTERNAL_DOCBLOCK", "final class BytecodeProbe", "match ($m)", "secretMultiplierLocal", "wphp04"} {
 		if strings.Contains(string(bcBytes), forbidden) {
-			t.Fatalf("WPHPBC03 bytecode unexpectedly contained raw source/local symbol %q", forbidden)
+			t.Fatalf("WPHPBC04 bytecode unexpectedly contained raw source/plaintext string %q", forbidden)
 		}
 	}
 
-	// 2. Generate keys and test BOTH WPHP03 armored bytecode AND WPHP01 explicit backward-compat mode
+	// 2. Generate keys and test BOTH WPHP04 armored bytecode AND WPHP01 explicit backward-compat mode
 	kgOut, kgErr, kgCode, err := runBounded(ctx, 10*time.Second, "", cleanEnv(nil), st.EncoderPath, "keygen", "--key-id", "bc-abi-k1")
 	if err != nil || kgCode != 0 {
 		t.Fatalf("keygen failed: %s %v", kgErr, err)
@@ -437,7 +440,7 @@ echo json_encode((new BytecodeProbe())->run(Mode::Safe));
 		"WHALEPHP_PUBLIC_KEY": keys.PublicKeyHex,
 	})
 
-	adapter := &Adapter{WorkspaceRoot: root, EncoderPath: st.EncoderPath, PHPBinary: st.PHPBinary, LoaderPath: st.LoaderPath}
+	adapter := &Adapter{WorkspaceRoot: root, EncoderPath: st.EncoderPath, PHPBinary: st.PHPBinary, LoaderPath: st.LoaderPath, BuilderPath: st.BuilderPath}
 	if _, err := adapter.Encode(ctx, protection.VendorEncodeRequest{
 		Engine:       protection.EngineWhalePHPNative,
 		WorkInputDir: srcDir,

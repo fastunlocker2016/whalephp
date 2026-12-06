@@ -73,12 +73,22 @@ func TestBuildRuntimeExplicitPrivateKeyAndNoSecretLogging(t *testing.T) {
 		t.Fatalf("expected fail-closed error when WALLPHP_KEY_PEPPER is missing in non-dev mode")
 	}
 
-	// Full production-style env succeeds.
+	// Missing WALLPHP_MYSQL_DSN in non-dev mode must fail closed.
+	if _, err := buildRuntimeFromEnv(mapEnv(map[string]string{
+		"WALLPHP_ED25519_PRIVATE_KEY_B64": privB64,
+		"WALLPHP_KEY_PEPPER":              "prod_pepper_secret",
+		"WALLPHP_DEVICE_SALT":             "prod_device_salt",
+	}), logger); err == nil {
+		t.Fatalf("expected fail-closed error when WALLPHP_MYSQL_DSN is missing without WALLPHP_DEV_MEMORY_STORE=true")
+	}
+
+	// Full production-style env with explicit dev memory store opt-in succeeds.
 	rt, err := buildRuntimeFromEnv(mapEnv(map[string]string{
 		"WALLPHP_ED25519_PRIVATE_KEY_B64": privB64,
 		"WALLPHP_KEY_ID":                  "prod_key_2026",
 		"WALLPHP_KEY_PEPPER":              "prod_pepper_secret",
 		"WALLPHP_DEVICE_SALT":             "prod_device_salt",
+		"WALLPHP_DEV_MEMORY_STORE":        "true",
 		"WALLPHP_ADMIN_TOKEN":             "prod_admin_token",
 		"WALLPHP_PADDLE_WEBHOOK_SECRET":   "prod_paddle_secret",
 		"WALLPHP_POLAR_WEBHOOK_SECRET":    "prod_polar_secret",

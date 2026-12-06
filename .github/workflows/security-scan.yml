@@ -96,7 +96,8 @@ jobs:
           grep -Fq "#define PHP_WALLPHP_LOADER_VERSION \"$VER\"" native/wallphp-zend-ext/php_wallphp_loader.h
           grep -Fq "!define APP_VERSION \"$VER\"" packaging/windows/wallphp-installer.nsi
           grep -Fq "\"version\": \"$VER\"" frontend/package.json
-          echo "OK: All native, Go, UI, and installer version stamps match VERSION=$VER."
+          grep -Fq "\"productVersion\": \"$VER\"" wails.json
+          echo "OK: All native, Go, UI, Wails, and installer version stamps match VERSION=$VER."
 
       - name: Verify AN-001..AN-007 anti-nulling, secret-leak & REG-01..REG-12 auditor via wallphp-cli
         run: |

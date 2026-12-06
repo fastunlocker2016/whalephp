@@ -343,15 +343,93 @@ echo json_encode(['ok' => $g->check(6), 'result' => $m->multiply(6, (int) $cfg['
 	return srcDir, hashes
 }
 
+func importTestProLicenseForCLI(t *testing.T, dataDir string) {
+	t.Helper()
+	signer, pub, err := licensing.GenerateEphemeralSigner("k-cli-pro")
+	if err != nil {
+		t.Fatalf("GenerateEphemeralSigner: %v", err)
+	}
+	now := time.Now().UTC()
+	signed, err := signer.Sign(licensing.Entitlement{
+		LicenseID:      "LIC-CLI-PRO-001",
+		ProductCode:    "wallphp-desktop",
+		PlanCode:       "pro_yearly",
+		CustomerHash:   licensing.HashCustomer("cli-pro@whalephp.example", licensing.DefaultDeviceSalt),
+		DeviceIDHash:   licensing.CurrentDeviceIDHash(licensing.DefaultDeviceSalt),
+		Skills:         []string{"*"},
+		MaxActivations: 3,
+		IssuedAt:       now.Add(-time.Minute),
+		ExpiresAt:      now.Add(365 * 24 * time.Hour),
+		Status:         licensing.StatusActive,
+	})
+	if err != nil {
+		t.Fatalf("sign test pro license: %v", err)
+	}
+	licPath := filepath.Join(t.TempDir(), "pro.walllic")
+	raw, _ := json.Marshal(signed)
+	if err := os.WriteFile(licPath, raw, 0o600); err != nil {
+		t.Fatalf("write test .walllic: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"license", "import",
+		"--file", licPath,
+		"--key-id", "k-cli-pro",
+		"--pubkey-b64", base64.StdEncoding.EncodeToString(pub),
+		"--data-dir", dataDir,
+		"--json",
+	}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("license import failed: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestCLIProtectSubcommand(t *testing.T) {
 	srcDir, origHashes := createCLIProtectFixture(t)
 	workParent := t.TempDir()
+	dataDir := t.TempDir()
 	outDir := filepath.Join(workParent, "protected")
 	zipOut := filepath.Join(workParent, "protected.zip")
 	hasPHP := cliHostHasPHPWithCrypto(t)
 
+	// 0a. Unlicensed production protect MUST fail closed under Limited Evaluation Mode.
+	{
+		var stdout, stderr bytes.Buffer
+		code := run([]string{
+			"protect",
+			"--data-dir", dataDir,
+			"--src", srcDir,
+			"--out", filepath.Join(workParent, "blocked-unlicensed"),
+			"--engine", "sealed-envelope",
+		}, &stdout, &stderr)
+		if code == exitOK || !strings.Contains(stderr.String(), "Limited Evaluation Mode") {
+			t.Fatalf("expected unlicensed protect to fail closed with Limited Evaluation Mode, got code=%d stderr=%s", code, stderr.String())
+		}
+	}
+
+	// 0b. Watermarked --eval-demo succeeds without a license.
+	{
+		var stdout, stderr bytes.Buffer
+		code := run([]string{
+			"protect",
+			"--data-dir", dataDir,
+			"--src", srcDir,
+			"--out", filepath.Join(workParent, "eval-demo-out"),
+			"--engine", "sealed-envelope",
+			"--eval-demo",
+			"--json",
+		}, &stdout, &stderr)
+		if code != exitOK {
+			t.Fatalf("expected --eval-demo protect to succeed, got code=%d stderr=%s", code, stderr.String())
+		}
+	}
+
+	// 1. Activate genuine Ed25519 Pro workstation license in dataDir.
+	importTestProLicenseForCLI(t, dataDir)
+
 	args := []string{
 		"protect",
+		"--data-dir", dataDir,
 		"--src", srcDir,
 		"--out", outDir,
 		"--zip-out", zipOut,
@@ -411,7 +489,7 @@ func TestCLIProtectSubcommand(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	textOutDir := filepath.Join(workParent, "protected-text")
-	if code := run([]string{"protect", "--src", srcDir, "--out", textOutDir, "--engine", "sealed-envelope"}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"protect", "--data-dir", dataDir, "--src", srcDir, "--out", textOutDir, "--engine", "sealed-envelope"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("protect text mode failed: code=%d stderr=%s", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "WALLPHP Protection Build Complete") {
@@ -421,17 +499,17 @@ func TestCLIProtectSubcommand(t *testing.T) {
 	// Negative tests: missing args, overlapping output dir, traversal
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"protect", "--src", srcDir}, &stdout, &stderr); code == 0 {
+	if code := run([]string{"protect", "--data-dir", dataDir, "--src", srcDir}, &stdout, &stderr); code == 0 {
 		t.Fatalf("expected non-zero exit when --out is missing")
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"protect", "--src", srcDir, "--out", filepath.Join(srcDir, "sub")}, &stdout, &stderr); code == 0 {
+	if code := run([]string{"protect", "--data-dir", dataDir, "--src", srcDir, "--out", filepath.Join(srcDir, "sub")}, &stdout, &stderr); code == 0 {
 		t.Fatalf("expected non-zero exit when --out overlaps --src")
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"protect", "--src", filepath.Join(srcDir, "..", "escape"), "--out", filepath.Join(workParent, "x")}, &stdout, &stderr); code == 0 {
+	if code := run([]string{"protect", "--data-dir", dataDir, "--src", filepath.Join(srcDir, "..", "escape"), "--out", filepath.Join(workParent, "x")}, &stdout, &stderr); code == 0 {
 		t.Fatalf("expected non-zero exit on traversal --src")
 	}
 }
@@ -505,10 +583,19 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		t.Fatalf("write app.js: %v", err)
 	}
 
-	cfg := config.DefaultDesktopConfig(dataDir)
-	desktop, err := app.NewDesktopApp(cfg, repoRootForCLITest(t))
+	rpcSigner, rpcPub, err := licensing.GenerateEphemeralSigner("k-rpc-pro")
 	if err != nil {
-		t.Fatalf("NewDesktopApp: %v", err)
+		t.Fatalf("GenerateEphemeralSigner: %v", err)
+	}
+	rpcRing := licensing.NewKeyRing()
+	if err := rpcRing.AddPublicKey("k-rpc-pro", rpcPub, licensing.KeyStatusActive); err != nil {
+		t.Fatalf("AddPublicKey: %v", err)
+	}
+
+	cfg := config.DefaultDesktopConfig(dataDir)
+	desktop, err := app.NewDesktopAppWithOptions(cfg, repoRootForCLITest(t), app.WithKeyRing(rpcRing))
+	if err != nil {
+		t.Fatalf("NewDesktopAppWithOptions: %v", err)
 	}
 	desktop.Startup(context.Background())
 	defer desktop.Shutdown(context.Background())
@@ -553,7 +640,7 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		t.Fatalf("GET /api/health status=%d body=%s", healthResp.StatusCode, string(healthBody))
 	}
 	var healthJSON map[string]any
-	if err := json.Unmarshal(healthBody, &healthJSON); err != nil || healthJSON["ok"] != true || healthJSON["mode"] != "live-rpc" || healthJSON["methods"] != float64(41) {
+	if err := json.Unmarshal(healthBody, &healthJSON); err != nil || healthJSON["ok"] != true || healthJSON["mode"] != "live-rpc" || healthJSON["methods"] != float64(48) {
 		t.Fatalf("unexpected /api/health payload: %s", string(healthBody))
 	}
 
@@ -579,8 +666,8 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 
-	// 5. Exercise ALL 26 DesktopApp RPC methods and track 200 OK responses!
-	okMethods := make(map[string]bool, 26)
+	// 5. Exercise DesktopApp RPC methods and track 200 OK responses!
+	okMethods := make(map[string]bool, 32)
 	callOK := func(t *testing.T, method, body string) []byte {
 		t.Helper()
 		resp, raw := callRPC(t, method, body)
@@ -680,7 +767,7 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		}
 	}
 
-	// Phase 3 RPC methods: PlanProtection -> ExecuteProtection -> RunLivePHPValidation -> RunLiveProtectionDemo
+	// Phase 3 RPC methods: PlanProtection -> ExecuteProtection (blocked unlicensed, then unlocked via VerifyLicensePayload) -> RunLivePHPValidation -> RunLiveProtectionDemo
 	planPayload, _ := json.Marshal(app.ProtectionPlanRequest{
 		SourcePath: srcDir,
 		InputMode:  "directory",
@@ -702,6 +789,34 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		AttachAIDirectives: true,
 		RunLiveTest:        false,
 	})
+	if resp, blockedBody := callRPC(t, "ExecuteProtection", string(execPayload)); resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(blockedBody), "Limited Evaluation Mode") {
+		t.Fatalf("expected unlicensed ExecuteProtection RPC to fail closed with 400, got %d body=%s", resp.StatusCode, string(blockedBody))
+	}
+
+	// Unlock Pro workstation license via real Ed25519 VerifyLicensePayload RPC!
+	now := time.Now().UTC()
+	signedPro, err := rpcSigner.Sign(licensing.Entitlement{
+		LicenseID:      "LIC-RPC-PRO-001",
+		ProductCode:    "wallphp-desktop",
+		PlanCode:       "pro_yearly",
+		CustomerHash:   licensing.HashCustomer("rpc@whalephp.example", licensing.DefaultDeviceSalt),
+		DeviceIDHash:   desktop.DeviceIDHash(),
+		Skills:         []string{"*"},
+		MaxActivations: 3,
+		IssuedAt:       now.Add(-time.Minute),
+		ExpiresAt:      now.Add(365 * 24 * time.Hour),
+		Status:         licensing.StatusActive,
+	})
+	if err != nil {
+		t.Fatalf("sign rpc pro entitlement: %v", err)
+	}
+	signedProBytes, _ := json.Marshal(signedPro)
+	unlockPayload, _ := json.Marshal(map[string]string{"payloadJson": string(signedProBytes)})
+	raw = callOK(t, "VerifyLicensePayload", string(unlockPayload))
+	if !strings.Contains(string(raw), `"valid":true`) {
+		t.Fatalf("VerifyLicensePayload(pro) RPC failed: %s", string(raw))
+	}
+
 	raw = callOK(t, "ExecuteProtection", string(execPayload))
 	if !strings.Contains(string(raw), `"manifestVerified":true`) {
 		t.Fatalf("ExecuteProtection RPC unexpected body=%s", string(raw))
@@ -1039,6 +1154,25 @@ func TestCLIDemoLiveLaravelSubcommand(t *testing.T) {
 func TestCLIGenerateMultiLangSubcommand(t *testing.T) {
 	workDir := t.TempDir()
 	dataDir := t.TempDir()
+
+	// 0. Unlicensed multi-language codegen MUST fail closed under Limited Evaluation Mode.
+	{
+		var stdout, stderr bytes.Buffer
+		code := run([]string{
+			"generate",
+			"--lang", "php",
+			"--name", "Acme Blocked",
+			"--entity", "LicenseOrder",
+			"--out", filepath.Join(workDir, "blocked-php"),
+			"--data-dir", dataDir,
+		}, &stdout, &stderr)
+		if code == exitOK || !strings.Contains(stderr.String(), "Limited Evaluation Mode") {
+			t.Fatalf("expected unlicensed generate to fail closed, got exit=%d stderr=%s", code, stderr.String())
+		}
+	}
+
+	// Activate genuine Ed25519 Pro workstation license in dataDir.
+	importTestProLicenseForCLI(t, dataDir)
 
 	// 1. Generate Pure Modern PHP with native gates verified (--json)
 	phpOut := filepath.Join(workDir, "php-app")

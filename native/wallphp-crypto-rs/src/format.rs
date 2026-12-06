@@ -6,6 +6,7 @@ use crate::openssl_ffi::{
 pub const FRAME_MAGIC: [u8; 6] = *b"WPHP01";
 pub const BYTECODE_MAGIC: [u8; 8] = *b"WPHPBC02";
 pub const BYTECODE_MAGIC_V3: [u8; 8] = *b"WPHPBC03";
+pub const BYTECODE_MAGIC_V4: [u8; 8] = *b"WPHPBC04";
 pub const FRAME_VERSION: u16 = 1;
 pub const MAX_CIPHERTEXT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_FILE_BYTES: usize = MAX_CIPHERTEXT_BYTES + 6 * 1024 * 1024; // accommodates base64 armor expansion
@@ -18,6 +19,9 @@ pub const FLAG_BYTECODE_PAYLOAD: u32 = 1 << 4;
 pub const FLAG_OPAQUE_PATH_HASH: u32 = 1 << 5;
 pub const FLAG_SEMANTIC_STRIPPED: u32 = 1 << 6;
 pub const FLAG_ARMORED_B64: u32 = 1 << 7;
+pub const FLAG_STRING_VAULT: u32 = 1 << 8;
+pub const FLAG_PRIVATE_SYMBOLS_STRIPPED: u32 = 1 << 9;
+pub const FLAG_LICENSE_REQUIRED: u32 = 1 << 10;
 
 pub const ARMOR_BEGIN: &[u8] = b"/* WHALEPHP:B64:";
 pub const ARMOR_END: &[u8] = b"WHALEPHP:END */";
@@ -25,8 +29,8 @@ pub const ARMOR_END: &[u8] = b"WHALEPHP:END */";
 /// Friendly PHP loader guard emitted before binary WPHP01/WPHP02 payloads (legacy compatibility).
 pub const PHP_GUARD_STUB: &[u8] = b"<?php if(!extension_loaded('whalephp')&&!extension_loaded('wallphp_loader')){if(PHP_SAPI==='cli'){fwrite(STDERR,\"This application requires the WhalePHP loader extension.\\n\");}else{http_response_code(500);echo \"This application requires the WhalePHP loader extension.\\n\";}exit(1);}__halt_compiler();\n";
 
-/// Clean commercial WhalePHP loader guard emitted before armored `/* WHALEPHP:B64:... WHALEPHP:END */` WPHP03 payloads.
-pub const PHP_WHALEPHP_GUARD_STUB: &[u8] = b"<?php\n// WhalePHP Protected File - WPHP03 Native Binary Bytecode\n// Requires the WhalePHP Zend Engine Loader Extension (whalephp)\nif (!extension_loaded('whalephp')) {\n    if (PHP_SAPI === 'cli') {\n        fwrite(STDERR, \"This application requires the WhalePHP loader extension.\\n\");\n    } else {\n        http_response_code(500);\n        echo \"This application requires the WhalePHP loader extension.\\n\";\n    }\n    exit(1);\n}\n";
+/// Clean commercial WhalePHP loader guard emitted before armored `/* WHALEPHP:B64:... WHALEPHP:END */` WPHP04/WPHP03 payloads.
+pub const PHP_WHALEPHP_GUARD_STUB: &[u8] = b"<?php\n// WhalePHP Protected File - Native Binary Bytecode\n// Requires the WhalePHP Zend Engine Loader Extension (whalephp)\nif (!extension_loaded('whalephp')) {\n    if (PHP_SAPI === 'cli') {\n        fwrite(STDERR, \"This application requires the WhalePHP loader extension.\\n\");\n    } else {\n        http_response_code(500);\n        echo \"This application requires the WhalePHP loader extension.\\n\";\n    }\n    exit(1);\n}\n";
 
 #[derive(Debug, Clone)]
 pub struct SealOptions {
@@ -45,6 +49,9 @@ pub struct SealOptions {
     pub opaque_path_hash: bool,
     pub semantic_stripped: bool,
     pub armored_b64: bool,
+    pub string_vault: bool,
+    pub private_symbols_stripped: bool,
+    pub license_required: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -517,7 +524,7 @@ pub fn strip_php_comments(src: &[u8]) -> Vec<u8> {
     out
 }
 
-fn json_escape_str(s: &str) -> String {
+pub(crate) fn json_escape_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 4);
     for ch in s.chars() {
         match ch {
@@ -611,7 +618,13 @@ pub fn base64_decode(input: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn format_armored_jose_and_claims(meta: &FrameMetadata) -> (String, String) {
-    let bc_tag = if (meta.flags & FLAG_SEMANTIC_STRIPPED) != 0 {
+    let is_v4 = (meta.flags
+        & (FLAG_STRING_VAULT | FLAG_PRIVATE_SYMBOLS_STRIPPED | FLAG_LICENSE_REQUIRED))
+        != 0;
+    let fmt_tag = if is_v4 { "WPHP04" } else { "WPHP03" };
+    let bc_tag = if is_v4 && (meta.flags & FLAG_BYTECODE_PAYLOAD) != 0 {
+        "WPHPBC04"
+    } else if (meta.flags & FLAG_SEMANTIC_STRIPPED) != 0 {
         "WPHPBC03"
     } else if (meta.flags & FLAG_BYTECODE_PAYLOAD) != 0 {
         "WPHPBC02"
@@ -619,8 +632,8 @@ fn format_armored_jose_and_claims(meta: &FrameMetadata) -> (String, String) {
         "source"
     };
     let jose = format!(
-        "{{\"alg\":\"Ed25519\",\"enc\":\"A256GCM\",\"kdf\":\"HKDF-SHA256\",\"fmt\":\"WPHP03\",\"bc\":\"{}\"}}",
-        bc_tag
+        "{{\"alg\":\"Ed25519\",\"enc\":\"A256GCM\",\"kdf\":\"HKDF-SHA256\",\"fmt\":\"{}\",\"bc\":\"{}\"}}",
+        fmt_tag, bc_tag
     );
     let claims = format!(
         "{{\"kid\":\"{}\",\"prod\":\"{}\",\"path\":\"{}\",\"domain\":\"{}\",\"exp\":{},\"flags\":{}}}",
@@ -663,8 +676,8 @@ fn wrap_armored_php_file(frame: &[u8], meta: &FrameMetadata, include_guard: bool
     out
 }
 
-/// Seal PHP source or binary `WPHPBC02`/`WPHPBC03` bytecode into a signed, authenticated
-/// WhalePHP (`WPHP03` armored / `WPHP02` / `WPHP01`) file.
+/// Seal PHP source or binary `WPHPBC02`/`WPHPBC03`/`WPHPBC04` bytecode into a signed, authenticated
+/// WhalePHP (`WPHP04` / `WPHP03` armored / `WPHP02` / `WPHP01`) file.
 pub fn seal_php_source(
     plaintext: &[u8],
     master_key: &[u8; 32],
@@ -695,7 +708,7 @@ pub fn seal_php_source(
         rel_path_norm
     };
     let key_id = if opts.key_id.trim().is_empty() {
-        "whalephp-v1"
+        "whalephp-v2"
     } else {
         opts.key_id.trim()
     };
@@ -715,12 +728,31 @@ pub fn seal_php_source(
         let is_v2 = plaintext.len() >= 20 && plaintext[..BYTECODE_MAGIC.len()] == BYTECODE_MAGIC;
         let is_v3 =
             plaintext.len() >= 20 && plaintext[..BYTECODE_MAGIC_V3.len()] == BYTECODE_MAGIC_V3;
-        if !is_v2 && !is_v3 {
-            return Err("invalid WPHPBC02/WPHPBC03 bytecode payload header".to_string());
+        let is_v4 =
+            plaintext.len() >= 36 && plaintext[..BYTECODE_MAGIC_V4.len()] == BYTECODE_MAGIC_V4;
+        if !is_v2 && !is_v3 && !is_v4 {
+            return Err("invalid WPHPBC02/WPHPBC03/WPHPBC04 bytecode payload header".to_string());
         }
         flags |= FLAG_BYTECODE_PAYLOAD;
-        if is_v3 || opts.semantic_stripped {
+        if is_v3 || is_v4 || opts.semantic_stripped {
             flags |= FLAG_SEMANTIC_STRIPPED;
+        }
+        if is_v4 {
+            let bc_flags =
+                u32::from_le_bytes([plaintext[16], plaintext[17], plaintext[18], plaintext[19]]);
+            if (bc_flags & 2) != 0 || opts.string_vault {
+                flags |= FLAG_STRING_VAULT;
+            }
+            if (bc_flags & 4) != 0 || opts.private_symbols_stripped {
+                flags |= FLAG_PRIVATE_SYMBOLS_STRIPPED;
+            }
+        } else {
+            if opts.string_vault {
+                flags |= FLAG_STRING_VAULT;
+            }
+            if opts.private_symbols_stripped {
+                flags |= FLAG_PRIVATE_SYMBOLS_STRIPPED;
+            }
         }
     } else if opts.strip_comments {
         flags |= FLAG_COMMENTS_STRIPPED;
@@ -730,6 +762,9 @@ pub fn seal_php_source(
     }
     if opts.armored_b64 {
         flags |= FLAG_ARMORED_B64;
+    }
+    if opts.license_required {
+        flags |= FLAG_LICENSE_REQUIRED;
     }
 
     let mut stripped_buf: Option<Vec<u8>> = if !opts.payload_is_bytecode && opts.strip_comments {
@@ -949,6 +984,13 @@ pub fn inspect_frame(
 pub fn peek_frame_key_id(file_bytes: &[u8]) -> Result<String, String> {
     let parsed = parse_frame(file_bytes)?;
     Ok(parsed.meta.key_id)
+}
+
+/// Extract unverified frame metadata (`key_id`, `product_id`, `flags`) before decryption
+/// for CKL lookup, keyring selection, and `.whalelic` enforcement.
+pub fn peek_frame_metadata(file_bytes: &[u8]) -> Result<FrameMetadata, String> {
+    let parsed = parse_frame(file_bytes)?;
+    Ok(parsed.meta)
 }
 
 fn normalize_host(raw: &str) -> String {

@@ -27,9 +27,13 @@ const (
 	FormatName = "WPHP01"
 	// FormatBytecodeName identifies WhalePHP's binary Zend AST-bytecode container (WPHPBC02).
 	FormatBytecodeName = "WPHP02"
-	// FormatArmoredName identifies WhalePHP v1.0.0's default ASCII-armored container
+	// FormatArmoredName identifies WhalePHP v1.0.0's ASCII-armored container
 	// (/* WHALEPHP:B64:... WHALEPHP:END */) sealing semantic-stripped WPHPBC03 binary AST-bytecode.
 	FormatArmoredName = "WPHP03"
+	// FormatV4Name identifies WhalePHP v2.0.0's hardened ASCII-armored container sealing
+	// WPHPBC04 bytecode (HKDF/SHA-256-CTR string-literal vault + optional private-symbol stripping
+	// + signed .whalelic runtime licensing + signed CRL + HMAC anti-rollback watermark).
+	FormatV4Name = "WPHP04"
 	// MaxSubprocessOutputBytes bounds captured stdout/stderr from native encoder/PHP subprocesses.
 	MaxSubprocessOutputBytes = 256 * 1024
 )
@@ -43,34 +47,41 @@ var (
 
 // Status describes the local readiness and PHP ABI metadata of WhalePHP's first-party native engine.
 type Status struct {
-	Ready                bool     `json:"ready"`
-	EncoderReady         bool     `json:"encoderReady"`
-	EncoderPath          string   `json:"encoderPath"`
-	EncoderVersion       string   `json:"encoderVersion"`
-	LoaderReady          bool     `json:"loaderReady"`
-	LoaderPath           string   `json:"loaderPath"`
-	LoaderVersion        string   `json:"loaderVersion"`
-	CoreVersion          string   `json:"coreVersion"`
-	Format               string   `json:"format"`
-	BytecodeSupported    bool     `json:"bytecodeSupported"`
-	BytecodeFormat       string   `json:"bytecodeFormat"`
-	PHPBinary            string   `json:"phpBinary"`
-	PHPVersion           string   `json:"phpVersion"`
-	PHPVersionID         int      `json:"phpVersionId"`
-	ZendModuleAPINo      int      `json:"zendModuleApiNo"`
-	ThreadSafety         string   `json:"threadSafety"`
-	SAPI                 string   `json:"sapi"`
-	StrictRuntimeDefault bool     `json:"strictRuntimeDefault"`
-	UsesUserlandEval     bool     `json:"usesUserlandEval"`
-	VerifiedPHPVersions  []string `json:"verifiedPhpVersions"`
-	PlannedPHPVersions   []string `json:"plannedPhpVersions"`
-	Notes                string   `json:"notes"`
-	HonestyNotice        string   `json:"honestyNotice"`
+	Ready                     bool     `json:"ready"`
+	EncoderReady              bool     `json:"encoderReady"`
+	EncoderPath               string   `json:"encoderPath"`
+	EncoderVersion            string   `json:"encoderVersion"`
+	LoaderReady               bool     `json:"loaderReady"`
+	LoaderPath                string   `json:"loaderPath"`
+	LoaderVersion             string   `json:"loaderVersion"`
+	BuildProfile              string   `json:"buildProfile"`
+	BuilderReady              bool     `json:"builderReady"`
+	BuilderPath               string   `json:"builderPath"`
+	CoreVersion               string   `json:"coreVersion"`
+	Format                    string   `json:"format"`
+	BytecodeSupported         bool     `json:"bytecodeSupported"`
+	BytecodeFormat            string   `json:"bytecodeFormat"`
+	StringVaultSupported      bool     `json:"stringVaultSupported"`
+	RuntimeLicensingSupported bool     `json:"runtimeLicensingSupported"`
+	SignedCRLSupported        bool     `json:"signedCrlSupported"`
+	PHPBinary                 string   `json:"phpBinary"`
+	PHPVersion                string   `json:"phpVersion"`
+	PHPVersionID              int      `json:"phpVersionId"`
+	ZendModuleAPINo           int      `json:"zendModuleApiNo"`
+	ThreadSafety              string   `json:"threadSafety"`
+	SAPI                      string   `json:"sapi"`
+	StrictRuntimeDefault      bool     `json:"strictRuntimeDefault"`
+	UsesUserlandEval          bool     `json:"usesUserlandEval"`
+	VerifiedPHPVersions       []string `json:"verifiedPhpVersions"`
+	PlannedPHPVersions        []string `json:"plannedPhpVersions"`
+	Notes                     string   `json:"notes"`
+	HonestyNotice             string   `json:"honestyNotice"`
 }
 
 type loaderInfoJSON struct {
 	Engine                     string `json:"engine"`
 	Extension                  string `json:"extension"`
+	BuildProfile               string `json:"build_profile"`
 	Format                     string `json:"format"`
 	Version                    string `json:"version"`
 	Core                       string `json:"core"`
@@ -81,6 +92,9 @@ type loaderInfoJSON struct {
 	StrictRuntime              bool   `json:"strict_runtime"`
 	BytecodeSupported          bool   `json:"bytecode_supported"`
 	SemanticStrippingSupported bool   `json:"semantic_stripping_supported"`
+	StringVaultSupported       bool   `json:"string_vault_supported"`
+	RuntimeLicensingSupported  bool   `json:"runtime_licensing_supported"`
+	SignedCRLSupported         bool   `json:"signed_crl_supported"`
 	RevocationSupported        bool   `json:"revocation_supported"`
 	BytecodeFormat             string `json:"bytecode_format"`
 	ProtectedFilesLoaded       int    `json:"protected_files_loaded"`
@@ -95,10 +109,10 @@ type keygenJSON struct {
 	PublicKeyHex   string `json:"publicKeyHex"`
 }
 
-// Discover probes local workspace/executable paths for wallphp-encoder and the active PHP ABI's whalephp extension.
+// Discover probes local workspace/executable paths for wallphp-encoder and the active PHP ABI's whalephp extensions.
 func Discover(ctx context.Context, workspaceRoot, phpBinary string) Status {
 	st := Status{
-		Format:               FormatArmoredName + "/" + FormatBytecodeName + "/" + FormatName + " (Armored WPHPBC03 Anti-AI Bytecode + AES-256-GCM + Ed25519 + HKDF-SHA256)",
+		Format:               FormatV4Name + "/" + FormatArmoredName + "/" + FormatBytecodeName + "/" + FormatName + " (WPHPBC04 String Vault + .whalelic + Signed CRL + AES-256-GCM + Ed25519)",
 		PHPBinary:            resolvePHPBinary(phpBinary),
 		UsesUserlandEval:     false,
 		StrictRuntimeDefault: true,
@@ -122,6 +136,7 @@ func Discover(ctx context.Context, workspaceRoot, phpBinary string) Status {
 			if info, err := probeLoaderInfo(ctx, st.PHPBinary, loaderPath); err == nil {
 				st.LoaderReady = true
 				st.LoaderVersion = info.Version
+				st.BuildProfile = info.BuildProfile
 				st.CoreVersion = info.Core
 				st.PHPVersion = info.PHPVersion
 				st.PHPVersionID = info.PHPVersionID
@@ -131,15 +146,30 @@ func Discover(ctx context.Context, workspaceRoot, phpBinary string) Status {
 				st.UsesUserlandEval = info.UsesUserlandEval
 				st.BytecodeSupported = info.BytecodeSupported
 				st.BytecodeFormat = info.BytecodeFormat
+				st.StringVaultSupported = info.StringVaultSupported
+				st.RuntimeLicensingSupported = info.RuntimeLicensingSupported
+				st.SignedCRLSupported = info.SignedCRLSupported
 				st.ThreadSafety = "NTS"
 			}
 		}
+	}
+	if builderPath := findBuilderBinary(workspaceRoot, phpMinor); builderPath != "" {
+		st.BuilderPath = builderPath
+		if st.PHPBinary != "" {
+			if info, err := probeLoaderInfo(ctx, st.PHPBinary, builderPath); err == nil && info.BytecodeSupported {
+				st.BuilderReady = true
+			}
+		}
+	}
+	if !st.BuilderReady && st.LoaderReady && st.BuildProfile != "runtime-only" {
+		st.BuilderPath = st.LoaderPath
+		st.BuilderReady = st.BytecodeSupported
 	}
 
 	st.Ready = st.EncoderReady && st.LoaderReady
 	switch {
 	case st.Ready && st.BytecodeSupported:
-		st.Notes = fmt.Sprintf("100%% first-party WhalePHP Native Bytecode Engine ready (WPHP03/%s · ext: whalephp · PHP %s · Zend API %d · zero source/local-vars/filenames · CKL revocation · zero eval).", st.BytecodeFormat, st.PHPVersion, st.ZendModuleAPINo)
+		st.Notes = fmt.Sprintf("100%% first-party WhalePHP v%s Native Engine ready (WPHP04/%s · profile: %s · PHP %s · Zend API %d · 1 exported symbol · String Vault + .whalelic + Signed CRL · zero eval).", st.LoaderVersion, st.BytecodeFormat, st.BuildProfile, st.PHPVersion, st.ZendModuleAPINo)
 	case st.Ready:
 		st.Notes = fmt.Sprintf("100%% first-party WhalePHP Native Engine ready (ext: whalephp · PHP %s · Zend API %d · zero userland eval).", st.PHPVersion, st.ZendModuleAPINo)
 	case st.EncoderReady && !st.LoaderReady:
@@ -205,20 +235,7 @@ func findEncoderBinary(workspaceRoot string) string {
 	return ""
 }
 
-func findLoaderBinary(workspaceRoot, phpMinor string) string {
-	var names []string
-	if runtime.GOOS == "windows" {
-		if phpMinor != "" {
-			names = append(names, fmt.Sprintf("php_whalephp_%s.dll", phpMinor), fmt.Sprintf("php_wallphp_%s.dll", phpMinor))
-		}
-		names = append(names, "php_whalephp.dll", "whalephp.dll", "php_wallphp.dll", "wallphp_loader.dll")
-	} else {
-		if phpMinor != "" {
-			names = append(names, fmt.Sprintf("whalephp_php%s.so", phpMinor), fmt.Sprintf("wallphp_loader_php%s.so", phpMinor))
-		}
-		names = append(names, "whalephp.so", "wallphp_loader.so")
-	}
-
+func findSharedExtBinary(workspaceRoot string, names []string) string {
 	dirs := make([]string, 0, 4)
 	if workspaceRoot != "" {
 		dirs = append(dirs,
@@ -242,6 +259,38 @@ func findLoaderBinary(workspaceRoot, phpMinor string) string {
 		}
 	}
 	return ""
+}
+
+func findLoaderBinary(workspaceRoot, phpMinor string) string {
+	var names []string
+	if runtime.GOOS == "windows" {
+		if phpMinor != "" {
+			names = append(names, fmt.Sprintf("php_whalephp_%s.dll", phpMinor), fmt.Sprintf("php_wallphp_%s.dll", phpMinor))
+		}
+		names = append(names, "php_whalephp.dll", "whalephp.dll", "php_wallphp.dll", "wallphp_loader.dll")
+	} else {
+		if phpMinor != "" {
+			names = append(names, fmt.Sprintf("whalephp_php%s.so", phpMinor), fmt.Sprintf("wallphp_loader_php%s.so", phpMinor))
+		}
+		names = append(names, "whalephp.so", "wallphp_loader.so")
+	}
+	return findSharedExtBinary(workspaceRoot, names)
+}
+
+func findBuilderBinary(workspaceRoot, phpMinor string) string {
+	var names []string
+	if runtime.GOOS == "windows" {
+		if phpMinor != "" {
+			names = append(names, fmt.Sprintf("php_whalephp_builder_%s.dll", phpMinor))
+		}
+		names = append(names, "php_whalephp_builder.dll", "whalephp_builder.dll")
+	} else {
+		if phpMinor != "" {
+			names = append(names, fmt.Sprintf("whalephp_builder_php%s.so", phpMinor))
+		}
+		names = append(names, "whalephp_builder.so")
+	}
+	return findSharedExtBinary(workspaceRoot, names)
 }
 
 func runBounded(ctx context.Context, timeout time.Duration, dir string, env []string, bin string, args ...string) (string, string, int, error) {
@@ -348,22 +397,40 @@ func cleanEnv(extra map[string]string) []string {
 	return env
 }
 
-// CompileFileToBytecode invokes the allowlisted local PHP binary loaded with whalephp
-// to parse srcPath via PHP's native Zend parser and emit binary WPHPBC03 (semantic-stripped:
-// zero source, zero docblocks, alpha-renamed local vars) or WPHPBC02 Zend AST-bytecode.
-func CompileFileToBytecode(ctx context.Context, phpBin, loaderPath, srcPath, outPath string) error {
+// CompileFileToBytecode invokes the allowlisted local PHP binary loaded with the builder
+// whalephp extension to emit binary WPHPBC04 (with string-literal vault enabled by default).
+func CompileFileToBytecode(ctx context.Context, phpBin, builderPath, srcPath, outPath string) error {
+	return CompileFileToBytecodeEx(ctx, phpBin, builderPath, srcPath, outPath, true, true, false)
+}
+
+// CompileFileToBytecodeEx invokes the allowlisted local PHP binary loaded with whalephp_builder
+// to parse srcPath via PHP's native Zend parser and emit binary WPHPBC04/WPHPBC03/WPHPBC02.
+func CompileFileToBytecodeEx(ctx context.Context, phpBin, builderPath, srcPath, outPath string, stripSemantics, useStringVault, stripPrivateSymbols bool) error {
 	if strings.TrimSpace(phpBin) == "" {
 		return errors.New("nativeengine: php binary unavailable for bytecode compilation")
 	}
-	if strings.TrimSpace(loaderPath) == "" {
+	if strings.TrimSpace(builderPath) == "" {
 		return ErrLoaderMissing
 	}
-	const compileScript = `if (function_exists('whalephp_compile_bytecode')) { $bc = whalephp_compile_bytecode($argv[1], true, true); } ` +
-		`elseif (function_exists('wallphp_loader_compile_bytecode')) { $bc = wallphp_loader_compile_bytecode($argv[1], true); } ` +
-		`else { fwrite(STDERR, "whalephp_compile_bytecode missing\n"); exit(2); } ` +
+	const compileScript = `$strip = ($argv[3] ?? '1') === '1'; ` +
+		`$vault = ($argv[4] ?? '0') === '1'; ` +
+		`$priv  = ($argv[5] ?? '0') === '1'; ` +
+		`if (function_exists('whalephp_compile_bytecode')) { ` +
+		`  $rf = new ReflectionFunction('whalephp_compile_bytecode'); ` +
+		`  if ($rf->getNumberOfParameters() >= 5) { $bc = whalephp_compile_bytecode($argv[1], true, $strip, $vault, $priv); } ` +
+		`  else { $bc = whalephp_compile_bytecode($argv[1], true, $strip); } ` +
+		`} elseif (function_exists('wallphp_loader_compile_bytecode')) { $bc = wallphp_loader_compile_bytecode($argv[1], true); } ` +
+		`else { fwrite(STDERR, "whalephp_compile_bytecode missing (runtime-only extension cannot compile bytecode; use whalephp_builder.so)\n"); exit(2); } ` +
 		`$m = is_string($bc) ? substr($bc, 0, 8) : ''; ` +
-		`if ($m !== 'WPHPBC03' && $m !== 'WPHPBC02') { fwrite(STDERR, "invalid WPHPBC output\n"); exit(3); } ` +
+		`if ($m !== 'WPHPBC04' && $m !== 'WPHPBC03' && $m !== 'WPHPBC02') { fwrite(STDERR, "invalid WPHPBC output\n"); exit(3); } ` +
 		`if (file_put_contents($argv[2], $bc) === false) { fwrite(STDERR, "failed writing bytecode file\n"); exit(4); }`
+
+	boolArg := func(b bool) string {
+		if b {
+			return "1"
+		}
+		return "0"
+	}
 
 	stdout, stderr, code, err := runBounded(
 		ctx,
@@ -372,18 +439,21 @@ func CompileFileToBytecode(ctx context.Context, phpBin, loaderPath, srcPath, out
 		cleanEnv(nil),
 		phpBin,
 		"-d", "opcache.enable_cli=0",
-		"-d", "extension="+loaderPath,
+		"-d", "extension="+builderPath,
 		"-r", compileScript,
 		"--",
 		srcPath,
 		outPath,
+		boolArg(stripSemantics),
+		boolArg(useStringVault),
+		boolArg(stripPrivateSymbols),
 	)
 	if err != nil || code != 0 {
 		detail := strings.TrimSpace(stderr)
 		if detail == "" {
 			detail = strings.TrimSpace(stdout)
 		}
-		return fmt.Errorf("compile WPHPBC03 bytecode failed (code=%d): %s", code, detail)
+		return fmt.Errorf("compile WPHPBC04 bytecode failed (code=%d): %s", code, detail)
 	}
 	return nil
 }
@@ -393,12 +463,13 @@ func containsHaltCompiler(raw []byte) bool {
 }
 
 // Adapter implements protection.VendorEncoder using WhalePHP's own first-party Rust wallphp-encoder
-// and native whalephp Zend bytecode compiler.
+// and native whalephp_builder Zend bytecode compiler.
 type Adapter struct {
 	WorkspaceRoot string
 	EncoderPath   string
 	PHPBinary     string
 	LoaderPath    string
+	BuilderPath   string
 }
 
 var _ protection.VendorEncoder = (*Adapter)(nil)
@@ -413,9 +484,10 @@ func (a *Adapter) Engine() protection.EngineID {
 	return protection.EngineWhalePHPNative
 }
 
-// Encode seals every planned PHP file into WPHP03 (ASCII-armored /* WHALEPHP:B64:... WHALEPHP:END */
-// sealing semantic-stripped WPHPBC03 binary Zend AST-bytecode + opaque SHA-256 path binding),
-// or WPHP02/WPHP01 when explicitly configured. Secrets are passed strictly via environment variables.
+// Encode seals every planned PHP file into WPHP04/WPHP03 (ASCII-armored /* WHALEPHP:B64:... WHALEPHP:END */
+// sealing WPHPBC04/WPHPBC03 binary Zend AST-bytecode with per-file string vault, optional private-symbol
+// stripping, opaque SHA-256 path binding, and optional .whalelic runtime license enforcement).
+// Secrets are passed strictly via environment variables.
 func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest) (protection.VendorEncodeResult, error) {
 	encPath := strings.TrimSpace(a.EncoderPath)
 	if encPath == "" {
@@ -445,7 +517,7 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 	}
 	keyID := strings.TrimSpace(req.Options["key_id"])
 	if keyID == "" {
-		keyID = "whalephp-native-v1"
+		keyID = "whalephp-native-v2"
 	}
 	allowedDomain := strings.TrimSpace(req.Options["allowed_domain"])
 	expiresAt := strings.TrimSpace(req.Options["expires_at_unix"])
@@ -453,9 +525,12 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 	stripComments := strings.TrimSpace(req.Options["strip_comments"]) != "false"
 	armored := strings.TrimSpace(req.Options["armored"]) != "false"
 	opaquePathHash := strings.TrimSpace(req.Options["opaque_path_hash"]) != "false"
+	wantStringVault := strings.TrimSpace(req.Options["string_vault"]) != "false"
+	stripPrivateSymbols := strings.EqualFold(strings.TrimSpace(req.Options["strip_private_symbols"]), "true")
+	requireLicense := strings.EqualFold(strings.TrimSpace(req.Options["require_license"]), "true")
 
-	// Bytecode mode: "auto" or "" (default) uses WPHPBC03 whenever local whalephp supports it;
-	// "true" requires local whalephp fail-closed; "false" explicitly selects WPHP01 cross-minor mode.
+	// Bytecode mode: "auto" or "" (default) uses WPHPBC04 whenever local whalephp_builder supports it;
+	// "true" requires local builder fail-closed; "false" explicitly selects WPHP01 cross-minor mode.
 	bcOpt := strings.ToLower(strings.TrimSpace(req.Options["bytecode"]))
 	wantBytecode := bcOpt != "false"
 	requireBytecode := bcOpt == "true"
@@ -464,20 +539,33 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 	if phpBin == "" {
 		phpBin = resolvePHPBinary(a.PHPBinary)
 	}
-	loaderPath := strings.TrimSpace(req.Options["loader_path"])
-	if loaderPath == "" {
-		loaderPath = strings.TrimSpace(a.LoaderPath)
+	builderPath := strings.TrimSpace(req.Options["builder_path"])
+	if builderPath == "" {
+		builderPath = strings.TrimSpace(a.BuilderPath)
 	}
-	if loaderPath == "" && wantBytecode && phpBin != "" {
-		loaderPath = findLoaderBinary(a.WorkspaceRoot, probePHPMinor(ctx, phpBin))
+	if builderPath == "" && wantBytecode && phpBin != "" {
+		builderPath = findBuilderBinary(a.WorkspaceRoot, probePHPMinor(ctx, phpBin))
+	}
+	// Fallback to legacy non-split loaderPath if caller explicitly supplied a non-runtime-only extension
+	if builderPath == "" {
+		cand := strings.TrimSpace(req.Options["loader_path"])
+		if cand == "" {
+			cand = strings.TrimSpace(a.LoaderPath)
+		}
+		if cand == "" && wantBytecode && phpBin != "" {
+			cand = findLoaderBinary(a.WorkspaceRoot, probePHPMinor(ctx, phpBin))
+		}
+		builderPath = cand
 	}
 
 	useBytecode := false
 	semanticStripping := false
-	if wantBytecode && phpBin != "" && loaderPath != "" {
-		if info, probeErr := probeLoaderInfo(ctx, phpBin, loaderPath); probeErr == nil && info.BytecodeSupported {
+	useStringVault := false
+	if wantBytecode && phpBin != "" && builderPath != "" {
+		if info, probeErr := probeLoaderInfo(ctx, phpBin, builderPath); probeErr == nil && info.BytecodeSupported && info.BuildProfile != "runtime-only" {
 			useBytecode = true
-			semanticStripping = info.SemanticStrippingSupported || info.BytecodeFormat == "WPHPBC03"
+			semanticStripping = info.SemanticStrippingSupported || info.BytecodeFormat == "WPHPBC03" || info.BytecodeFormat == "WPHPBC04"
+			useStringVault = wantStringVault && (info.StringVaultSupported || info.BytecodeFormat == "WPHPBC04")
 		}
 	}
 	if requireBytecode && !useBytecode {
@@ -519,7 +607,7 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 			rawSrc, readErr := os.ReadFile(srcFile)
 			if readErr == nil && !containsHaltCompiler(rawSrc) {
 				bcFile := filepath.Join(bcTmpDir, fmt.Sprintf("f%05d.wphpbc", idx))
-				if bcErr := CompileFileToBytecode(ctx, phpBin, loaderPath, srcFile, bcFile); bcErr != nil {
+				if bcErr := CompileFileToBytecodeEx(ctx, phpBin, builderPath, srcFile, bcFile, semanticStripping, useStringVault, stripPrivateSymbols); bcErr != nil {
 					return protection.VendorEncodeResult{Engine: protection.EngineWhalePHPNative}, fmt.Errorf("bytecode compile %q failed: %w", relPath, bcErr)
 				}
 				encInputPath = bcFile
@@ -551,10 +639,19 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 		if opaquePathHash {
 			args = append(args, "--opaque-path-hash")
 		}
+		if requireLicense {
+			args = append(args, "--require-license")
+		}
 		if fileUsesBytecode {
 			args = append(args, "--bytecode")
 			if semanticStripping {
 				args = append(args, "--semantic-stripped")
+			}
+			if useStringVault {
+				args = append(args, "--string-vault")
+			}
+			if stripPrivateSymbols {
+				args = append(args, "--strip-private-symbols")
 			}
 		} else if stripComments {
 			args = append(args, "--strip-comments")
@@ -572,9 +669,12 @@ func (a *Adapter) Encode(ctx context.Context, req protection.VendorEncodeRequest
 
 	verBanner := ver
 	if bytecodeCount > 0 {
-		if armored {
+		switch {
+		case armored && (useStringVault || stripPrivateSymbols || requireLicense):
+			verBanner = fmt.Sprintf("%s [WPHP04 armored WPHPBC04 string-vault bytecode: %d/%d files]", ver, bytecodeCount, len(encoded))
+		case armored:
 			verBanner = fmt.Sprintf("%s [WPHP03 armored WPHPBC03 bytecode: %d/%d files]", ver, bytecodeCount, len(encoded))
-		} else {
+		default:
 			verBanner = fmt.Sprintf("%s [WPHP02 binary bytecode: %d/%d files]", ver, bytecodeCount, len(encoded))
 		}
 	}
@@ -663,10 +763,11 @@ func tamperProtectedBytes(orig []byte) []byte {
 	return out
 }
 
-// RunLiveNativeDemo compiles a multi-file PHP app into semantic-stripped WPHPBC03 binary bytecode,
-// seals it with WhalePHP's Rust wallphp-encoder (--bytecode --armored --opaque-path-hash -> WPHP03),
-// runs it live under real PHP CLI, OPcache, and PHP HTTP Server loaded with whalephp.so, and
-// executes 7 live fail-closed security vectors (including whalephp.revoked_keys CKL).
+// RunLiveNativeDemo compiles a multi-file PHP app into WPHPBC04 binary bytecode (String Vault +
+// Private Symbol Strip) using whalephp_builder, seals it into WPHP04 with --require-license,
+// mints a real Ed25519-signed .whalelic runtime license + signed CRL, executes it live under
+// hardened runtime-only whalephp.so across CLI, OPcache, and PHP HTTP Server, and proves
+// 12/12 live fail-closed security vectors.
 func RunLiveNativeDemo(ctx context.Context, workspaceRoot, phpBinary string) (LiveNativeDemoResult, error) {
 	status := Discover(ctx, workspaceRoot, phpBinary)
 	if !status.EncoderReady {
@@ -677,8 +778,8 @@ func RunLiveNativeDemo(ctx context.Context, workspaceRoot, phpBinary string) (Li
 	}
 
 	res := LiveNativeDemoResult{
-		Engine:           "WhalePHP Native Bytecode Engine (whalephp)",
-		Format:           FormatArmoredName,
+		Engine:           "WhalePHP v2.0.0 Native Bytecode & Licensing Engine (whalephp)",
+		Format:           FormatV4Name,
 		BytecodeMode:     status.BytecodeSupported,
 		BytecodeFormat:   status.BytecodeFormat,
 		EncoderVersion:   status.EncoderVersion,
@@ -688,7 +789,7 @@ func RunLiveNativeDemo(ctx context.Context, workspaceRoot, phpBinary string) (Li
 		ZendModuleAPINo:  status.ZendModuleAPINo,
 		UsesUserlandEval: false,
 		HonestyNotice:    protection.NativeEngineHonestyNotice,
-		SecurityChecks:   make([]NativeSecurityCheck, 0, 7),
+		SecurityChecks:   make([]NativeSecurityCheck, 0, 12),
 	}
 	if !status.BytecodeSupported {
 		res.Format = FormatName
@@ -722,13 +823,18 @@ final class SecretPricingEngine
 {
     private const SECRET_RATE_MARKER = '` + secretMarker + `';
 
-    public static function quote(string $tier, int $seats): array
+    private static function computeTierRate(string $tier): int
     {
-        $secretUnitRate = match ($tier) {
+        return match ($tier) {
             'enterprise' => 4900,
             'pro' => 2400,
             default => 1200,
         };
+    }
+
+    public static function quote(string $tier, int $seats): array
+    {
+        $secretUnitRate = self::computeTierRate($tier);
         $internalSubtotal = $secretUnitRate * max(1, $seats);
         $confidentialDiscount = $seats >= 5 ? (int) round($internalSubtotal * 0.15) : 0;
         return [
@@ -748,16 +854,23 @@ declare(strict_types=1);
 require_once __DIR__ . '/app/SecretPricingEngine.php';
 require_once __DIR__ . '/app/SecretPricingEngine.php';
 
+if (function_exists('whalephp_license_require')) {
+    whalephp_license_require('billing-engine');
+}
+$licStatus = function_exists('whalephp_license_status') ? whalephp_license_status() : null;
+
 $tier = $_GET['tier'] ?? 'pro';
 $seats = (int) ($_GET['seats'] ?? 5);
 if (PHP_SAPI !== 'cli') {
     header('Content-Type: application/json');
 }
 echo json_encode([
-    'app' => 'WhalePHP WPHP03 Armored Bytecode Server Demo',
+    'app' => 'WhalePHP WPHP04 Licensed Bytecode Server Demo',
     'sapi' => PHP_SAPI,
     'php_version' => PHP_VERSION,
     'loader' => function_exists('whalephp_info') ? whalephp_info() : null,
+    'license' => $licStatus,
+    'has_billing_feature' => function_exists('whalephp_license_has_feature') ? whalephp_license_has_feature('billing-engine') : false,
     'quote' => \Acme\WhalePHP\SecretPricingEngine::quote($tier, $seats),
 ]);
 `
@@ -773,7 +886,7 @@ echo json_encode([
 	preHashIndex := sha256Hex([]byte(indexSrc))
 
 	// Generate fresh ephemeral Ed25519 + AES-256 master key via our Rust encoder
-	kgOut, kgErr, kgCode, err := runBounded(ctx, 10*time.Second, "", cleanEnv(nil), status.EncoderPath, "keygen", "--key-id", "demo-whalephp-k1")
+	kgOut, kgErr, kgCode, err := runBounded(ctx, 10*time.Second, "", cleanEnv(nil), status.EncoderPath, "keygen", "--key-id", "demo-whalephp-k2")
 	if err != nil || kgCode != 0 {
 		return res, fmt.Errorf("wallphp-encoder keygen failed: %s", strings.TrimSpace(kgErr))
 	}
@@ -788,6 +901,7 @@ echo json_encode([
 		EncoderPath:   status.EncoderPath,
 		PHPBinary:     status.PHPBinary,
 		LoaderPath:    status.LoaderPath,
+		BuilderPath:   status.BuilderPath,
 	}
 	encodeRes, err := adapter.Encode(ctx, protection.VendorEncodeRequest{
 		Engine:       protection.EngineWhalePHPNative,
@@ -795,18 +909,22 @@ echo json_encode([
 		WorkOutDir:   outDir,
 		Files:        []string{"app/SecretPricingEngine.php", "index.php"},
 		Options: map[string]string{
-			"master_key_hex":   keys.MasterKeyHex,
-			"signing_seed_hex": keys.SigningSeedHex,
-			"product_id":       "whalephp-native-demo",
-			"key_id":           keys.KeyID,
-			"allowed_domain":   "localhost,127.0.0.1",
-			"expires_at_unix":  expiresUnix,
-			"strict_runtime":   "true",
-			"bytecode":         "true",
-			"armored":          "true",
-			"opaque_path_hash": "true",
-			"php_binary":       status.PHPBinary,
-			"loader_path":      status.LoaderPath,
+			"master_key_hex":        keys.MasterKeyHex,
+			"signing_seed_hex":      keys.SigningSeedHex,
+			"product_id":            "whalephp-native-demo",
+			"key_id":                keys.KeyID,
+			"allowed_domain":        "localhost,127.0.0.1",
+			"expires_at_unix":       expiresUnix,
+			"strict_runtime":        "true",
+			"bytecode":              "true",
+			"armored":               "true",
+			"opaque_path_hash":      "true",
+			"string_vault":          "true",
+			"strip_private_symbols": "true",
+			"require_license":       "true",
+			"php_binary":            status.PHPBinary,
+			"builder_path":          status.BuilderPath,
+			"loader_path":           status.LoaderPath,
 		},
 	})
 	if err != nil {
@@ -815,12 +933,52 @@ echo json_encode([
 	res.EncoderVersion = encodeRes.EncoderVersion
 	res.ProtectedFilesCount = 2
 
+	// Mint Ed25519-signed .whalelic customer runtime license + clean signed CRL
+	licPath := filepath.Join(workDir, "demo.whalelic")
+	crlCleanPath := filepath.Join(workDir, "revocations.sig.json")
+	crlRevokedPath := filepath.Join(workDir, "revocations-revoked.sig.json")
+	watermarkPath := filepath.Join(workDir, "watermark.dat")
+	signEnv := cleanEnv(map[string]string{
+		"WHALEPHP_ENCODER_SIGNING_SEED": keys.SigningSeedHex,
+		"WHALEPHP_ENCODER_PUBLIC_KEY":   keys.PublicKeyHex,
+	})
+	if _, stderr, code, err := runBounded(ctx, 10*time.Second, "", signEnv, status.EncoderPath,
+		"issue-license",
+		"--out", licPath,
+		"--key-id", keys.KeyID,
+		"--license-id", "LIC-DEMO-V2-001",
+		"--product", "whalephp-native-demo",
+		"--plan", "enterprise",
+		"--domains", "localhost,127.0.0.1",
+		"--features", "billing-engine,multi-tenant",
+		"--expires-at", expiresUnix,
+	); err != nil || code != 0 {
+		return res, fmt.Errorf("mint demo .whalelic failed (code=%d): %s", code, strings.TrimSpace(stderr))
+	}
+	if _, stderr, code, err := runBounded(ctx, 10*time.Second, "", signEnv, status.EncoderPath,
+		"sign-crl",
+		"--out", crlCleanPath,
+		"--key-id", keys.KeyID,
+		"--valid-until", expiresUnix,
+	); err != nil || code != 0 {
+		return res, fmt.Errorf("sign clean CRL failed (code=%d): %s", code, strings.TrimSpace(stderr))
+	}
+	if _, stderr, code, err := runBounded(ctx, 10*time.Second, "", signEnv, status.EncoderPath,
+		"sign-crl",
+		"--out", crlRevokedPath,
+		"--key-id", keys.KeyID,
+		"--revoked-licenses", "LIC-DEMO-V2-001",
+		"--valid-until", expiresUnix,
+	); err != nil || code != 0 {
+		return res, fmt.Errorf("sign revoked CRL failed (code=%d): %s", code, strings.TrimSpace(stderr))
+	}
+
 	// Verify 100% source immutability
 	afterPricing, _ := os.ReadFile(pricingPath)
 	afterIndex, _ := os.ReadFile(indexPath)
 	res.SourceUnchanged = sha256Hex(afterPricing) == preHashPricing && sha256Hex(afterIndex) == preHashIndex
 
-	// Verify ZERO plaintext secret, ZERO local var names, ZERO disk filenames & exact WPHP03 armored ASCII format
+	// Verify ZERO plaintext secret, ZERO private method/const names, ZERO local var names, ZERO disk filenames
 	encPricingBytes, err := os.ReadFile(filepath.Join(outDir, "app", "SecretPricingEngine.php"))
 	if err != nil {
 		return res, err
@@ -834,21 +992,25 @@ echo json_encode([
 		!bytes.Contains(encPricingBytes, []byte(secretMarker)) &&
 		!bytes.Contains(encPricingBytes, []byte("final class SecretPricingEngine")) &&
 		!bytes.Contains(encPricingBytes, []byte("SECRET_RATE_MARKER")) &&
+		!bytes.Contains(encPricingBytes, []byte("computeTierRate")) &&
 		!bytes.Contains(encPricingBytes, []byte("CONFIDENTIAL_INTERNAL_ALGO_NOTES")) &&
 		!bytes.Contains(encPricingBytes, []byte("secretUnitRate")) &&
 		!bytes.Contains(encPricingBytes, []byte("SecretPricingEngine.php")) &&
-		!bytes.Contains(encIndexBytes, []byte("WhalePHP WPHP03 Armored Bytecode Server Demo"))
+		!bytes.Contains(encIndexBytes, []byte("WhalePHP WPHP04 Licensed Bytecode Server Demo"))
 	previewLen := len(encPricingBytes)
 	if previewLen > 620 {
 		previewLen = 620
 	}
 	res.ProtectedPreviewHeader = string(encPricingBytes[:previewLen])
 
-	// Live CLI execution with our native whalephp.so
+	// Live CLI execution with hardened runtime-only whalephp.so + .whalelic + signed CRL + watermark
 	runtimeEnv := cleanEnv(map[string]string{
-		"WHALEPHP_MASTER_KEY":  keys.MasterKeyHex,
-		"WHALEPHP_PUBLIC_KEY":  keys.PublicKeyHex,
-		"WHALEPHP_SERVER_HOST": "127.0.0.1",
+		"WHALEPHP_MASTER_KEY":      keys.MasterKeyHex,
+		"WHALEPHP_PUBLIC_KEY":      keys.PublicKeyHex,
+		"WHALEPHP_SERVER_HOST":     "127.0.0.1",
+		"WHALEPHP_LICENSE_FILE":    licPath,
+		"WHALEPHP_REVOCATION_FILE": crlCleanPath,
+		"WHALEPHP_WATERMARK_FILE":  watermarkPath,
 	})
 	tCLI := time.Now()
 	cliOut, cliErr, cliCode, err := runBounded(
@@ -858,6 +1020,7 @@ echo json_encode([
 		runtimeEnv,
 		status.PHPBinary,
 		"-d", "extension="+status.LoaderPath,
+		"-d", "whalephp.require_signed_crl=1",
 		filepath.Join(outDir, "index.php"),
 	)
 	res.CLIDurationMs = time.Since(tCLI).Milliseconds()
@@ -868,9 +1031,9 @@ echo json_encode([
 	if !strings.Contains(cliOut, `"total_cents":10200`) ||
 		!strings.Contains(cliOut, `"uses_userland_eval":false`) ||
 		!strings.Contains(cliOut, `"disable_core_dumps":true`) ||
-		!strings.Contains(cliOut, `"key_rotation_supported":true`) ||
-		!strings.Contains(cliOut, `"revocation_supported":true`) ||
-		!strings.Contains(cliOut, `"bytecode_supported":true`) ||
+		!strings.Contains(cliOut, `"build_profile":"runtime-only"`) ||
+		!strings.Contains(cliOut, `"license_id":"LIC-DEMO-V2-001"`) ||
+		!strings.Contains(cliOut, `"has_billing_feature":true`) ||
 		!strings.Contains(cliOut, `"bytecode_files_loaded":2`) ||
 		!strings.Contains(cliOut, `"real_file":"SecretPricingEngine.php"`) {
 		return res, fmt.Errorf("unexpected native bytecode CLI output: %s", cliOut)
@@ -885,11 +1048,12 @@ echo json_encode([
 		status.PHPBinary,
 		"-d", "opcache.enable_cli=1",
 		"-d", "extension="+status.LoaderPath,
+		"-d", "whalephp.require_signed_crl=1",
 		filepath.Join(outDir, "index.php"),
 	)
 	res.OPcacheCompatible = opErr == nil && opCode == 0 && strings.Contains(opOut, `"total_cents":10200`)
 
-	// Live PHP HTTP Server execution with our native whalephp.so
+	// Live PHP HTTP Server execution with runtime-only whalephp.so
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return res, err
@@ -903,12 +1067,15 @@ echo json_encode([
 		srvCtx,
 		status.PHPBinary,
 		"-d", "extension="+status.LoaderPath,
+		"-d", "whalephp.require_signed_crl=1",
 		"-S", addr,
 		"-t", outDir,
 	)
 	srvCmd.Env = cleanEnv(map[string]string{
-		"WHALEPHP_MASTER_KEY": keys.MasterKeyHex,
-		"WHALEPHP_PUBLIC_KEY": keys.PublicKeyHex,
+		"WHALEPHP_MASTER_KEY":      keys.MasterKeyHex,
+		"WHALEPHP_PUBLIC_KEY":      keys.PublicKeyHex,
+		"WHALEPHP_LICENSE_FILE":    licPath,
+		"WHALEPHP_REVOCATION_FILE": crlCleanPath,
 	})
 	var srvStderr limitedBuffer
 	srvStderr.limit = 64 * 1024
@@ -943,7 +1110,7 @@ echo json_encode([
 		return res, fmt.Errorf("native HTTP server returned unexpected status=%d body=%s", httpResp.StatusCode, res.HTTPOutput)
 	}
 
-	// 7 Live Fail-Closed Security Checks
+	// 12 Live Fail-Closed Red-Team Security Checks
 	// Check 1: Without whalephp.so
 	noLdrOut, noLdrErr, noLdrCode, _ := runBounded(ctx, 8*time.Second, outDir, cleanEnv(nil), status.PHPBinary, filepath.Join(outDir, "index.php"))
 	noLdrCombined := strings.TrimSpace(noLdrOut + " " + noLdrErr)
@@ -975,9 +1142,11 @@ echo json_encode([
 		wrongKeyHex = "ff" + keys.MasterKeyHex[2:]
 	}
 	wrongEnv := cleanEnv(map[string]string{
-		"WHALEPHP_MASTER_KEY":  wrongKeyHex,
-		"WHALEPHP_PUBLIC_KEY":  keys.PublicKeyHex,
-		"WHALEPHP_SERVER_HOST": "127.0.0.1",
+		"WHALEPHP_MASTER_KEY":      wrongKeyHex,
+		"WHALEPHP_PUBLIC_KEY":      keys.PublicKeyHex,
+		"WHALEPHP_SERVER_HOST":     "127.0.0.1",
+		"WHALEPHP_LICENSE_FILE":    licPath,
+		"WHALEPHP_REVOCATION_FILE": crlCleanPath,
 	})
 	wkOut, wkErr, wkCode, _ := runBounded(ctx, 8*time.Second, outDir, wrongEnv, status.PHPBinary, "-d", "extension="+status.LoaderPath, filepath.Join(outDir, "index.php"))
 	res.SecurityChecks = append(res.SecurityChecks, NativeSecurityCheck{
@@ -998,7 +1167,7 @@ echo json_encode([
 		Detail:   strings.TrimSpace(rlOut + " " + rlErr),
 	})
 
-	// Check 5: Expired license timestamp -> native loader rejects fail-closed
+	// Check 5: Expired frame timestamp -> native loader rejects fail-closed
 	expDir := filepath.Join(workDir, "expired")
 	_ = os.MkdirAll(expDir, 0o755)
 	expiredUnix := strconv.FormatInt(time.Now().UTC().Add(-2*time.Minute).Unix(), 10)
@@ -1063,6 +1232,88 @@ echo json_encode([
 		Passed:   revCode != 0 && strings.Contains(revOut+revErr, "has been revoked"),
 		ExitCode: revCode,
 		Detail:   strings.TrimSpace(revOut + " " + revErr),
+	})
+
+	// Check 8: Missing .whalelic on FLAG_LICENSE_REQUIRED artifact -> fails closed BEFORE decryption
+	noLicEnv := cleanEnv(map[string]string{
+		"WHALEPHP_MASTER_KEY":  keys.MasterKeyHex,
+		"WHALEPHP_PUBLIC_KEY":  keys.PublicKeyHex,
+		"WHALEPHP_SERVER_HOST": "127.0.0.1",
+	})
+	nlOut, nlErr, nlCode, _ := runBounded(ctx, 8*time.Second, outDir, noLicEnv, status.PHPBinary, "-d", "extension="+status.LoaderPath, filepath.Join(outDir, "index.php"))
+	res.SecurityChecks = append(res.SecurityChecks, NativeSecurityCheck{
+		Name:     "missing_runtime_license_reject",
+		Passed:   nlCode != 0 && strings.Contains(nlOut+nlErr, ".whalelic"),
+		ExitCode: nlCode,
+		Detail:   strings.TrimSpace(nlOut + " " + nlErr),
+	})
+
+	// Check 9: CLI $_SERVER['HTTP_HOST'] spoofing -> immutable RINIT host ignores userland mutation
+	spoofEnv := cleanEnv(map[string]string{
+		"WHALEPHP_MASTER_KEY":   keys.MasterKeyHex,
+		"WHALEPHP_PUBLIC_KEY":   keys.PublicKeyHex,
+		"WHALEPHP_LICENSE_FILE": licPath,
+	})
+	spOut, spErr, spCode, _ := runBounded(ctx, 8*time.Second, outDir, spoofEnv, status.PHPBinary,
+		"-d", "extension="+status.LoaderPath,
+		"-r", `$_SERVER['HTTP_HOST'] = '127.0.0.1'; require $argv[1];`,
+		"--", filepath.Join(outDir, "index.php"),
+	)
+	res.SecurityChecks = append(res.SecurityChecks, NativeSecurityCheck{
+		Name:     "http_host_cli_spoof_reject",
+		Passed:   spCode != 0 && (strings.Contains(spOut+spErr, "domain mismatch") || strings.Contains(spOut+spErr, "unauthorized host")),
+		ExitCode: spCode,
+		Detail:   strings.TrimSpace(spOut + " " + spErr),
+	})
+
+	// Check 10: Signed CRL revoking active .whalelic license ID -> fails closed BEFORE decryption
+	crlRevEnv := cleanEnv(map[string]string{
+		"WHALEPHP_MASTER_KEY":      keys.MasterKeyHex,
+		"WHALEPHP_PUBLIC_KEY":      keys.PublicKeyHex,
+		"WHALEPHP_SERVER_HOST":     "127.0.0.1",
+		"WHALEPHP_LICENSE_FILE":    licPath,
+		"WHALEPHP_REVOCATION_FILE": crlRevokedPath,
+	})
+	crOut, crErr, crCode, _ := runBounded(ctx, 8*time.Second, outDir, crlRevEnv, status.PHPBinary, "-d", "extension="+status.LoaderPath, filepath.Join(outDir, "index.php"))
+	res.SecurityChecks = append(res.SecurityChecks, NativeSecurityCheck{
+		Name:     "signed_crl_license_revocation",
+		Passed:   crCode != 0 && strings.Contains(crOut+crErr, "is revoked"),
+		ExitCode: crCode,
+		Detail:   strings.TrimSpace(crOut + " " + crErr),
+	})
+
+	// Check 11: Tampered / forged HMAC monotonic watermark -> fails closed on cryptographic HMAC verification BEFORE decryption
+	badWMPath := filepath.Join(workDir, "tampered_watermark.dat")
+	_ = os.WriteFile(badWMPath, []byte("watermark_unix=9999999999\nmac=0000000000000000000000000000000000000000000000000000000000000000\n"), 0o600)
+	wmEnv := cleanEnv(map[string]string{
+		"WHALEPHP_MASTER_KEY":     keys.MasterKeyHex,
+		"WHALEPHP_PUBLIC_KEY":     keys.PublicKeyHex,
+		"WHALEPHP_SERVER_HOST":    "127.0.0.1",
+		"WHALEPHP_LICENSE_FILE":   licPath,
+		"WHALEPHP_WATERMARK_FILE": badWMPath,
+	})
+	wmOut, wmErr, wmCode, _ := runBounded(ctx, 8*time.Second, outDir, wmEnv, status.PHPBinary, "-d", "extension="+status.LoaderPath, filepath.Join(outDir, "index.php"))
+	res.SecurityChecks = append(res.SecurityChecks, NativeSecurityCheck{
+		Name:     "clock_rollback_watermark_reject",
+		Passed:   wmCode != 0 && (strings.Contains(wmOut+wmErr, "HMAC verification failed") || strings.Contains(wmOut+wmErr, "rollback")),
+		ExitCode: wmCode,
+		Detail:   strings.TrimSpace(wmOut + " " + wmErr),
+	})
+
+	// Check 12: LD_PRELOAD hostile runtime injection -> blocked BEFORE key load / decryption
+	ldEnv := cleanEnv(map[string]string{
+		"WHALEPHP_MASTER_KEY":   keys.MasterKeyHex,
+		"WHALEPHP_PUBLIC_KEY":   keys.PublicKeyHex,
+		"WHALEPHP_SERVER_HOST":  "127.0.0.1",
+		"WHALEPHP_LICENSE_FILE": licPath,
+		"LD_PRELOAD":            "libwhalephp_hostile_probe.so",
+	})
+	ldOut, ldErr, ldCode, _ := runBounded(ctx, 8*time.Second, outDir, ldEnv, status.PHPBinary, "-d", "extension="+status.LoaderPath, filepath.Join(outDir, "index.php"))
+	res.SecurityChecks = append(res.SecurityChecks, NativeSecurityCheck{
+		Name:     "ld_preload_pre_decrypt_reject",
+		Passed:   ldCode != 0 && strings.Contains(ldOut+ldErr, "LD_PRELOAD"),
+		ExitCode: ldCode,
+		Detail:   strings.TrimSpace(ldOut + " " + ldErr),
 	})
 
 	passedChecks := 0

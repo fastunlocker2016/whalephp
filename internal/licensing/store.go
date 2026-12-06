@@ -8,8 +8,31 @@ import (
 	"time"
 )
 
+// RevocationRecord tracks an authoritative revoked signing key or license ID.
+type RevocationRecord struct {
+	TargetType string    `json:"target_type"` // "key" or "license"
+	TargetID   string    `json:"target_id"`
+	Reason     string    `json:"reason,omitempty"`
+	RevokedAt  time.Time `json:"revoked_at"`
+}
+
+// AppLicenseRecord tracks a customer PHP server runtime `.whalelic` issued by an operator.
+type AppLicenseRecord struct {
+	LicenseID      string    `json:"license_id"`
+	ProductID      string    `json:"product_id"`
+	PlanCode       string    `json:"plan_code"`
+	CustomerHash   string    `json:"customer_hash"`
+	KeyID          string    `json:"key_id"`
+	AllowedDomains []string  `json:"allowed_domains"`
+	Features       []string  `json:"features"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	Status         string    `json:"status"`
+	SignedJSON     string    `json:"signed_json"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 // Store defines the persistence contract for authoritative license, activation,
-// and append-only audit records (SQL-ready, backed by MemoryStore in tests).
+// revocation, app-license, and append-only audit records.
 type Store interface {
 	CreateLicense(ctx context.Context, lic License) error
 	GetLicenseByID(ctx context.Context, id string) (License, error)
@@ -25,6 +48,12 @@ type Store interface {
 	GetActivation(ctx context.Context, licenseID, deviceIDHash string) (Activation, error)
 	ListActivations(ctx context.Context, licenseID string) ([]Activation, error)
 
+	RecordRevocation(ctx context.Context, rec RevocationRecord) error
+	ListRevocations(ctx context.Context) ([]RevocationRecord, error)
+
+	SaveAppLicense(ctx context.Context, rec AppLicenseRecord) error
+	ListAppLicenses(ctx context.Context, productID string) ([]AppLicenseRecord, error)
+
 	AppendAuditLog(ctx context.Context, entry AuditEntry) error
 	ListAuditLogs(ctx context.Context, targetID string) ([]AuditEntry, error)
 }
@@ -36,6 +65,8 @@ type MemoryStore struct {
 	byKeyHash    map[string]string
 	byExtRef     map[string]string
 	activations  map[string]map[string]Activation // licenseID -> deviceIDHash -> Activation
+	revocations  map[string]RevocationRecord      // targetType + ":" + targetID
+	appLicenses  map[string]AppLicenseRecord      // licenseID -> record
 	auditLogs    []AuditEntry
 	nextAuditSeq int64
 }
@@ -47,6 +78,8 @@ func NewMemoryStore() *MemoryStore {
 		byKeyHash:   make(map[string]string),
 		byExtRef:    make(map[string]string),
 		activations: make(map[string]map[string]Activation),
+		revocations: make(map[string]RevocationRecord),
+		appLicenses: make(map[string]AppLicenseRecord),
 	}
 }
 
@@ -326,5 +359,62 @@ func (m *MemoryStore) ListAuditLogs(_ context.Context, targetID string) ([]Audit
 			out = append(out, cloneAuditEntry(e))
 		}
 	}
+	return out, nil
+}
+
+// RecordRevocation records a revoked key_id or license_id idempotently.
+func (m *MemoryStore) RecordRevocation(_ context.Context, rec RevocationRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec.RevokedAt = rec.RevokedAt.UTC()
+	key := rec.TargetType + ":" + rec.TargetID
+	m.revocations[key] = rec
+	return nil
+}
+
+// ListRevocations returns all recorded revocations sorted deterministically.
+func (m *MemoryStore) ListRevocations(_ context.Context) ([]RevocationRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]RevocationRecord, 0, len(m.revocations))
+	for _, r := range m.revocations {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TargetType != out[j].TargetType {
+			return out[i].TargetType < out[j].TargetType
+		}
+		return out[i].TargetID < out[j].TargetID
+	})
+	return out, nil
+}
+
+// SaveAppLicense persists an operator-issued customer PHP `.whalelic` record.
+func (m *MemoryStore) SaveAppLicense(_ context.Context, rec AppLicenseRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := rec
+	cp.AllowedDomains = append([]string(nil), rec.AllowedDomains...)
+	cp.Features = append([]string(nil), rec.Features...)
+	m.appLicenses[cp.LicenseID] = cp
+	return nil
+}
+
+// ListAppLicenses returns operator-issued `.whalelic` records filtered by productID.
+func (m *MemoryStore) ListAppLicenses(_ context.Context, productID string) ([]AppLicenseRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]AppLicenseRecord, 0, len(m.appLicenses))
+	for _, rec := range m.appLicenses {
+		if productID == "" || rec.ProductID == productID {
+			cp := rec
+			cp.AllowedDomains = append([]string(nil), rec.AllowedDomains...)
+			cp.Features = append([]string(nil), rec.Features...)
+			out = append(out, cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
 	return out, nil
 }

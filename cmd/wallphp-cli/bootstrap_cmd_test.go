@@ -95,21 +95,21 @@ func TestPreviewServerBootstrapRPCEndpoints(t *testing.T) {
 
 	handler := newPreviewHandler(desktop, distDir)
 
-	// 1. /api/health reports 41 methods.
+	// 1. /api/health reports 48 methods.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4173/api/health", nil)
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"methods":41`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"methods":48`) {
 		t.Fatalf("unexpected health response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 1b. /api/rpc/GetNativeEngineStatus returns valid WPHP03/WPHP02/WPHP01 JSON.
+	// 1b. /api/rpc/GetNativeEngineStatus returns valid WPHP04/WPHP03/WPHP02/WPHP01 JSON.
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4173/api/rpc/GetNativeEngineStatus", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://127.0.0.1:4173")
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"format":"WPHP03`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"format":"WPHP04`) {
 		t.Fatalf("unexpected GetNativeEngineStatus RPC: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
@@ -131,9 +131,19 @@ func TestPreviewServerBootstrapRPCEndpoints(t *testing.T) {
 		t.Fatalf("unexpected GetAutoWorkspaceInfo RPC: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 1d. /api/rpc/AutoImportAndEncrypt encrypts uploaded multi-file PHP and GET /api/export/<batchId>.zip serves verified ZIP.
+	// 1d. Unlicensed production AutoImportAndEncrypt MUST fail closed under Limited Evaluation Mode.
 	rec = httptest.NewRecorder()
-	autoBody := `{"engine":"sealed-envelope","runLiveTest":false,"uploadedFiles":[{"relPath":"a.php","contentBase64":"PD9waHAgZWNobyAnQSc7"},{"relPath":"b.php","contentBase64":"PD9waHAgZWNobyAnQic7"}]}`
+	blockedAutoBody := `{"engine":"sealed-envelope","runLiveTest":false,"uploadedFiles":[{"relPath":"a.php","contentBase64":"PD9waHAgZWNobyAnQSc7"}]}`
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4173/api/rpc/AutoImportAndEncrypt", strings.NewReader(blockedAutoBody))
+	req.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Limited Evaluation Mode") {
+		t.Fatalf("expected unlicensed production AutoImportAndEncrypt to fail closed (400), got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 1e. Watermarked Evaluation Demo AutoImportAndEncrypt succeeds and GET /api/export/<batchId>.zip serves verified ZIP.
+	rec = httptest.NewRecorder()
+	autoBody := `{"engine":"sealed-envelope","runLiveTest":false,"evaluationDemo":true,"uploadedFiles":[{"relPath":"a.php","contentBase64":"PD9waHAgZWNobyAnQSc7"},{"relPath":"b.php","contentBase64":"PD9waHAgZWNobyAnQic7"}]}`
 	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4173/api/rpc/AutoImportAndEncrypt", strings.NewReader(autoBody))
 	req.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(rec, req)

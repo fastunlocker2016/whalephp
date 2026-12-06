@@ -11,9 +11,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/fastunlocker2016/whalephp/internal/aipolicy"
 	"github.com/fastunlocker2016/whalephp/internal/archive"
+	"github.com/fastunlocker2016/whalephp/internal/licensing"
 	"github.com/fastunlocker2016/whalephp/internal/nativeengine"
 	"github.com/fastunlocker2016/whalephp/internal/protection"
 	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
@@ -142,9 +144,24 @@ func (a *DesktopApp) PlanProtection(req ProtectionPlanRequest) (ProtectionPlanRe
 }
 
 // ExecuteProtection runs an isolated protection build without modifying source files.
-// For sealed-envelope builds, ephemeral CSPRNG AES-256 and Ed25519 keys are generated strictly
-// in memory, never saved to SQLite or returned in JSON, and optionally used for live PHP validation.
+// Production builds require a verified Pro or Enterprise workstation license; 7-day watermarked
+// evaluation demos (req.EvaluationDemo=true) remain available in Limited Evaluation Mode.
 func (a *DesktopApp) ExecuteProtection(req ProtectionExecuteRequest) (ProtectionExecuteResult, error) {
+	if req.EvaluationDemo {
+		maxExp := a.clk.Now().UTC().Add(7 * 24 * time.Hour).Unix()
+		if req.ExpiresAtUnix <= 0 || req.ExpiresAtUnix > maxExp {
+			req.ExpiresAtUnix = maxExp
+		}
+	} else {
+		if err := a.RequireFeature(licensing.FeatureNativeProtect); err != nil {
+			return ProtectionExecuteResult{}, err
+		}
+		if req.StripPrivateSymbols || req.RequireRuntimeLicense {
+			if err := a.RequireFeature(licensing.FeatureWPHP04Hardening); err != nil {
+				return ProtectionExecuteResult{}, err
+			}
+		}
+	}
 	return a.executeProtectionInternal(req, true, nil)
 }
 
@@ -260,6 +277,17 @@ func (a *DesktopApp) executeProtectionInternal(
 		vendorOpts["strict_runtime"] = "false"
 	} else {
 		vendorOpts["strict_runtime"] = "true"
+	}
+	if req.StringVault != nil && !*req.StringVault {
+		vendorOpts["string_vault"] = "false"
+	} else {
+		vendorOpts["string_vault"] = "true"
+	}
+	if req.StripPrivateSymbols {
+		vendorOpts["strip_private_symbols"] = "true"
+	}
+	if req.RequireRuntimeLicense {
+		vendorOpts["require_license"] = "true"
 	}
 
 	pipe := a.newProtectionPipeline()

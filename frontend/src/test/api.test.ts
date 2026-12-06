@@ -535,8 +535,8 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     expect(fallbackAudit.passed).toBe(true);
   });
 
-  it('routes all 41 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
-    expect(ALL_BRIDGE_METHODS).toHaveLength(41);
+  it('routes all 48 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
+    expect(ALL_BRIDGE_METHODS).toHaveLength(48);
 
     const seenMethods: string[] = [];
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -579,6 +579,13 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     await rpc.TogglePlugin('core.scanner.readonly', true);
     await rpc.GetBillingStatus();
     await rpc.VerifyLicensePayload('{}');
+    await rpc.ActivateLicenseOnline({ ownerApiUrl: 'https://api.whalephp.example', licenseKey: 'WPHP-PRO-TEST' });
+    await rpc.RefreshLicenseOnline({ ownerApiUrl: 'https://api.whalephp.example' });
+    await rpc.DeactivateLicenseOnline({ ownerApiUrl: 'https://api.whalephp.example' });
+    await rpc.SyncRevocationList('https://api.whalephp.example');
+    await rpc.IssueRuntimeAppLicense({ productId: 'acme', planCode: 'pro', allowedDomains: ['example.com'] });
+    await rpc.SignRevocationListLocal({ keyId: 'k1', signingSeedHex: 'aa'.repeat(32) });
+    await rpc.CheckFeatureGate('native_protect');
     await rpc.GetPrivacyPolicy();
     await rpc.UpdateConsentPreferences({
       localFirstOnly: true,
@@ -615,7 +622,10 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
       phpBinaryPath: '/usr/bin/php',
       encoderBinaryPath: '',
       licenseFilePath: '',
-      allowedDomain: 'localhost,127.0.0.1'
+      allowedDomain: 'localhost,127.0.0.1',
+      stringVault: true,
+      stripPrivateSymbols: false,
+      requireRuntimeLicense: true
     });
     await rpc.RunLivePHPValidation({
       outputDir: '/tmp/out',
@@ -646,7 +656,8 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     await rpc.PickLocalPHPFiles('files');
     await rpc.AutoImportAndEncrypt({
       engine: 'auto',
-      uploadedFiles: [{ relPath: 'hello.php', contentBase64: 'PD9waHAgZWNobyAxOw==' }]
+      uploadedFiles: [{ relPath: 'hello.php', contentBase64: 'PD9waHAgZWNobyAxOw==' }],
+      stringVault: true
     });
     await rpc.ListAutoEncryptHistory();
     await rpc.ExportEncryptedBatchZip('batch-001');
@@ -685,6 +696,48 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
     await rpc.VerifyGeneratedProject({ language: 'go', targetDir: '/tmp/go-svc' });
 
     expect(seenMethods).toEqual([...ALL_BRIDGE_METHODS]);
+  });
+
+  it('enforces v2.0.0 licensing lifecycle, CRL sync, Evaluation Mode gating, and customer .whalelic minting in PreviewDesktopBridge', async () => {
+    activeBridge = new PreviewDesktopBridge();
+    const initial = await activeBridge.GetBillingStatus();
+    expect(initial.evaluationMode).toBe(false);
+    expect(initial.crlSynced).toBe(true);
+
+    // Mint customer .whalelic while Pro is active
+    const minted = await activeBridge.IssueRuntimeAppLicense({
+      productId: 'acme-commerce',
+      planCode: 'enterprise',
+      allowedDomains: ['app.acme.example'],
+      features: ['billing', 'reports'],
+      validDays: 365
+    });
+    expect(minted.productId).toBe('acme-commerce');
+    expect(minted.signedJson).toContain('whalephp-license-v1');
+
+    // Deactivate seat -> drops to Limited Evaluation Mode -> blocks .whalelic minting & gates native_protect
+    const evalStatus = await activeBridge.DeactivateLicenseOnline({});
+    expect(evalStatus.evaluationMode).toBe(true);
+    expect(evalStatus.tier).toBe('evaluation');
+    const gate = await activeBridge.CheckFeatureGate('native_protect');
+    expect(gate.allowed).toBe(false);
+    await expect(
+      activeBridge.IssueRuntimeAppLicense({ productId: 'acme', planCode: 'pro' })
+    ).rejects.toThrow(/Limited Evaluation Mode/i);
+
+    // Re-activate online rejects plain HTTP external URL and succeeds on https://
+    await expect(
+      activeBridge.ActivateLicenseOnline({ ownerApiUrl: 'http://evil.example', licenseKey: 'WPHP-1234-5678' })
+    ).rejects.toThrow(/https/i);
+
+    const activated = await activeBridge.ActivateLicenseOnline({
+      ownerApiUrl: 'https://api.whalephp.example',
+      licenseKey: 'WPHP-ENT-2026-9999'
+    });
+    expect(activated.valid).toBe(true);
+    expect(activated.tier).toBe('enterprise');
+    const crl = await activeBridge.SyncRevocationList('https://api.whalephp.example');
+    expect(crl.verified).toBe(true);
   });
 
   it('plans, generates, and verifies 4-language Code Studio projects in PreviewDesktopBridge with negative validation', async () => {

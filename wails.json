@@ -13,8 +13,8 @@
   "info": {
     "companyName": "WhalePHP",
     "productName": "WhalePHP Desktop",
-    "productVersion": "1.0.0",
+    "productVersion": "2.0.0",
     "copyright": "Copyright (c) 2026 WhalePHP",
-    "comments": "100% first-party PHP bytecode encryption (WPHP03 / whalephp Zend loader), anti-AI protection, and local-first workstation."
+    "comments": "100% first-party licensed PHP bytecode encryption (WPHP04 String Vault, .whalelic, Signed CRL, hardened whalephp Zend loader), anti-AI protection, and local-first workstation."
   }
 }

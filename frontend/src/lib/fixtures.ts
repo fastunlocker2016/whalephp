@@ -279,9 +279,9 @@ export function createInitialWarnings(): WorkspaceWarning[] {
     {
       id: 'info-wallphp-native-engine',
       severity: 'info',
-      title: '100% First-Party WhalePHP v1.0.0 Native Engine (WPHP03 Armored Bytecode)',
+      title: '100% First-Party WhalePHP v2.0.0 Native Engine (WPHP04 Armored Bytecode & Licensing)',
       detail:
-        'WhalePHP encrypts and loads PHP natively with its own Rust WPHP03 encoder and C Zend extension (whalephp) — zero PHPcube or ionCube licenses required. Match each target server PHP minor ABI or use the Portable Envelope fallback for restricted shared hosts.',
+        'WhalePHP encrypts and loads PHP natively with its own Rust WPHP04 encoder and hardened runtime-only C Zend extension (whalephp, 1 exported ELF symbol) with WPHPBC04 String-Literal Vault, .whalelic licensing, and Signed CRL revocation — zero third-party licenses required.',
       actionLabel: 'Open Protection Studio',
       targetView: 'protection'
     }
@@ -861,7 +861,10 @@ export function createInitialPluginsAndSkills(): PluginsAndSkillsResponse {
 export function createInitialBillingStatus(): BillingStatusResponse {
   return {
     licenseStatus: 'Active',
-    planTier: 'WALLPHP Pro Workstation',
+    tier: 'pro',
+    evaluationMode: false,
+    licenseId: 'lic_wallphp_2026_pro_001',
+    planTier: 'WhalePHP Pro Workstation (v2.0.0)',
     keyId: 'ed25519-2026-01',
     signatureVerified: true,
     seatsUsed: 1,
@@ -870,6 +873,12 @@ export function createInitialBillingStatus(): BillingStatusResponse {
     expiresAt: '2027-11-01T00:00:00Z',
     offlineGraceDaysRemaining: 14,
     deviceHashPrefix: 'sha256:9c41e8b0a372...',
+    machineFingerprintPrefix: 'sha256:4f89c1a2e017...',
+    ownerApiUrl: 'https://api.whalephp.example',
+    lastOnlineSyncAt: '2026-12-06T12:00:00Z',
+    crlSynced: true,
+    crlRevokedCount: 0,
+    clockWatermarkUnix: 1796572800,
     unlockedSkills: [
       'skill.laravel-architecture',
       'skill.ai-policy-hardening',
@@ -2216,19 +2225,19 @@ export function createInitialEnvironmentStatus(
     },
     {
       id: 'wallphp-native',
-      name: 'WhalePHP Native Engine (WPHP03)',
+      name: 'WhalePHP Native Engine (WPHP04)',
       category: 'compiler',
       required: false,
       status: 'ready_system',
-      detectedVersion: '1.0.0 (Rust+OpenSSL3)',
-      requiredVersion: '1.0.0 (First-Party)',
+      detectedVersion: '2.0.0 (Rust+OpenSSL3)',
+      requiredVersion: '2.0.0 (First-Party)',
       activePath: '/home/developer/whalephp/bin/native/wallphp-encoder',
       managedPath: '',
       sourceOrigin: '100% WhalePHP Proprietary (Zero third-party license)',
       autoDownloadable: false,
       canInstallNow: false,
       sha256Verified: false,
-      notes: '100% first-party Rust WPHP03 encoder & native PHP Zend extension (whalephp.so). Zero PHPcube/ionCube licenses required.',
+      notes: '100% first-party Rust WPHP04 encoder & hardened runtime-only PHP Zend extension (whalephp.so, 1 exported ELF symbol). Zero PHPcube/ionCube licenses required.',
       guidedCommand: 'make build-native'
     },
     {
@@ -2486,19 +2495,27 @@ export function createManagedVerifyResponse(env: EnvironmentStatusResponse): Man
 }
 
 export const NATIVE_ENGINE_HONESTY_NOTICE =
-  'WhalePHP Native Engine (WPHP03 armored WPHPBC03 binary bytecode) is 100% first-party proprietary technology (Rust OpenSSL 3 cryptographic core + native PHP Zend extension whalephp) with semantic-stripped binary Zend AST-bytecode precompilation, AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 opaque SHA-256 path binding, license expiry, domain lock, whalephp.revoked_keys CKL revocation, anti-debugger guards, and in-RAM Zend AST injection (0 source, 0 docblocks, 0 local var names, 0 disk filenames, 0 eval()). Each target PHP minor version requires its exact ABI-matched whalephp binary; native bytecode loading raises reverse-engineering and AI-reconstruction cost substantially but cannot mathematically stop a privileged root host administrator inspecting process RAM.';
+  'WhalePHP Native Engine v2.0.0 (WPHP04 armored WPHPBC04 String-Vault bytecode) is 100% first-party proprietary technology (Rust OpenSSL 3 cryptographic core + hardened runtime-only PHP Zend extension whalephp exporting 1 ELF symbol) with keyed string-literal vaulting, optional final-class private-symbol stripping, AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 opaque path binding, hybrid .whalelic customer runtime licensing, Ed25519 signed CRL revocation, HMAC anti-rollback watermark, pre-decrypt anti-debugger guards, and in-RAM Zend AST injection (0 source, 0 docblocks, 0 local var names, 0 eval()). Each target PHP minor version requires its exact ABI-matched whalephp binary; native bytecode loading raises reverse-engineering and AI-reconstruction cost substantially but cannot mathematically stop a privileged root host administrator inspecting live process RAM.';
 
 export function createInitialNativeEngineStatus(): import('./types').NativeEngineStatusResponse {
   return {
     ready: true,
     encoderReady: true,
     encoderPath: '/home/developer/whalephp/bin/native/wallphp-encoder',
-    encoderVersion: 'wallphp-encoder 1.0.0 (WPHP03-Armored/WPHP02/WPHP01; Rust+OpenSSL3)',
+    encoderVersion: 'wallphp-encoder 2.0.0 (WPHP04-Licensed/WPHP03/WPHP02/WPHP01; Rust+OpenSSL3)',
     loaderReady: true,
     loaderPath: '/home/developer/whalephp/bin/native/whalephp_php8.3.so',
-    loaderVersion: '1.0.0',
-    coreVersion: 'WhalePHP-Native-Core/1.0.0 (WPHP03-Armored/WPHP02/WPHP01; Rust+OpenSSL3)',
-    format: 'WPHP03/WPHP02/WPHP01 (Armored WPHPBC03 Anti-AI Bytecode + AES-256-GCM + Ed25519 + HKDF-SHA256)',
+    loaderVersion: '2.0.0',
+    buildProfile: 'runtime-only',
+    builderReady: true,
+    builderPath: '/home/developer/whalephp/bin/native/whalephp_builder_php8.3.so',
+    coreVersion: 'WhalePHP-Native-Core/2.0.0 (WPHP04-Licensed/WPHP03/WPHP02/WPHP01; Rust+OpenSSL3)',
+    format: 'WPHP04/WPHP03/WPHP02/WPHP01 (WPHPBC04 String Vault + .whalelic + Signed CRL + AES-256-GCM + Ed25519)',
+    bytecodeSupported: true,
+    bytecodeFormat: 'WPHPBC04',
+    stringVaultSupported: true,
+    runtimeLicensingSupported: true,
+    signedCrlSupported: true,
     phpBinary: '/usr/bin/php',
     phpVersion: '8.3.6',
     phpVersionId: 80306,
@@ -2513,13 +2530,13 @@ export function createInitialNativeEngineStatus(): import('./types').NativeEngin
       'PIE ext-whalephp source install (composer.json ready)'
     ],
     notes:
-      '100% first-party WhalePHP Native Bytecode Engine ready (WPHP03/WPHPBC03 · ext: whalephp · PHP 8.3.6 · Zend API 20230831 · CKL revocation · zero eval).',
+      '100% first-party WhalePHP v2.0.0 Native Bytecode Engine ready (WPHP04/WPHPBC04 String Vault · runtime-only whalephp.so · 1 ELF symbol · PHP 8.3.6 · Zend API 20230831 · .whalelic + Signed CRL · zero eval).',
     honestyNotice: NATIVE_ENGINE_HONESTY_NOTICE
   };
 }
 
-const SAMPLE_WPHP03_ARMORED_PREVIEW = `<?php
-// WhalePHP Protected File - WPHP03 Native Binary Bytecode
+const SAMPLE_WPHP04_ARMORED_PREVIEW = `<?php
+// WhalePHP Protected File - WPHP04 Licensed String-Vault Bytecode
 // Requires the WhalePHP Zend Engine Loader Extension (whalephp)
 if (!extension_loaded('whalephp')) {
     if (PHP_SAPI === 'cli') {
@@ -2530,19 +2547,21 @@ if (!extension_loaded('whalephp')) {
     }
     exit(1);
 }
-/* WHALEPHP:B64:eyJhbGciOiJFZDI1NTE5IiwiZW5jIjoiQTI1NkdDTSIsImtkZiI6IkhLREYtU0hBMjU2IiwiZm10IjoiV1BIUDAzIiwiYmMiOiJXUEhQQkMwMyJ9
+/* WHALEPHP:B64:eyJhbGciOiJFZDI1NTE5IiwiZW5jIjoiQTI1NkdDTSIsImtkZiI6IkhLREYtU0hBMjU2IiwiZm10IjoiV1BIUDA0IiwiYmMiOiJXUEhQQkMwNCJ9
    eyJraWQiOiJkZW1vLXdoYWxlcGhwLWsxIiwicHJvZCI6IndoYWxlcGhwLW5hdGl2ZS1kZW1vIiwicGF0aCI6InNoYTI1Njo5Zjgy...In0
-   V1BIUDAxAQDzAAAA5DgBAI9fAQAFJBVr...
+   V1BIUDA0AQDzAAAA5DgBAI9fAQAFJBVr...
    WHALEPHP:END */`;
 
 export function createLiveNativeDemoResult(): import('./types').LiveNativeDemoResponse {
   return {
     passed: true,
     engine: 'WhalePHP Native Bytecode Engine (whalephp)',
-    format: 'WPHP03',
-    encoderVersion: 'wallphp-encoder 1.0.0 (WPHP03-Armored/WPHP02/WPHP01; Rust+OpenSSL3)',
+    format: 'WPHP04',
+    bytecodeMode: true,
+    bytecodeFormat: 'WPHPBC04',
+    encoderVersion: 'wallphp-encoder 2.0.0 (WPHP04-Licensed/WPHP03/WPHP02/WPHP01; Rust+OpenSSL3)',
     loaderPath: '/home/developer/whalephp/bin/native/whalephp_php8.3.so',
-    loaderVersion: '1.0.0',
+    loaderVersion: '2.0.0',
     phpVersion: '8.3.6',
     zendModuleApiNo: 20230831,
     protectedFilesCount: 2,
@@ -2551,16 +2570,18 @@ export function createLiveNativeDemoResult(): import('./types').LiveNativeDemoRe
     usesUserlandEval: false,
     cliDurationMs: 42,
     cliOutput: JSON.stringify({
-      app: 'WhalePHP WPHP03 Armored Bytecode Server Demo',
+      app: 'WhalePHP WPHP04 Licensed String-Vault Bytecode Server Demo',
       sapi: 'cli',
       php_version: '8.3.6',
       loader: {
         engine: 'WhalePHP Native Zend Loader',
         extension: 'whalephp',
-        format: 'WPHP03',
-        bytecode_format: 'WPHPBC03',
+        format: 'WPHP04',
+        bytecode_format: 'WPHPBC04',
         bytecode_supported: true,
         semantic_stripping_supported: true,
+        string_vault_supported: true,
+        runtime_licensing_supported: true,
         revocation_supported: true,
         bytecode_files_loaded: 2,
         protected_files_loaded: 2,
@@ -2571,15 +2592,17 @@ export function createLiveNativeDemoResult(): import('./types').LiveNativeDemoRe
     httpStatus: 200,
     httpDurationMs: 6,
     httpOutput: JSON.stringify({
-      app: 'WhalePHP WPHP03 Armored Bytecode Server Demo',
+      app: 'WhalePHP WPHP04 Licensed String-Vault Bytecode Server Demo',
       sapi: 'cli-server',
       php_version: '8.3.6',
       loader: {
         engine: 'WhalePHP Native Zend Loader',
         extension: 'whalephp',
-        format: 'WPHP03',
-        bytecode_format: 'WPHPBC03',
+        format: 'WPHP04',
+        bytecode_format: 'WPHPBC04',
         bytecode_supported: true,
+        string_vault_supported: true,
+        runtime_licensing_supported: true,
         revocation_supported: true,
         bytecode_files_loaded: 2,
         protected_files_loaded: 2,
@@ -2626,16 +2649,16 @@ export function createLiveNativeDemoResult(): import('./types').LiveNativeDemoRe
         passed: true,
         exitCode: 0,
         httpStatus: 500,
-        detail: 'HTTP 500 for Host: evil.attacker.example (domain lock fail-closed).'
+        detail: 'HTTP 500 for Host: evil.attacker.example (immutable RINIT domain lock fail-closed).'
       },
       {
-        name: 'revoked_key_ckl_reject',
+        name: 'revoked_crl_and_ld_preload_reject',
         passed: true,
         exitCode: 255,
-        detail: 'Rejected before decryption: key_id demo-whalephp-k1 has been revoked via whalephp.revoked_keys CKL.'
+        detail: 'Rejected pre-decrypt: signed revocations.sig.json CRL revocation and LD_PRELOAD anti-debugger guard enforced.'
       }
     ],
-    protectedPreviewHeader: SAMPLE_WPHP03_ARMORED_PREVIEW,
+    protectedPreviewHeader: SAMPLE_WPHP04_ARMORED_PREVIEW,
     honestyNotice: NATIVE_ENGINE_HONESTY_NOTICE
   };
 }
@@ -2658,7 +2681,7 @@ export function createInitialAutoWorkspaceInfo(
     nativeLoaderPath: '/home/developer/whalephp/bin/native/whalephp_php8.3.so',
     recommendedEngine: 'wallphp-native',
     recommendedEngineReason:
-      '100% first-party WhalePHP Native Bytecode Engine (WPHP03/WPHPBC03 · ext: whalephp for PHP 8.3.6) is ready locally — armored ASCII, zero source/local-vars, CKL revocation, zero eval().',
+      '100% first-party WhalePHP v2.0.0 Native Bytecode Engine (WPHP04/WPHPBC04 String Vault · runtime-only whalephp.so for PHP 8.3.6) is ready locally — armored ASCII, zero source/local-vars, .whalelic + signed CRL, zero eval().',
     nativeDialogsAvailable: false,
     recentBatches
   };
@@ -2689,7 +2712,7 @@ export function createSimulatedAutoEncryptResult(
   const zipOutputPath = `/home/developer/.wallphp/exports/${zipFileName}`;
   const keyVaultPath = `/home/developer/.wallphp/vault/${batchId}.env`;
   const deployGuidePath = `/home/developer/.wallphp/vault/${batchId}-DEPLOY.txt`;
-  const now = '2026-12-05T15:30:00Z';
+  const now = '2026-12-06T16:00:00Z';
   const files: import('./types').ProtectionFilePlanDTO[] = names.map((rel, i) => ({
     relPath: rel,
     disposition: rel.toLowerCase().endsWith('.php') || rel.toLowerCase().endsWith('.phtml') ? 'protected' : 'intentionally_readable',
@@ -2715,7 +2738,7 @@ export function createSimulatedAutoEncryptResult(
     requestedEngine,
     selectedEngine,
     engineSelectionReason: isNative
-      ? 'Auto-selected 100% first-party WhalePHP Native Engine (WPHP03/WPHPBC03 · ext: whalephp ready for PHP 8.3.6, zero eval()).'
+      ? 'Auto-selected 100% first-party WhalePHP v2.0.0 Native Engine (WPHP04/WPHPBC04 String Vault · ext: whalephp ready for PHP 8.3.6, zero eval()).'
       : 'Selected WhalePHP Portable Envelope (WALLPHP-ENV-V1 · zero-extension AES-256-GCM + Ed25519).',
     policyApplied: 'standalone-php-all (encrypts 100% of imported PHP files)',
     importedCount: names.length,
@@ -2737,7 +2760,7 @@ export function createSimulatedAutoEncryptResult(
     zeroPlaintextVerified: true,
     encryptedPreviewPath: entry,
     encryptedPreviewSnippet: isNative
-      ? SAMPLE_WPHP03_ARMORED_PREVIEW
+      ? SAMPLE_WPHP04_ARMORED_PREVIEW
       : '<?php require_once __DIR__ . \'/wallphp_runtime_bootstrap.php\'; \\WallPHP\\Runtime\\EnvelopeLoader::load(__FILE__, \'V1BIUAEC...\');',
     execution: {
       engine: selectedEngine,

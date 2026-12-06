@@ -791,6 +791,7 @@ func TestDesktopAppPlanProtectionAndExecuteEndToEnd(t *testing.T) {
 		t.Fatalf("ProtectionPlanResult marshaled null slice: %s", string(planRaw))
 	}
 	assertFilesUnchanged(t, srcDir, origHashes)
+	grantTestProLicense(t, desktop)
 
 	// 3. Negative ExecuteProtection checks
 	if _, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
@@ -928,6 +929,7 @@ func TestDesktopAppPlanProtectionAndExecuteEndToEnd(t *testing.T) {
 
 func TestDesktopAppExecuteProtectionZIPToZIP(t *testing.T) {
 	desktop, dataDir := newTestDesktopApp(t)
+	grantTestProLicense(t, desktop)
 	srcDir, _ := createRunnableLaravelFixture(t)
 
 	// Build a real verified input ZIP archive
@@ -1072,6 +1074,7 @@ func TestDesktopAppRunLiveProtectionDemo(t *testing.T) {
 
 func TestDesktopAppSingleFileAndFirstPartyEngines(t *testing.T) {
 	desktop, dataDir := newTestDesktopApp(t)
+	grantTestProLicense(t, desktop)
 
 	// 1. single_file mode PlanProtection + ExecuteProtection
 	singleSrcDir := t.TempDir()

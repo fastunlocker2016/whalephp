@@ -20,6 +20,7 @@ import (
 	"github.com/fastunlocker2016/whalephp/internal/config"
 	"github.com/fastunlocker2016/whalephp/internal/licensing"
 	"github.com/fastunlocker2016/whalephp/internal/ownerapi"
+	mysqlstore "github.com/fastunlocker2016/whalephp/internal/storage/mysql"
 	"github.com/fastunlocker2016/whalephp/internal/version"
 )
 
@@ -28,9 +29,17 @@ const defaultSigningKeyID = "wallphp_lic_ed25519_2026q4"
 type runtimeSettings struct {
 	apiCfg         config.OwnerAPIConfig
 	server         *ownerapi.Server
+	mysqlDB        *mysqlstore.DB
+	storageBackend string
 	keyID          string
 	ephemeralMode  bool
 	enabledBilling []string
+}
+
+func (r *runtimeSettings) Close() {
+	if r != nil && r.mysqlDB != nil {
+		_ = r.mysqlDB.Close()
+	}
 }
 
 func main() {
@@ -43,6 +52,7 @@ func main() {
 		logger.Error("owner API startup rejected (fail-closed)", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+	defer rt.Close()
 
 	httpServer := &http.Server{
 		Addr:              rt.apiCfg.ListenAddr,
@@ -63,6 +73,7 @@ func main() {
 			slog.String("version", buildInfo.Version),
 			slog.String("commit", buildInfo.Commit),
 			slog.String("addr", rt.apiCfg.ListenAddr),
+			slog.String("storage_backend", rt.storageBackend),
 			slog.String("signing_key_id", rt.keyID),
 			slog.Bool("dev_ephemeral_keys", rt.ephemeralMode),
 			slog.Any("enabled_billing_providers", rt.enabledBilling),
@@ -124,6 +135,7 @@ func buildRuntimeFromEnv(getenv func(string) string, logger *slog.Logger) (*runt
 	}
 
 	ephemeralMode := strings.EqualFold(strings.TrimSpace(getenv("WALLPHP_DEV_EPHEMERAL_KEYS")), "true")
+	devMemoryStore := ephemeralMode || strings.EqualFold(strings.TrimSpace(getenv("WALLPHP_DEV_MEMORY_STORE")), "true")
 	privKeyB64 := strings.TrimSpace(getenv("WALLPHP_ED25519_PRIVATE_KEY_B64"))
 
 	var signer *licensing.Signer
@@ -170,9 +182,32 @@ func buildRuntimeFromEnv(getenv func(string) string, logger *slog.Logger) (*runt
 		}
 	}
 
+	var licStore licensing.Store
+	var eventStore billing.EventStore
+	var mysqlDB *mysqlstore.DB
+	storageBackend := "memory-dev"
+
+	mysqlDSN := strings.TrimSpace(getenv("WALLPHP_MYSQL_DSN"))
+	if mysqlDSN != "" {
+		db, openErr := mysqlstore.Open(context.Background(), mysqlDSN)
+		if openErr != nil {
+			return nil, fmt.Errorf("connect MySQL 8.x owner database: %w", openErr)
+		}
+		mysqlDB = db
+		licStore = db.Licensing()
+		eventStore = db.Webhooks()
+		storageBackend = "mysql8"
+	} else if devMemoryStore {
+		licStore = licensing.NewMemoryStore()
+		eventStore = billing.NewMemoryEventStore()
+		logger.Warn("using ephemeral in-memory storage backend; configure WALLPHP_MYSQL_DSN for production MySQL 8.x")
+	} else {
+		return nil, errors.New("WALLPHP_MYSQL_DSN is required in production (set WALLPHP_DEV_MEMORY_STORE=true or WALLPHP_DEV_EPHEMERAL_KEYS=true for local dev only)")
+	}
+
 	ring := licensing.NewKeyRing()
 	licSvc, err := licensing.NewService(licensing.ServiceConfig{
-		Store:      licensing.NewMemoryStore(),
+		Store:      licStore,
 		Signer:     signer,
 		KeyRing:    ring,
 		Clock:      clock.SystemClock{},
@@ -180,6 +215,9 @@ func buildRuntimeFromEnv(getenv func(string) string, logger *slog.Logger) (*runt
 		DeviceSalt: deviceSalt,
 	})
 	if err != nil {
+		if mysqlDB != nil {
+			_ = mysqlDB.Close()
+		}
 		return nil, fmt.Errorf("initialize licensing service: %w", err)
 	}
 
@@ -237,7 +275,7 @@ func buildRuntimeFromEnv(getenv func(string) string, logger *slog.Logger) (*runt
 
 	processor, err := billing.NewWebhookProcessor(
 		registry,
-		billing.NewMemoryEventStore(),
+		eventStore,
 		ownerapi.NewLicenseBridge(licSvc),
 		clock.SystemClock{},
 	)
@@ -251,6 +289,7 @@ func buildRuntimeFromEnv(getenv func(string) string, logger *slog.Logger) (*runt
 		TrustProxyHeaders: strings.EqualFold(strings.TrimSpace(getenv("WALLPHP_TRUST_PROXY_HEADERS")), "true"),
 		Licensing:         licSvc,
 		Webhooks:          processor,
+		BillingRegistry:   registry,
 		Clock:             clock.SystemClock{},
 		Logger:            logger,
 	})
@@ -261,6 +300,8 @@ func buildRuntimeFromEnv(getenv func(string) string, logger *slog.Logger) (*runt
 	return &runtimeSettings{
 		apiCfg:         apiCfg,
 		server:         srv,
+		mysqlDB:        mysqlDB,
+		storageBackend: storageBackend,
 		keyID:          keyID,
 		ephemeralMode:  ephemeralMode,
 		enabledBilling: registry.Names(),

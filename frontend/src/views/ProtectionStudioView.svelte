@@ -46,11 +46,11 @@
   const ENGINE_OPTIONS: EngineOption[] = [
     {
       id: 'wallphp-native',
-      name: 'WhalePHP Native Engine (whalephp · WPHP03 Armored Bytecode)',
+      name: 'WhalePHP Native Engine (whalephp · WPHP04 String-Vault Bytecode)',
       badge: 'Verified',
-      spec: '100% First-Party Rust OpenSSL 3 + C Zend Extension (whalephp) · /* WHALEPHP:B64:... WHALEPHP:END */ · WPHPBC03 · CKL Revocation · Zero eval()',
+      spec: '100% First-Party Rust OpenSSL 3 + Hardened Runtime-Only C Zend Extension (whalephp) · WPHPBC04 String Vault · .whalelic + Signed CRL · 1 ELF Symbol · Zero eval()',
       description:
-        'Our own 100% first-party PHP bytecode compiler & native Zend loader (whalephp.so / php_whalephp.dll). Precompiles PHP into semantic-stripped WPHPBC03 binary AST-bytecode (0 source, 0 docblocks, 0 local variable names, 0 disk filenames), armors it in 7-bit ASCII Base64 with Ed25519 + AES-256-GCM + HKDF-SHA256, and executes in RAM with domain locks, expiry, CKL revocation, and immediate memory cleansing.'
+        'Our own 100% first-party PHP bytecode compiler & hardened runtime-only Zend loader (whalephp.so / php_whalephp.dll). Precompiles PHP into WPHPBC04 binary AST-bytecode with keyed string-literal vaulting and optional final-class private-symbol stripping (0 source, 0 docblocks, 0 local variable names, 0 plaintext strings), armors it in 7-bit ASCII Base64 with Ed25519 + AES-256-GCM + HKDF-SHA256, and enforces .whalelic runtime licenses, Ed25519 signed CRLs, and pre-decrypt anti-debugger guards.'
     },
     {
       id: 'sealed-envelope',
@@ -73,6 +73,7 @@
   let autoEncrypting = $state(false);
   let downloadingBatchId = $state<string | null>(null);
   let autoResult = $state<AutoEncryptResult | null>(null);
+  let evaluationModeActive = $state(false);
 
   let multiFileInputEl: HTMLInputElement | null = null;
   let folderInputEl: HTMLInputElement | null = null;
@@ -88,6 +89,10 @@
   let allowedDomain = $state('localhost,127.0.0.1');
   let expiresAtUnix = $state('');
   let strictRuntime = $state(true);
+  let stringVault = $state(true);
+  let stripPrivateSymbols = $state(false);
+  let requireRuntimeLicense = $state(false);
+  let evaluationDemo = $state(false);
   let protectRoutes = $state(false);
   let attachAiDirectives = $state(true);
   let runLiveTest = $state(true);
@@ -188,9 +193,18 @@
 
   async function loadAutoWorkspace() {
     try {
-      const info = await bridge.GetAutoWorkspaceInfo();
+      const [info, billingInfo] = await Promise.all([
+        bridge.GetAutoWorkspaceInfo(),
+        bridge.GetBillingStatus().catch(() => null)
+      ]);
       workspaceInfo = info;
       autoHistory = info.recentBatches ?? [];
+      if (billingInfo) {
+        evaluationModeActive = Boolean(billingInfo.evaluationMode);
+        if (billingInfo.evaluationMode) {
+          evaluationDemo = true;
+        }
+      }
       if (!pathsInitialized && info.dataDir) {
         pathsInitialized = true;
         const sep = info.hostOs === 'windows' ? '\\' : '/';
@@ -366,6 +380,10 @@
         allowedDomain: allowedDomain.trim() || undefined,
         expiresAtUnix: Number.isFinite(parsedExpiry) && parsedExpiry > 0 ? parsedExpiry : 0,
         strictRuntime,
+        stringVault,
+        stripPrivateSymbols,
+        requireRuntimeLicense,
+        evaluationDemo,
         attachAiDirectives,
         runLiveTest: autoRunLiveTest,
         runHttpTest: autoRunLiveTest && runHttpTest
@@ -393,6 +411,10 @@
         allowedDomain: allowedDomain.trim() || undefined,
         expiresAtUnix: Number.isFinite(parsedExpiry) && parsedExpiry > 0 ? parsedExpiry : 0,
         strictRuntime,
+        stringVault,
+        stripPrivateSymbols,
+        requireRuntimeLicense,
+        evaluationDemo,
         attachAiDirectives,
         runLiveTest: autoRunLiveTest,
         runHttpTest: autoRunLiveTest && runHttpTest
@@ -596,7 +618,11 @@ echo json_encode([
           engine === 'wallphp-native' && Number.isFinite(parsedExpiry) && parsedExpiry > 0
             ? parsedExpiry
             : 0,
-        strictRuntime: engine === 'wallphp-native' ? strictRuntime : undefined
+        strictRuntime: engine === 'wallphp-native' ? strictRuntime : undefined,
+        stringVault: engine === 'wallphp-native' ? stringVault : undefined,
+        stripPrivateSymbols: engine === 'wallphp-native' ? stripPrivateSymbols : false,
+        requireRuntimeLicense: engine === 'wallphp-native' ? requireRuntimeLicense : false,
+        evaluationDemo
       });
       executeResult = result;
       liveValidationOverride = null;
@@ -615,7 +641,7 @@ echo json_encode([
     runningNativeDemo = true;
     error = null;
     statusNotice =
-      'Encrypting PHP app with WhalePHP Native Engine (Rust WPHP03) and launching live PHP HTTP server with whalephp...';
+      'Encrypting PHP app with WhalePHP Native Engine (Rust WPHP04) and launching live PHP HTTP server with whalephp...';
     try {
       const result = await bridge.RunLiveNativeProtectionDemo();
       nativeDemoResult = result;
@@ -740,9 +766,17 @@ echo json_encode([
   <!-- Mandatory Honest Security Boundary Banner -->
   <Banner
     variant="info"
-    title="100% First-Party WhalePHP v1.0.0 Protection Architecture & Honest Security Boundary"
+    title="100% First-Party WhalePHP v2.0.0 Licensed Protection Architecture & Honest Security Boundary"
     message={activeHonestyNotice}
   />
+
+  {#if evaluationModeActive}
+    <Banner
+      variant="warning"
+      title="Limited Evaluation Mode — 7-Day Watermarked Demo Active"
+      message="Read-only inspection, dry-run plans, and 7-day watermarked demo builds are free. Activate a Pro or Enterprise .walllic license in Billing & Licensing to unlock unrestricted production WPHP04 encryption and exports."
+    />
+  {/if}
 
   {#if error}
     <Banner variant="error" title="Protection pipeline blocked" message={error} />
@@ -760,7 +794,7 @@ echo json_encode([
           Automated Multi-File PHP Import &amp; 1-Click Encryption
         </h2>
         <p class="text-caption text-secondary" style="margin: 2px 0 0;">
-          Import 1 or multiple PHP files, an entire project folder, or a ZIP archive. WhalePHP handles import staging, isolated WPHP03 output, verified ZIP export, 0600 key vault storage, and live PHP testing automatically.
+          Import 1 or multiple PHP files, an entire project folder, or a ZIP archive. WhalePHP handles import staging, isolated WPHP04 string-vault output, verified ZIP export, 0600 key vault storage, and live PHP testing automatically.
         </p>
       </div>
       <StatusBadge
@@ -817,7 +851,7 @@ echo json_encode([
           : 'Drag & drop one or multiple .php files (or a .zip archive) here'}
       </div>
       <p class="text-caption text-secondary" style="margin: 0; max-width: 560px;">
-        Originals are never modified. Files are staged automatically, encrypted with WhalePHP's first-party WPHP03 engine, packaged into a SHA-256 verified ZIP, and verified live on PHP.
+        Originals are never modified. Files are staged automatically, encrypted with WhalePHP's first-party WPHP04 string-vault engine, packaged into a SHA-256 verified ZIP, and verified live on PHP.
       </p>
       <div class="drop-zone-actions">
         <button
@@ -870,12 +904,12 @@ echo json_encode([
         <label for="auto-engine-select" class="field-label">Automatic Protection Engine</label>
         <select id="auto-engine-select" class="select" bind:value={autoEngine}>
           <option value="auto">Auto — Best Available (Recommended)</option>
-          <option value="wallphp-native">WhalePHP Native Engine (WPHP03 Armored Bytecode · Rust + whalephp · Zero eval)</option>
+          <option value="wallphp-native">WhalePHP Native Engine (WPHP04 String-Vault Bytecode · Rust + whalephp · Zero eval)</option>
           <option value="sealed-envelope">WhalePHP Portable Envelope (WALLPHP-ENV-V1 · Zero-Extension Fallback)</option>
         </select>
         <span class="field-hint">
           {workspaceInfo?.recommendedEngineReason ||
-            'Auto picks WhalePHP Native Engine (WPHP03) when whalephp is ready, or Portable Envelope for immediate Windows/Linux PHP execution.'}
+            'Auto picks WhalePHP Native Engine (WPHP04) when whalephp is ready, or Portable Envelope for immediate Windows/Linux PHP execution.'}
         </span>
       </div>
 
@@ -887,6 +921,10 @@ echo json_encode([
         <label class="checkbox-item">
           <input id="opt-auto-live-verify" type="checkbox" bind:checked={autoRunLiveTest} />
           <span><strong>Auto-verify live PHP execution</strong> &amp; plaintext output parity after encryption</span>
+        </label>
+        <label class="checkbox-item">
+          <input id="opt-auto-eval-demo" type="checkbox" bind:checked={evaluationDemo} />
+          <span><strong>7-Day Watermarked Evaluation Demo</strong> (free without Pro/Enterprise .walllic)</span>
         </label>
       </div>
     </div>
@@ -1167,7 +1205,7 @@ echo json_encode([
     <section class="panel" aria-labelledby="native-demo-heading">
       <div class="section-header">
         <div>
-          <h2 id="native-demo-heading" class="section-title">Live WhalePHP Native Server Demo (whalephp · {nativeDemoResult.format || 'WPHP03'})</h2>
+          <h2 id="native-demo-heading" class="section-title">Live WhalePHP Native Server Demo (whalephp · {nativeDemoResult.format || 'WPHP04'})</h2>
           <div class="mono text-caption text-muted">
             {nativeDemoResult.encoderVersion} · PHP {nativeDemoResult.phpVersion} (Zend API {nativeDemoResult.zendModuleApiNo})
           </div>
@@ -1189,17 +1227,17 @@ echo json_encode([
         <div class="kpi-card">
           <div class="kpi-label">Userland eval() Used</div>
           <div class="kpi-value">{nativeDemoResult.usesUserlandEval ? 'Yes' : 'None (0)'}</div>
-          <div class="text-caption text-secondary">In-RAM WPHPBC03 zend_ast_process</div>
+          <div class="text-caption text-secondary">In-RAM WPHPBC04 String-Vault zend_ast_process</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Source &amp; Plaintext Check</div>
           <div class="kpi-value">{nativeDemoResult.sourceUnchanged && nativeDemoResult.zeroPlaintextOnDisk ? 'PASS' : 'FAIL'}</div>
-          <div class="text-caption text-secondary">0 source · 0 local vars · 0 filenames · OPcache {nativeDemoResult.opcacheCompatible ? 'OK' : 'N/A'}</div>
+          <div class="text-caption text-secondary">0 source · 0 strings · 0 local vars · OPcache {nativeDemoResult.opcacheCompatible ? 'OK' : 'N/A'}</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Fail-Closed Attack Matrix</div>
           <div class="kpi-value tabular">{nativeDemoResult.securityChecksPassed}/{nativeDemoResult.securityChecksTotal}</div>
-          <div class="text-caption text-secondary">No-loader, tamper, key, path, expiry, domain, CKL</div>
+          <div class="text-caption text-secondary">Tamper, key, path, expiry, domain, CRL, .whalelic, LD_PRELOAD</div>
         </div>
       </div>
 
@@ -1209,7 +1247,7 @@ echo json_encode([
           <pre class="code-block mono" style="max-height: 180px; overflow: auto;">{nativeDemoResult.httpOutput}</pre>
         </div>
         <div>
-          <div class="field-label" style="margin-bottom: 4px;">Encrypted Disk Artifact Preview (/* WHALEPHP:B64:... */ · {nativeDemoResult.format || 'WPHP03'})</div>
+          <div class="field-label" style="margin-bottom: 4px;">Encrypted Disk Artifact Preview (/* WHALEPHP:B64:... */ · {nativeDemoResult.format || 'WPHP04'})</div>
           <pre class="code-block mono" style="max-height: 180px; overflow: auto;">{nativeDemoResult.protectedPreviewHeader}</pre>
         </div>
       </div>
@@ -1244,7 +1282,7 @@ echo json_encode([
     <div class="section-header">
       <h2 id="engine-selector-heading" class="section-title">1. First-Party WhalePHP Protection Engine</h2>
       <span class="text-caption text-muted">
-        100% proprietary WhalePHP v1.0.0 technology · Zero third-party vendor licenses needed
+        100% proprietary WhalePHP v2.0.0 technology · Zero third-party vendor licenses needed
       </span>
     </div>
     <div class="engine-grid" role="radiogroup" aria-labelledby="engine-selector-heading">
@@ -1326,7 +1364,7 @@ echo json_encode([
               placeholder="0 (perpetual)"
             />
             <span class="field-hint">
-              Signed inside the WPHP03 Ed25519 header; expired artifacts fail closed natively before compilation.
+              Signed inside the WPHP04 Ed25519 header; expired artifacts fail closed natively before compilation.
             </span>
           </div>
         {/if}
@@ -1395,14 +1433,30 @@ echo json_encode([
       </div>
 
       <fieldset class="checkbox-fieldset">
-        <legend class="field-label" style="padding: 0 4px;">Pipeline &amp; Security Policy Options</legend>
+        <legend class="field-label" style="padding: 0 4px;">Pipeline &amp; WPHP04 Security Policy Options</legend>
         <div class="checkbox-grid">
           {#if engine === 'wallphp-native'}
             <label class="checkbox-item">
               <input id="opt-strict-runtime" type="checkbox" bind:checked={strictRuntime} />
-              <span>Enforce Strict Anti-Debugger &amp; Anti-Introspection Guard (blocks <span class="mono">xdebug</span>, <span class="mono">vld</span>, <span class="mono">uopz</span>, <span class="mono">TracerPid</span>)</span>
+              <span>Enforce Pre-Decrypt Anti-Debugger &amp; Anti-Introspection Guard (blocks <span class="mono">xdebug</span>, <span class="mono">vld</span>, <span class="mono">uopz</span>, <span class="mono">LD_PRELOAD</span>, <span class="mono">TracerPid</span>)</span>
+            </label>
+            <label class="checkbox-item">
+              <input id="opt-string-vault" type="checkbox" bind:checked={stringVault} />
+              <span>Enable <strong>WPHPBC04 String-Literal Vault</strong> (HKDF/SHA-256-CTR keyed masking of every string literal)</span>
+            </label>
+            <label class="checkbox-item">
+              <input id="opt-strip-private-symbols" type="checkbox" bind:checked={stripPrivateSymbols} />
+              <span>Opt-in <strong>Final-Class Private-Symbol Strip</strong> (alpha-renames <span class="mono">private</span> methods/properties/constants on <span class="mono">final class</span>)</span>
+            </label>
+            <label class="checkbox-item">
+              <input id="opt-require-license" type="checkbox" bind:checked={requireRuntimeLicense} />
+              <span>Require Verified Customer <span class="mono">.whalelic</span> Runtime License in <span class="mono">whalephp.so</span></span>
             </label>
           {/if}
+          <label class="checkbox-item">
+            <input id="opt-eval-demo" type="checkbox" bind:checked={evaluationDemo} />
+            <span>Build as <strong>7-Day Watermarked Evaluation Demo</strong> (free in Limited Evaluation Mode)</span>
+          </label>
           <label class="checkbox-item">
             <input id="opt-attach-ai-directives" type="checkbox" bind:checked={attachAiDirectives} />
             <span>Attach Static AI Opt-Out Directives (<span class="mono">robots.txt</span>, <span class="mono">ai.txt</span>, <span class="mono">.aiignore</span>)</span>

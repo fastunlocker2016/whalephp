@@ -1,7 +1,7 @@
 {
   "name": "whalephp/ext-whalephp",
   "type": "php-ext",
-  "description": "WhalePHP first-party native PHP Zend Engine loader extension for WPHP03 armored binary AST-bytecode (PHP 8.1-8.5)",
+  "description": "WhalePHP v2.0.0 first-party hardened PHP Zend Engine loader extension for WPHP04 string-vault binary AST-bytecode, .whalelic licensing & signed CRL (PHP 8.1-8.5)",
   "license": "Proprietary",
   "require": {
     "php": "^8.1"

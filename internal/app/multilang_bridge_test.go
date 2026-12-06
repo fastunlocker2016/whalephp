@@ -7,6 +7,7 @@ import (
 
 func TestDesktopAppMultiLangCodeStudioAndAutoProtectBytecode(t *testing.T) {
 	desktop, _ := newTestDesktopApp(t)
+	grantTestProLicense(t, desktop)
 
 	// 1. Negative test: path traversal rejected
 	if _, err := desktop.PlanProjectGeneration(MultiLangGenerateRequest{

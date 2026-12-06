@@ -299,7 +299,17 @@ export interface MoRProviderSummary {
 }
 
 export interface BillingStatusResponse {
-  licenseStatus: 'Active' | 'Offline Grace' | 'Expired' | 'Unlicensed / Free Tier' | 'Revoked';
+  licenseStatus:
+    | 'Active'
+    | 'Offline Grace'
+    | 'Expired'
+    | 'Unlicensed / Free Tier'
+    | 'Limited Evaluation Mode'
+    | 'Revoked'
+    | string;
+  tier?: 'evaluation' | 'pro' | 'enterprise' | string;
+  evaluationMode?: boolean;
+  licenseId?: string;
   planTier: string;
   keyId: string;
   signatureVerified: boolean;
@@ -309,6 +319,12 @@ export interface BillingStatusResponse {
   expiresAt: string;
   offlineGraceDaysRemaining: number;
   deviceHashPrefix: string;
+  machineFingerprintPrefix?: string;
+  ownerApiUrl?: string;
+  lastOnlineSyncAt?: string;
+  crlSynced?: boolean;
+  crlRevokedCount?: number;
+  clockWatermarkUnix?: number;
   unlockedSkills: string[];
   activeProvider: 'paddle' | 'polar' | 'stripe';
   portalUrl: string;
@@ -320,12 +336,93 @@ export interface BillingStatusResponse {
 export interface LicenseVerificationResult {
   valid: boolean;
   verdict: string;
+  tier?: string;
+  licenseId?: string;
   keyId: string;
   planCode: string;
   status: string;
   expiresAt: string;
   unlockedSkills: string[];
   detail: string;
+}
+
+export interface OnlineActivateRequest {
+  ownerApiUrl: string;
+  licenseKey: string;
+  deviceLabel?: string;
+}
+
+export interface OnlineRefreshRequest {
+  ownerApiUrl?: string;
+  licenseKey?: string;
+}
+
+export interface OnlineDeactivateRequest {
+  ownerApiUrl?: string;
+  licenseKey?: string;
+}
+
+export interface CRLSyncResult {
+  verified: boolean;
+  keyId: string;
+  revokedKeysCount: number;
+  revokedLicenseCount: number;
+  validUntil: string;
+  activeLicenseValid: boolean;
+  detail: string;
+}
+
+export interface RuntimeAppLicenseRequest {
+  licenseId?: string;
+  productId: string;
+  planCode: string;
+  customerIdentifier?: string;
+  allowedDomains?: string[];
+  allowedServerIps?: string[];
+  features?: string[];
+  machineFingerprintSha256?: string;
+  minPhpId?: number;
+  maxPhpId?: number;
+  validDays?: number;
+  keyId?: string;
+  signingSeedHex?: string;
+  outputPath?: string;
+}
+
+export interface RuntimeAppLicenseResult {
+  licenseId: string;
+  productId: string;
+  planCode: string;
+  keyId: string;
+  publicKeyHex: string;
+  expiresAt: string;
+  outputPath?: string;
+  signedJson: string;
+  generatedNewKey: boolean;
+}
+
+export interface SignCRLRequest {
+  keyId: string;
+  signingSeedHex: string;
+  revokedKeyIds?: string[];
+  revokedLicenseIds?: string[];
+  validDays?: number;
+  outputPath?: string;
+}
+
+export interface SignCRLResult {
+  keyId: string;
+  publicKeyHex: string;
+  validUntil: string;
+  outputPath?: string;
+  signedJson: string;
+}
+
+export interface FeatureGateDecision {
+  allowed: boolean;
+  tier: string;
+  feature: string;
+  reason?: string;
 }
 
 export interface PrivacyPolicySection {
@@ -417,6 +514,10 @@ export interface ProtectionExecuteRequest {
   allowedDomain?: string;
   expiresAtUnix?: number;
   strictRuntime?: boolean;
+  stringVault?: boolean;
+  stripPrivateSymbols?: boolean;
+  requireRuntimeLicense?: boolean;
+  evaluationDemo?: boolean;
 }
 
 export interface TamperTestResultDTO {
@@ -788,10 +889,16 @@ export interface NativeEngineStatusResponse {
   loaderReady: boolean;
   loaderPath: string;
   loaderVersion: string;
+  buildProfile?: string;
+  builderReady?: boolean;
+  builderPath?: string;
   coreVersion: string;
   format: string;
   bytecodeSupported?: boolean;
   bytecodeFormat?: string;
+  stringVaultSupported?: boolean;
+  runtimeLicensingSupported?: boolean;
+  signedCrlSupported?: boolean;
   phpBinary: string;
   phpVersion: string;
   phpVersionId: number;
@@ -881,6 +988,10 @@ export interface AutoEncryptRequest {
   runLiveTest?: boolean;
   runHttpTest?: boolean;
   liveEntryRelPath?: string;
+  stringVault?: boolean;
+  stripPrivateSymbols?: boolean;
+  requireRuntimeLicense?: boolean;
+  evaluationDemo?: boolean;
 }
 
 export interface AutoEncryptHistoryItem {
@@ -1033,6 +1144,13 @@ export interface DesktopAppBridge {
   TogglePlugin(id: string, enabled: boolean): Promise<PluginItem>;
   GetBillingStatus(): Promise<BillingStatusResponse>;
   VerifyLicensePayload(payloadJson: string): Promise<LicenseVerificationResult>;
+  ActivateLicenseOnline(req: OnlineActivateRequest): Promise<LicenseVerificationResult>;
+  RefreshLicenseOnline(req: OnlineRefreshRequest): Promise<LicenseVerificationResult>;
+  DeactivateLicenseOnline(req: OnlineDeactivateRequest): Promise<BillingStatusResponse>;
+  SyncRevocationList(ownerApiUrl: string): Promise<CRLSyncResult>;
+  IssueRuntimeAppLicense(req: RuntimeAppLicenseRequest): Promise<RuntimeAppLicenseResult>;
+  SignRevocationListLocal(req: SignCRLRequest): Promise<SignCRLResult>;
+  CheckFeatureGate(feature: string): Promise<FeatureGateDecision>;
   GetPrivacyPolicy(): Promise<PrivacyPolicyResponse>;
   UpdateConsentPreferences(prefs: ConsentPreferences): Promise<ConsentPreferences>;
   GetVendorPreflight(): Promise<VendorPreflightResponse>;

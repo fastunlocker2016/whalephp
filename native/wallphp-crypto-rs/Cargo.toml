@@ -1,9 +1,9 @@
 [package]
 name = "wallphp-crypto"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
 license = "Proprietary"
-description = "WhalePHP First-Party Native PHP Bytecode & Encryption Core (WPHP03-Armored/WPHP02/WPHP01: AES-256-GCM + Ed25519 + HKDF-SHA256 via vetted OpenSSL 3 libcrypto)"
+description = "WhalePHP v2.0.0 First-Party Native PHP Bytecode, Runtime Licensing (.whalelic/CRL) & Encryption Core (WPHP04/WPHP03/WPHP02/WPHP01: AES-256-GCM + Ed25519 + HKDF-SHA256 via vetted OpenSSL 3 libcrypto)"
 
 [lib]
 name = "wallphp_crypto"
@@ -15,6 +15,7 @@ path = "src/bin/wallphp_encoder.rs"
 
 [profile.release]
 opt-level = 3
-lto = false
+lto = "fat"
+codegen-units = 1
 strip = "symbols"
 panic = "abort"

@@ -146,7 +146,7 @@ jobs:
           }
           Set-Content -Path bin/SHA256SUMS.txt -Value ($lines -join "`n") -Encoding UTF8
 
-      - name: Build Rust WPHP03 Native Encoder for Windows
+      - name: Build Rust WPHP04 Native Encoder for Windows
         shell: pwsh
         run: |
           $candidates = @(
@@ -244,14 +244,15 @@ jobs:
           fi
           echo "PHP_CFG=$PHP_CFG" >> "$GITHUB_ENV"
 
-      - name: Build and live-test whalephp_php${{ matrix.php-version }}.so
+      - name: Build and live-test whalephp_php${{ matrix.php-version }}.so (runtime-only + builder, 1-symbol ELF gate)
         run: |
           cargo test --manifest-path native/wallphp-crypto-rs/Cargo.toml
-          make -C native/wallphp-zend-ext PHP_CONFIG="$PHP_CFG" all
+          make -C native/wallphp-zend-ext PHP_CONFIG="$PHP_CFG" all check-exports
           mkdir -p frontend/dist dist
           printf '<!doctype html>\n<title>WhalePHP CI placeholder</title>\n' > frontend/dist/index.html
           go test -v -race -count=1 ./internal/nativeengine/...
           cp "bin/native/whalephp_php${{ matrix.php-version }}.so" "dist/whalephp_php${{ matrix.php-version }}-linux-amd64.so"
+          cp "bin/native/whalephp_builder_php${{ matrix.php-version }}.so" "dist/whalephp_builder_php${{ matrix.php-version }}-linux-amd64.so"
           if [ "${{ matrix.php-version }}" = "8.3" ]; then
             cp "bin/native/wallphp-encoder" "dist/wallphp-encoder-linux-amd64"
           fi
@@ -300,7 +301,7 @@ jobs:
               "tag": os.environ["TAG"],
               "git_commit": os.environ["SHA"],
               "built_at_utc": os.environ["BDATE"],
-              "native_format": "WPHP03 (ASCII-Armored WPHPBC03 AST-Bytecode + AES-256-GCM + Ed25519 + HKDF-SHA256)",
+              "native_format": "WPHP04 (WPHPBC04 String-Vault Bytecode + .whalelic Runtime Licensing + Signed CRL + AES-256-GCM + Ed25519 + HKDF-SHA256)",
               "php_loader_abi_verified": ["8.1", "8.2", "8.3", "8.4", "8.5"],
               "artifacts_sha256": sums,
           }
@@ -327,4 +328,4 @@ jobs:
         run: |
           gh release create "$TAG" release-assets/* \
             --title "WhalePHP $TAG" \
-            --notes "Automated verified WhalePHP $VER release including Windows Auto-Installer (with bundled Rust wallphp-encoder.exe), Ubuntu/Windows Desktop/CLI/API, Linux PHP 8.1–8.5 native Zend loaders (whalephp_php8.x.so · WPHP03/WPHPBC03), consolidated SHA256SUMS.txt, and build-provenance.json. See CHANGELOG.md and SECURITY.md."
+            --notes "Automated verified WhalePHP $VER release including Windows Auto-Installer (with bundled Rust wallphp-encoder.exe), Ubuntu/Windows Desktop/CLI/API, Linux PHP 8.1–8.5 hardened runtime-only & builder native Zend loaders (whalephp_php8.x.so · WPHP04/WPHPBC04 String Vault + .whalelic + Signed CRL + 1-symbol ELF lockdown), consolidated SHA256SUMS.txt, and build-provenance.json. See CHANGELOG.md and SECURITY.md."

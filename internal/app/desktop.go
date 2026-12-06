@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -132,7 +131,15 @@ type DesktopApp struct {
 	skillPackStates      map[string]bool
 	loadedSkillPacks     []skills.LoadedSkillPack
 	verifiedLicense      *licensing.Entitlement
+	deviceIDHash         string
 	deviceHashPrefix     string
+	machineFP            string
+	cachedCRL            *licensing.SignedRevocationList
+	ownerAPIURL          string
+	lastOnlineSyncAt     *time.Time
+	watermarkUnix        int64
+	watermarkTampered    bool
+	licenseDiag          string
 	ephemeralKeys        map[string]ephemeralBuildKey
 	ephemeralOrder       []string
 }
@@ -203,9 +210,9 @@ func NewDesktopAppWithOptions(cfg config.DesktopConfig, repoRoot string, opts ..
 
 	trustedPluginKeys := extractPublicKeyMap(dOpts.keyRing)
 
-	host, _ := os.Hostname()
-	devHash := licensing.HashDeviceID(host+"|"+runtime.GOOS+"|"+runtime.GOARCH, "wallphp-local-desktop-v1")
+	devHash := licensing.CurrentDeviceIDHash(licensing.DefaultDeviceSalt)
 	devPrefix := "sha256:" + devHash[:12] + "..."
+	machineFP := licensing.CurrentMachineFingerprintSHA256()
 
 	if dOpts.bootstrapMgr == nil {
 		dOpts.bootstrapMgr = bootstrap.NewManager(bootstrap.Options{
@@ -236,11 +243,14 @@ func NewDesktopAppWithOptions(cfg config.DesktopConfig, repoRoot string, opts ..
 		jobReports:           make(map[string]*InspectionReport),
 		projectStats:         make(map[string]projectScanStats),
 		skillPackStates:      make(map[string]bool),
+		deviceIDHash:         devHash,
 		deviceHashPrefix:     devPrefix,
+		machineFP:            machineFP,
 		ephemeralKeys:        make(map[string]ephemeralBuildKey),
 	}
 
 	app.loadPersistedPreferences(initCtx)
+	app.loadPersistedLicenseState(initCtx)
 	app.refreshSkillPacksLocked()
 	app.loadPersistedPluginStates(initCtx)
 	if activePHP := app.bootstrapMgr.ResolveActivePHPPath(initCtx); activePHP != "" {
@@ -365,8 +375,8 @@ func (a *DesktopApp) GetOverview() (OverviewResponse, error) {
 		WorkspaceWarning{
 			ID:          "info-whalephp-native-engine",
 			Severity:    "info",
-			Title:       "100% First-Party WhalePHP v1.0.0 Native Engine (WPHP03 Armored Bytecode)",
-			Detail:      "WhalePHP compiles and seals PHP natively with its own Rust OpenSSL 3 encoder and C Zend extension (whalephp) into /* WHALEPHP:B64:... WHALEPHP:END */ WPHPBC03 binary AST-bytecode — zero PHP source, zero docblocks, zero local variable names, zero disk filenames, CKL key revocation, and zero third-party licenses.",
+			Title:       "100% First-Party WhalePHP v2.0.0 Native Engine (WPHP04 Armored Bytecode & Licensing)",
+			Detail:      "WhalePHP compiles and seals PHP natively with its own Rust OpenSSL 3 encoder and hardened runtime-only C Zend extension (whalephp, 1 exported ELF symbol) into /* WHALEPHP:B64:... WHALEPHP:END */ WPHPBC04 String-Vault bytecode with .whalelic runtime licensing, Ed25519 Signed CRL, HMAC anti-rollback watermark, pre-decrypt anti-debugger guards, and zero third-party licenses.",
 			ActionLabel: "Open Protection Studio",
 			TargetView:  "protection",
 		},
@@ -1174,11 +1184,33 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 	a.mu.RLock()
 	lic := a.verifiedLicense
 	devPrefix := a.deviceHashPrefix
+	machineFP := a.machineFP
+	ownerURL := a.ownerAPIURL
+	lastSync := a.lastOnlineSyncAt
+	crl := a.cachedCRL
+	wm := a.watermarkUnix
+	tampered := a.watermarkTampered
 	a.mu.RUnlock()
 
+	fpPrefix := ""
+	if len(machineFP) >= 12 {
+		fpPrefix = "sha256:" + machineFP[:12] + "..."
+	}
+	crlSynced := crl != nil
+	crlCount := 0
+	if crl != nil {
+		crlCount = len(crl.Payload.RevokedKeyIDs) + len(crl.Payload.RevokedLicenseIDs)
+	}
+	lastSyncStr := ""
+	if lastSync != nil && !lastSync.IsZero() {
+		lastSyncStr = lastSync.UTC().Format(time.RFC3339)
+	}
+
 	resp := BillingStatusResponse{
-		LicenseStatus:             "Unlicensed / Free Tier",
-		PlanTier:                  "WALLPHP Core (Local-First Free Tier)",
+		LicenseStatus:             "Limited Evaluation Mode",
+		Tier:                      licensing.TierEvaluation,
+		EvaluationMode:            true,
+		PlanTier:                  "WhalePHP Limited Evaluation (Inspect + Audit + 7-Day Demo)",
 		KeyID:                     "none",
 		SignatureVerified:         false,
 		SeatsUsed:                 0,
@@ -1187,7 +1219,13 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 		ExpiresAt:                 "",
 		OfflineGraceDaysRemaining: 0,
 		DeviceHashPrefix:          devPrefix,
-		UnlockedSkills:            []string{},
+		MachineFingerprintPrefix:  fpPrefix,
+		OwnerAPIURL:               ownerURL,
+		LastOnlineSyncAt:          lastSyncStr,
+		CRLSynced:                 crlSynced,
+		CRLRevokedCount:           crlCount,
+		ClockWatermarkUnix:        wm,
+		UnlockedSkills:            []string{licensing.FeatureInspect, licensing.FeatureAudit, licensing.FeatureDemoEval},
 		ActiveProvider:            billing.ProviderPaddle,
 		PortalURL:                 "https://customer.paddle.example/wallphp-portal",
 		PCINotice:                 "Payment cards, VAT/GST/Sales Tax remittance, and invoices are handled exclusively on the Merchant of Record hosted checkout/portal (PCI-DSS SAQ-A). WALLPHP desktop binaries and Owner API never touch or store raw payment card numbers or CVV data.",
@@ -1228,8 +1266,12 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 		},
 	}
 
-	if lic != nil {
+	if lic != nil && !tampered {
+		tier := licensing.EffectiveTier(true, lic.PlanCode)
 		resp.LicenseStatus = "Active"
+		resp.Tier = tier
+		resp.EvaluationMode = tier == licensing.TierEvaluation
+		resp.LicenseID = lic.LicenseID
 		resp.PlanTier = lic.PlanCode
 		resp.KeyID = lic.KeyID
 		resp.SignatureVerified = true
@@ -1241,7 +1283,16 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 		if !lic.ExpiresAt.IsZero() {
 			resp.ExpiresAt = lic.ExpiresAt.UTC().Format(time.RFC3339)
 		}
-		resp.OfflineGraceDaysRemaining = licensing.DefaultOfflineGraceHours / 24
+		graceDays := licensing.DefaultOfflineGraceHours / 24
+		if lastSync != nil && !lastSync.IsZero() {
+			rem := time.Until(lastSync.UTC().Add(time.Duration(licensing.DefaultOfflineGraceHours) * time.Hour))
+			if rem < 0 {
+				graceDays = 0
+			} else {
+				graceDays = int(rem.Hours() / 24)
+			}
+		}
+		resp.OfflineGraceDaysRemaining = graceDays
 		resp.UnlockedSkills = append([]string{}, lic.Skills...)
 	}
 
@@ -1249,7 +1300,9 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 }
 
 // VerifyLicensePayload verifies a signed WALLPHP entitlement JSON payload offline using ONLY
-// public Ed25519 keys from DesktopApp's KeyRing via licensing.Verifier (ZERO private keys in desktop).
+// public Ed25519 keys from DesktopApp's KeyRing via licensing.Verifier (ZERO private keys in desktop),
+// enforces hardware device binding, cached signed CRL, and monotonic clock watermark, and persists
+// valid `.walllic` entitlements to SQLite across restarts.
 func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificationResult, error) {
 	raw := strings.TrimSpace(payloadJson)
 	if raw == "" {
@@ -1261,6 +1314,7 @@ func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificati
 		return LicenseVerificationResult{
 			Valid:          false,
 			Verdict:        "INVALID JSON — REJECTED",
+			Tier:           licensing.TierEvaluation,
 			KeyID:          "unknown",
 			PlanCode:       "unknown",
 			Status:         string(runtimephp.StatusBlocked),
@@ -1275,6 +1329,7 @@ func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificati
 		return LicenseVerificationResult{
 			Valid:          false,
 			Verdict:        "VERIFIER UNAVAILABLE — BLOCKED",
+			Tier:           licensing.TierEvaluation,
 			KeyID:          signed.Payload.KeyID,
 			PlanCode:       signed.Payload.PlanCode,
 			Status:         string(runtimephp.StatusBlocked),
@@ -1284,7 +1339,23 @@ func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificati
 		}, nil
 	}
 
-	if vErr := verifier.Verify(signed, a.clk.Now().UTC()); vErr != nil {
+	a.mu.RLock()
+	devHash := a.deviceIDHash
+	crl := a.cachedCRL
+	wm := a.watermarkUnix
+	a.mu.RUnlock()
+
+	now := a.clk.Now().UTC()
+	var minWM time.Time
+	if wm > 0 {
+		minWM = time.Unix(wm, 0).UTC()
+	}
+	if vErr := verifier.VerifyWithOptions(signed, licensing.VerifyOptions{
+		Now:                  now,
+		ExpectedDeviceIDHash: devHash,
+		MinWatermarkUTC:      minWM,
+		CRL:                  crl,
+	}); vErr != nil {
 		keyID := signed.Payload.KeyID
 		if keyID == "" {
 			keyID = "missing"
@@ -1292,6 +1363,8 @@ func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificati
 		return LicenseVerificationResult{
 			Valid:          false,
 			Verdict:        "SIGNATURE FAILED — BLOCKED",
+			Tier:           licensing.TierEvaluation,
+			LicenseID:      signed.Payload.LicenseID,
 			KeyID:          keyID,
 			PlanCode:       signed.Payload.PlanCode,
 			Status:         string(runtimephp.StatusBlocked),
@@ -1302,13 +1375,22 @@ func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificati
 	}
 
 	norm := signed.Payload.Normalize()
+	canonicalSignedBytes, _ := json.Marshal(licensing.SignedEntitlement{
+		Payload:         norm,
+		SignatureBase64: signed.SignatureBase64,
+	})
 	a.mu.Lock()
 	a.verifiedLicense = &norm
+	a.watermarkTampered = false
+	a.licenseDiag = ""
 	a.mu.Unlock()
+	a.persistLicenseState(a.baseContext(), string(canonicalSignedBytes), nil, "", nil)
 
 	return LicenseVerificationResult{
 		Valid:          true,
 		Verdict:        "ED25519 SIGNATURE VALID",
+		Tier:           licensing.EffectiveTier(true, norm.PlanCode),
+		LicenseID:      norm.LicenseID,
 		KeyID:          norm.KeyID,
 		PlanCode:       norm.PlanCode,
 		Status:         norm.Status,

@@ -51,6 +51,7 @@ func TestAutoImportAndEncrypt_MultiFileLiveEndToEnd(t *testing.T) {
 		t.Fatalf("NewDesktopApp failed: %v", err)
 	}
 	defer desktop.Shutdown(context.Background())
+	grantTestProLicense(t, desktop)
 
 	wsInfo, err := desktop.GetAutoWorkspaceInfo()
 	if err != nil {
@@ -212,6 +213,7 @@ func TestAutoImportAndEncrypt_ZIPAndLocalPathsAndLaravelDetection(t *testing.T) 
 		t.Fatalf("NewDesktopApp failed: %v", err)
 	}
 	defer desktop.Shutdown(context.Background())
+	grantTestProLicense(t, desktop)
 
 	runLiveFalse := false
 
@@ -276,6 +278,7 @@ func TestAutoImportAndEncrypt_SecurityNegativeCases(t *testing.T) {
 		t.Fatalf("NewDesktopApp failed: %v", err)
 	}
 	defer desktop.Shutdown(context.Background())
+	grantTestProLicense(t, desktop)
 
 	runLiveFalse := false
 	cases := []struct {

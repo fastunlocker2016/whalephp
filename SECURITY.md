@@ -28,28 +28,31 @@ For production deployments, separate your repositories cleanly:
 | Layer | Control | Implementation |
 | --- | --- | --- |
 | **Developer Workstation** | Local pre-commit leak prevention | `.githooks/pre-commit` (`make install-hooks`) blocks `.env`, `.pem`/`.key`, `.keyring`, native binaries, and leaked API/WALLPHP/WHALEPHP hex secrets before commit. |
-| **CI & Supply Chain** | Automated security & vulnerability gates | `.github/workflows/security-scan.yml` runs tracked-file secret/hygiene audit, `govulncheck`, `npm audit --omit=dev --audit-level=high`, Rust `clippy -D warnings`, `AN-001`..`AN-007` static checks, and `REG-01`..`REG-12` regulation audits. |
-| **Build Pipeline** | Semantic-stripped `WPHPBC03` bytecode + isolated build | `whalephp_compile_bytecode()` strips all comments/docblocks and deterministically alpha-renames local variables (`$_w0`, `$_w1`, ...) before sealing into 7-bit ASCII `WPHP03` with opaque `sha256:<hex>` path hashes in isolated output directories; originals stay strictly read-only. |
+| **CI & Supply Chain** | Automated security, ELF lockdown & vulnerability gates | `.github/workflows/security-scan.yml` and `ci.yml` enforce tracked-file secret/hygiene audit, `govulncheck`, `npm audit --omit=dev --audit-level=high`, Rust `clippy -D warnings`, `make check-exports` (1 ELF symbol `get_module` ONLY across PHP 8.1–8.5), `AN-001`..`AN-007`, and `REG-01`..`REG-12`. |
+| **Build Pipeline** | `WPHPBC04` String-Vault bytecode + isolated build | `whalephp_builder_php8.x.so` strips comments/docblocks, alpha-renames local variables (`$_w0`, ...), applies keyed HKDF/SHA-256-CTR string-literal vaulting, and optionally strips `final class` private symbols before sealing into 7-bit ASCII `WPHP04` with opaque `sha256:<hex>` path hashes; originals stay strictly read-only. |
 | **Artifact Cryptography** | Vetted primitives (zero custom ciphers) | Per-file HKDF-SHA256 keys from 256-bit master key + 96-bit CSPRNG nonce, AES-256-GCM authenticated encryption binding `product_id`/`sha256(rel_path)`/`allowed_domain`/expiry/flags in AAD, constant-time JOSE/Claims binding, and RFC 8032 Ed25519 signature verified **before** decryption. |
 | **Artifact Integrity Audit** | Anti-nulling, secret-leak & regulation scan (`AN-001`..`AN-007`, `REG-01`..`REG-12`) | Rejects NUL bytes, `eval(base64_decode(...))` stubs, nulled bypass markers, runtime hook tamper calls, exposed `.map`/debug calls, and leaked private keys or live tokens. |
-| **Production PHP Server** | Native Zend compilation + OS hardening + CKL revocation | `whalephp.so` hooks `zend_compile_file()` + `zend_ast_process()` directly into Zend opcodes in RAM with **zero userland `eval()`**, **zero temp files**, immediate `OPENSSL_cleanse` memory zeroization, instant `whalephp.revoked_keys` / `revoked.<id>=1` CKL revocation before decryption, OS core-dump disable (`prctl(PR_SET_DUMPABLE, 0)` + `RLIMIT_CORE=0`), hostile extension/debugger rejection (`xdebug`, `vld`, `uopz`, `runkit7`, `pcov`, `zend_test`, `spx`, `xhprof`, `phpdbg`, Linux `TracerPid`), `zend_add_system_entropy()` OPcache isolation, and optional `whalephp.hide_error_paths=1`. |
+| **Production PHP Server** | Runtime-only 1-symbol `whalephp.so` + pre-decrypt guard + `.whalelic` & signed CRL | Production `whalephp.so` (`-DWHALEPHP_RUNTIME_ONLY=1`) drops all serializer code, exports ONLY `get_module`, captures SAPI host/IP immutably at `RINIT`, enforces pre-decrypt hostile-runtime blocks (`xdebug`, `vld`, `uopz`, `runkit7`, `pcov`, `phpdbg`, unknown `zend_extensions`, `LD_PRELOAD`, Frida/Valgrind/ltrace, `TracerPid`), verifies `.whalelic` + Ed25519 signed CRL + HMAC clock watermark **before** decryption, compiles in RAM with zero `eval()`, scrubs memory with `OPENSSL_cleanse`, isolates OPcache via `WPHP04-2.0.0` entropy, and optionally scrubs AST line numbers (`whalephp.scrub_debug_info=1`). |
 | **Zero-Downtime Key Rotation** | Multi-key `0600` server keyring | `whalephp.key_file` outside webroot (`chmod 0600`, owned by PHP-FPM service user) supports simultaneous `key.<key_id>.master` / `key.<key_id>.public` and `revoked.<key_id>=1` entries so keys can be rotated or revoked without downtime. |
 
 ---
 
-## 3. Production Server Key Management Rules
+## 3. Production Server Key & Runtime License Management Rules
 
-1. **Keep signing private keys offline / on the build server only.** The production PHP server NEVER receives the Ed25519 signing seed — only the Ed25519 **public key** and the AES-256 decryption master key.
-2. **Store keys outside the webroot with `0600` permissions:**
+1. **Keep signing private keys offline / on the build server only.** The production PHP server NEVER receives the Ed25519 signing seed — only the Ed25519 **public key**, the AES-256 decryption master key, the signed customer `.whalelic`, and the signed `revocations.sig.json` CRL.
+2. **Store keys and license files outside the webroot with `0600`/`0640` permissions:**
    ```ini
    ; /etc/php/8.3/fpm/conf.d/99-whalephp.ini
    extension=/usr/lib/php/whalephp/whalephp_php8.3.so
    whalephp.key_file=/etc/whalephp/production.keyring
+   whalephp.license_file=/etc/whalephp/customer.whalelic
+   whalephp.revocation_file=/etc/whalephp/revocations.sig.json
+   whalephp.require_signed_crl=1
+   whalephp.watermark_file=/var/lib/whalephp/clock.watermark
    whalephp.strict_runtime=1
    whalephp.disable_core_dumps=1
    whalephp.hide_error_paths=1
-   ; Optional emergency key revocation list (CKL):
-   ; whalephp.revoked_keys=compromised-key-2026-q4
+   whalephp.scrub_debug_info=1
    ```
    ```bash
    sudo chown root:www-data /etc/whalephp/production.keyring

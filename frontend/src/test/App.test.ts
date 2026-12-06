@@ -211,14 +211,14 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(screen.getAllByText('20230831').length).toBeGreaterThanOrEqual(2);
 
     // First-party WhalePHP Native Engine + Rust compiler present; zero third-party PHPcube/ionCube license cards
-    expect(screen.getByRole('heading', { name: /WhalePHP v1\.0\.0 First-Party Native Engine/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /WhalePHP v2\.0\.0 First-Party Native Engine/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Multi-Version PHP Support Matrix/i })).toBeInTheDocument();
     expect(screen.getByText(/Rust Compiler \(rustc \+ cargo\)/i)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'PHPcube V2' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'ionCube Encoder 15' })).not.toBeInTheDocument();
   });
 
-  it('renders provider-agnostic MoR billing, Lemon Squeezy sunset notice, and Ed25519 entitlement verifier', async () => {
+  it('renders provider-agnostic MoR billing, Lemon Squeezy sunset notice, Ed25519 verifier, CRL sync, and .whalelic generator', async () => {
     const user = userEvent.setup();
     mountApp('billing');
 
@@ -228,12 +228,32 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(screen.getByText('Merchant of Record Deprecation Notice (March 31, 2027)')).toBeInTheDocument();
     expect(screen.getAllByText(/March 31, 2027/i).length).toBeGreaterThanOrEqual(2);
 
+    // Offline .walllic Ed25519 verifier
     await user.click(screen.getByRole('button', { name: 'Verify Entitlement Payload' }));
     await screen.findByText(/ED25519 SIGNATURE VALID/i);
 
     await user.click(screen.getByRole('button', { name: 'Load Tampered Sample' }));
     await user.click(screen.getByRole('button', { name: 'Verify Entitlement Payload' }));
     await screen.findByText(/SIGNATURE FAILED — BLOCKED/i);
+
+    // Customer .whalelic runtime license generator
+    await user.click(screen.getByRole('button', { name: 'Mint Signed .whalelic' }));
+    await screen.findByText(/whalephp-license-v1/i);
+
+    // Sync Signed CRL
+    await user.click(screen.getByRole('button', { name: 'Sync Signed CRL' }));
+    await screen.findByText('Signed CRL Verified');
+
+    // Deactivate seat -> drops to Limited Evaluation Mode and disables .whalelic minting
+    await user.click(screen.getByRole('button', { name: 'Deactivate Seat' }));
+    await screen.findByText('Limited Evaluation Mode Active');
+    expect(screen.getByRole('button', { name: 'Mint Signed .whalelic' })).toBeDisabled();
+
+    // Online re-activation unlocks Pro/Enterprise again
+    await user.type(screen.getByLabelText('Workstation License Key'), 'WPHP-ENT-2026-TEST');
+    await user.click(screen.getByRole('button', { name: 'Activate Workstation Online' }));
+    await screen.findByText(/ONLINE ACTIVATION VERIFIED/i);
+    expect(screen.getByRole('button', { name: 'Mint Signed .whalelic' })).not.toBeDisabled();
   });
 
   it('collapses and expands navigation rail with Ctrl+B', async () => {
@@ -269,8 +289,11 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
 
     // Single <h1> and mandatory honest security boundary notice
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Protection Studio$/);
-    expect(screen.getByText(/100% First-Party WhalePHP v1\.0\.0 Protection Architecture/i)).toBeInTheDocument();
-    expect(screen.getByText(/0 source, 0 docblocks, 0 local var names, 0 disk filenames, 0 eval\(\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/100% First-Party WhalePHP v2\.0\.0 Licensed Protection Architecture/i)).toBeInTheDocument();
+    expect(screen.getByText(/0 source, 0 docblocks, 0 local var names, 0 eval\(\)/i)).toBeInTheDocument();
+    expect(document.getElementById('opt-string-vault')).toBeChecked();
+    expect(document.getElementById('opt-strip-private-symbols')).not.toBeChecked();
+    expect(document.getElementById('opt-require-license')).not.toBeChecked();
 
     // First-party engine radio cards (only 2 cards: WhalePHP Native Engine + WhalePHP Portable Envelope)
     expect(screen.getAllByRole('radio')).toHaveLength(2);
@@ -282,14 +305,14 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(screen.queryByRole('radio', { name: /^PHPcube/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /^ionCube/i })).not.toBeInTheDocument();
 
-    // 0. Run Live Native Server Demo (whalephp + WPHP03 + HTTP 200 + 7/7 fail-closed vectors)
+    // 0. Run Live Native Server Demo (whalephp + WPHP04 + HTTP 200 + 7/7 fail-closed vectors)
     const nativeDemoBtn = document.getElementById('btn-run-live-native-demo') as HTMLButtonElement;
     expect(nativeDemoBtn).toBeTruthy();
     await user.click(nativeDemoBtn);
     await screen.findByText(/Live WhalePHP Native Server Demo/i);
     expect(screen.getByText('unauthorized_domain_http_500')).toBeInTheDocument();
     expect(screen.getByText('expired_license_reject')).toBeInTheDocument();
-    expect(screen.getByText('revoked_key_ckl_reject')).toBeInTheDocument();
+    expect(screen.getByText('revoked_crl_and_ld_preload_reject')).toBeInTheDocument();
     expect(screen.getByText('None (0)')).toBeInTheDocument();
 
     // 1. Preview Dry-Run Plan flow
@@ -646,9 +669,9 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(screen.getByText('cargo_clippy')).toBeInTheDocument();
     expect(screen.getByText('Quality: Security-reviewed')).toBeInTheDocument();
 
-    // Switch back to Pure Modern PHP and run Generate & Verify with 1-click WPHP03 bytecode auto-protect
+    // Switch back to Pure Modern PHP and run Generate & Verify with 1-click WPHP04 bytecode auto-protect
     await user.click(phpRadio);
-    expect(screen.getByText(/Auto-Protect Output with WhalePHP Native Bytecode \(WPHP03\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Auto-Protect Output with WhalePHP Native Bytecode \(WPHP04\)/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Generate & Verify PHP Project/i }));
     await screen.findByText(/Generated PHP Output & Native Gate Report/i);
     expect(screen.getByText(/1-Click Automated Bytecode Protection Complete/i)).toBeInTheDocument();

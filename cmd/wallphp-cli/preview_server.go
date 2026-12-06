@@ -160,7 +160,7 @@ func validateLoopbackAddr(rawAddr string) error {
 }
 
 // newPreviewHandler constructs the hardened HTTP handler serving GET /api/health,
-// POST /api/rpc/<MethodName> for all 41 DesktopApp methods, and static SPA assets from distDir.
+// POST /api/rpc/<MethodName> for all 48 DesktopApp methods, and static SPA assets from distDir.
 func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 	canonicalDist := distDir
 	if abs, err := filepath.Abs(distDir); err == nil {
@@ -181,7 +181,7 @@ func newPreviewHandler(desktop *app.DesktopApp, distDir string) http.Handler {
 		writeRPCJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"mode":    "live-rpc",
-			"methods": 41,
+			"methods": 48,
 		})
 	})
 
@@ -582,6 +582,65 @@ func dispatchPreviewRPC(desktop *app.DesktopApp, method string, body []byte) (an
 		}
 		res, err := desktop.VerifyLicensePayload(p.PayloadJSON)
 		return res, http.StatusBadRequest, err
+
+	case "ActivateLicenseOnline":
+		var req app.OnlineActivateRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.ActivateLicenseOnline(req)
+		return res, http.StatusBadRequest, err
+
+	case "RefreshLicenseOnline":
+		var req app.OnlineRefreshRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.RefreshLicenseOnline(req)
+		return res, http.StatusBadRequest, err
+
+	case "DeactivateLicenseOnline":
+		var req app.OnlineDeactivateRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.DeactivateLicenseOnline(req)
+		return res, http.StatusBadRequest, err
+
+	case "SyncRevocationList":
+		var p struct {
+			OwnerAPIURL string `json:"ownerApiUrl"`
+		}
+		if err := decodeRPCJSON(body, &p); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.SyncRevocationList(p.OwnerAPIURL)
+		return res, http.StatusBadRequest, err
+
+	case "IssueRuntimeAppLicense":
+		var req app.RuntimeAppLicenseRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.IssueRuntimeAppLicense(req)
+		return res, http.StatusBadRequest, err
+
+	case "SignRevocationListLocal":
+		var req app.SignCRLRequest
+		if err := decodeRPCJSON(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		res, err := desktop.SignRevocationListLocal(req)
+		return res, http.StatusBadRequest, err
+
+	case "CheckFeatureGate":
+		var p struct {
+			Feature string `json:"feature"`
+		}
+		if err := decodeRPCJSON(body, &p); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		return desktop.CheckFeatureGate(p.Feature), http.StatusOK, nil
 
 	case "GetNativeEngineStatus":
 		if err := validateZeroArgBody(body); err != nil {

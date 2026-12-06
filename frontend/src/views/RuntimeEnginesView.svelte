@@ -197,7 +197,7 @@
     <div class="view-header-text">
       <h1 class="view-title">Runtime &amp; Engines</h1>
       <p class="view-subtitle">
-        Inspect Go, Rust, PHP, Composer, and Node.js compilers/runtimes, monitor WhalePHP's 100% first-party Native Engine (<span class="mono">whalephp</span> · WPHP03), and verify CLI vs. Web/FPM PHP ABI axes.
+        Inspect Go, Rust, PHP, Composer, and Node.js compilers/runtimes, monitor WhalePHP's 100% first-party Native Engine (<span class="mono">whalephp</span> · WPHP04), and verify CLI vs. Web/FPM PHP ABI axes.
       </p>
     </div>
     <div class="view-actions">
@@ -591,8 +591,8 @@
   {#if nativeStatus}
     <section aria-labelledby="wallphp-native-heading" style="display: flex; flex-direction: column; gap: 14px;">
       <div class="section-header" style="margin-bottom: 0;">
-        <h2 id="wallphp-native-heading" class="section-title">WhalePHP v1.0.0 First-Party Native Engine (100% Proprietary)</h2>
-        <span class="text-caption text-muted">Rust OpenSSL 3 Core + Native C Zend Extension (whalephp) · WPHP03 Armored Bytecode</span>
+        <h2 id="wallphp-native-heading" class="section-title">WhalePHP v2.0.0 First-Party Native Engine (100% Proprietary)</h2>
+        <span class="text-caption text-muted">Rust OpenSSL 3 Core + Hardened C Zend Extension (whalephp) · WPHP04 String-Vault Bytecode</span>
       </div>
 
       <Banner
@@ -625,7 +625,7 @@
               <tr>
                 <th>Native Zend Loader (whalephp)</th>
                 <td class="mono">
-                  <StatusBadge status={nativeStatus.loaderReady ? 'Verified' : 'Planned'} label={nativeStatus.loaderReady ? `v${nativeStatus.loaderVersion} · PHP ${nativeStatus.phpVersion}` : 'Build for Target PHP ABI'} />
+                  <StatusBadge status={nativeStatus.loaderReady ? 'Verified' : 'Planned'} label={nativeStatus.loaderReady ? `v${nativeStatus.loaderVersion} · PHP ${nativeStatus.phpVersion} (${nativeStatus.buildProfile || 'runtime-only'})` : 'Build for Target PHP ABI'} />
                 </td>
               </tr>
               <tr>
@@ -634,11 +634,11 @@
               </tr>
               <tr>
                 <th>Execution Mode</th>
-                <td class="mono">zend_compile_file -> WPHPBC03 zend_ast_process in RAM (userland eval: {nativeStatus.usesUserlandEval ? 'yes' : 'no'})</td>
+                <td class="mono">zend_compile_file -> WPHPBC04 String-Vault zend_ast_process in RAM (userland eval: {nativeStatus.usesUserlandEval ? 'yes' : 'no'})</td>
               </tr>
               <tr>
-                <th>Anti-Debugger &amp; CKL Revocation</th>
-                <td class="mono">{nativeStatus.strictRuntimeDefault ? 'Enabled (blocks xdebug, vld, uopz, runkit7, pcov, phpdbg, TracerPid + whalephp.revoked_keys)' : 'Configurable'}</td>
+                <th>Pre-Decrypt Guard &amp; Licensing</th>
+                <td class="mono">{nativeStatus.strictRuntimeDefault ? 'Pre-decrypt anti-debugger (xdebug/vld/uopz/LD_PRELOAD/Frida/TracerPid) + .whalelic + Signed CRL + 1-symbol ELF lockdown' : 'Configurable'}</td>
               </tr>
             </tbody>
           </table>
@@ -649,7 +649,7 @@
           <div class="section-header">
             <div>
               <h3 id="native-php-matrix-heading" class="section-title">Multi-Version PHP Support Matrix</h3>
-              <div class="mono text-caption text-muted">WPHP03 Armored (WPHPBC03 Anti-AI Bytecode) · Per-minor ABI loader builds</div>
+              <div class="mono text-caption text-muted">WPHP04 Armored (WPHPBC04 String-Vault Bytecode) · Per-minor ABI loader builds</div>
             </div>
             <StatusBadge status="Verified" label="PHP 8.1–8.5 Matrix" />
           </div>

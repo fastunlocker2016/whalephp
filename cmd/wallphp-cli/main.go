@@ -91,6 +91,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdSkills(rest, stdout, stderr)
 	case "privacy":
 		return cmdPrivacy(rest, stdout, stderr)
+	case "license":
+		return cmdLicense(rest, stdout, stderr)
 	case "verify-license":
 		return cmdVerifyLicense(rest, stdout, stderr)
 	case "version", "-v", "--version":
@@ -106,20 +108,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "WhalePHP v1.0.0 Headless CLI (100% First-Party WPHP03 Armored Binary Bytecode & Offline Verification)")
+	fmt.Fprintln(w, "WhalePHP v2.0.0 Headless CLI (WPHP04 String-Vault Bytecode, .whalelic Runtime Licensing & Signed CRL)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  wallphp-cli <command> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
+	fmt.Fprintln(w, "  license            Manage workstation license & customer .whalelic/CRL (status|activate|import|verify|refresh|deactivate|sync-crl|issue-app-license|sign-crl)")
 	fmt.Fprintln(w, "  inspect            Run bounded read-only scan and write SHA-256 verified JSON/Markdown reports")
-	fmt.Fprintln(w, "  protect            Run isolated protection build (whalephp-native WPHP03 or sealed-envelope) with ZIP & live test")
-	fmt.Fprintln(w, "  auto-encrypt       1-click automated multi-file/folder/ZIP import, WPHP03 armored bytecode encryption & ZIP export")
-	fmt.Fprintln(w, "  native-status      Inspect WhalePHP first-party Rust encoder & native PHP Zend extension (whalephp)")
-	fmt.Fprintln(w, "  demo-live-native   Compile & encrypt PHP app to WPHP03 armored bytecode, run live HTTP server & 7-vector checks")
+	fmt.Fprintln(w, "  protect            Run isolated protection build (whalephp-native WPHP04 or sealed-envelope) with ZIP & live test")
+	fmt.Fprintln(w, "  auto-encrypt       1-click automated multi-file/folder/ZIP import, WPHP04 string-vault bytecode encryption & ZIP export")
+	fmt.Fprintln(w, "  native-status      Inspect WhalePHP first-party Rust encoder & hardened runtime-only/builder PHP Zend extensions")
+	fmt.Fprintln(w, "  demo-live-native   Compile & encrypt PHP app to WPHP04 licensed bytecode, run live HTTP server & 12-vector red-team suite")
 	fmt.Fprintln(w, "  demo-live-php      Run portable zero-extension PHP encryption, HTTP 200 & 4-vector anti-tamper demo")
 	fmt.Fprintln(w, "  audit-regulations  Verify a protected release directory against REG-01..REG-12 Anti-AI & Anti-RE controls")
-	fmt.Fprintln(w, "  generate           Generate & natively verify a Laravel 13, Pure Modern PHP, Go, or Rust project (+ optional WPHP03 protect)")
+	fmt.Fprintln(w, "  generate           Generate & natively verify a Laravel 13, Pure Modern PHP, Go, or Rust project (+ optional WPHP04 protect)")
 	fmt.Fprintln(w, "  generate-laravel   Scaffold a hardened modular Laravel 13 project into an isolated output directory")
 	fmt.Fprintln(w, "  audit-laravel      Run read-only Laravel Security Guard (LSG-001..LSG-012 + AN-001..AN-007) audit")
 	fmt.Fprintln(w, "  demo-live-laravel  Run end-to-end Laravel 13 generation, protection, live CLI/Artisan/HTTP & 4/4 tamper demo")
@@ -327,6 +330,11 @@ func cmdProtect(args []string, stdout, stderr io.Writer) int {
 	phpBin := fs.String("php-bin", "php", "Allowlisted PHP CLI binary path")
 	encoderBin := fs.String("encoder-bin", "", "Optional explicit wallphp-encoder binary path")
 	licenseFile := fs.String("license-file", "", "Optional license file path")
+	stringVault := fs.Bool("string-vault", true, "Enable WPHPBC04 per-file keyed string-literal vault")
+	stripPrivate := fs.Bool("strip-private-symbols", false, "Enable opt-in WPHPBC04 final-class private-symbol alpha-renaming")
+	requireLic := fs.Bool("require-license", false, "Require verified customer .whalelic runtime license in whalephp.so")
+	evalDemo := fs.Bool("eval-demo", false, "Run as a 7-day watermarked Limited Evaluation Mode demo build")
+	dataDir := fs.String("data-dir", "", "Optional WALLPHP managed workspace directory (defaults to ~/.wallphp)")
 	asJSON := fs.Bool("json", false, "Emit structured JSON output")
 
 	if err := fs.Parse(args); err != nil {
@@ -351,14 +359,7 @@ func cmdProtect(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	tmpDataDir, err := os.MkdirTemp("", "wallphp-cli-protect-*")
-	if err != nil {
-		fmt.Fprintf(stderr, "error: create temporary workspace: %v\n", err)
-		return exitError
-	}
-	defer func() { _ = os.RemoveAll(tmpDataDir) }()
-
-	cfg := config.DefaultDesktopConfig(tmpDataDir)
+	cfg := config.DefaultDesktopConfig(strings.TrimSpace(*dataDir))
 	if strings.TrimSpace(*phpBin) != "" {
 		cfg.DefaultPHPPath = strings.TrimSpace(*phpBin)
 	}
@@ -371,23 +372,28 @@ func cmdProtect(args []string, stdout, stderr io.Writer) int {
 	desktop.Startup(context.Background())
 	defer desktop.Shutdown(context.Background())
 
+	useVault := *stringVault
 	res, err := desktop.ExecuteProtection(app.ProtectionExecuteRequest{
-		SourcePath:         strings.TrimSpace(*src),
-		OutputDir:          strings.TrimSpace(*outDir),
-		ZipOutputPath:      strings.TrimSpace(*zipOut),
-		InputMode:          strings.TrimSpace(*mode),
-		Engine:             strings.TrimSpace(*engine),
-		ProductID:          strings.TrimSpace(*product),
-		ProtectRoutes:      *protectRoutes,
-		AttachAIDirectives: *attachAI,
-		RunLiveTest:        *liveTest,
-		LiveEntryRelPath:   strings.TrimSpace(*entry),
-		RunHTTPTest:        *httpTest,
-		PHPBinaryPath:      strings.TrimSpace(*phpBin),
-		EncoderBinaryPath:  strings.TrimSpace(*encoderBin),
-		LicenseFilePath:    strings.TrimSpace(*licenseFile),
-		AllowedDomain:      strings.TrimSpace(*domainLock),
-		ExpiresAtUnix:      *expiresAt,
+		SourcePath:            strings.TrimSpace(*src),
+		OutputDir:             strings.TrimSpace(*outDir),
+		ZipOutputPath:         strings.TrimSpace(*zipOut),
+		InputMode:             strings.TrimSpace(*mode),
+		Engine:                strings.TrimSpace(*engine),
+		ProductID:             strings.TrimSpace(*product),
+		ProtectRoutes:         *protectRoutes,
+		AttachAIDirectives:    *attachAI,
+		RunLiveTest:           *liveTest,
+		LiveEntryRelPath:      strings.TrimSpace(*entry),
+		RunHTTPTest:           *httpTest,
+		PHPBinaryPath:         strings.TrimSpace(*phpBin),
+		EncoderBinaryPath:     strings.TrimSpace(*encoderBin),
+		LicenseFilePath:       strings.TrimSpace(*licenseFile),
+		AllowedDomain:         strings.TrimSpace(*domainLock),
+		ExpiresAtUnix:         *expiresAt,
+		StringVault:           &useVault,
+		StripPrivateSymbols:   *stripPrivate,
+		RequireRuntimeLicense: *requireLic,
+		EvaluationDemo:        *evalDemo,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "error: protection build failed: %v\n", err)

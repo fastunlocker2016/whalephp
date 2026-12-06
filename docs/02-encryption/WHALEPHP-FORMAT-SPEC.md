@@ -92,8 +92,11 @@ All multi-byte integers are **little-endian**.
 | `1 << 3` | `FLAG_COMMENTS_STRIPPED` | Legacy source mode comment/docblock strip marker |
 | `1 << 4` | `FLAG_BYTECODE_PAYLOAD` | Payload is binary Zend AST-bytecode (`WPHPBC03` or `WPHPBC02`), injected via `zend_ast_process` (zero source in RAM) |
 | `1 << 5` | `FLAG_OPAQUE_PATH_HASH` | `bound_rel_path` stores `sha256:<hex>` of normalized relative path (zero disk filename leakage) |
-| `1 << 6` | `FLAG_SEMANTIC_STRIPPED` | `WPHPBC03` deterministic scope-safe local-variable alpha-renaming applied |
+| `1 << 6` | `FLAG_SEMANTIC_STRIPPED` | `WPHPBC03`/`WPHPBC04` deterministic scope-safe local-variable alpha-renaming applied |
 | `1 << 7` | `FLAG_ARMORED_B64` | Outer container is ASCII-armored `/* WHALEPHP:B64:... WHALEPHP:END */` |
+| `1 << 8` | `FLAG_STRING_VAULT` | `WPHPBC04` per-file keyed HKDF/SHA-256-CTR string-literal vault enabled |
+| `1 << 9` | `FLAG_PRIVATE_SYMBOLS_STRIPPED` | Opt-in conservative `final class` private-symbol alpha-renaming (`_C0`, `_m0`, `_p0`) applied |
+| `1 << 10` | `FLAG_REQUIRE_APP_LICENSE` | Requires a verified Ed25519 `.whalelic` runtime license bound to the frame's `product_id` |
 
 ### 3.2 Per-File Key Derivation (RFC 5869 HKDF-SHA256)
 
@@ -106,48 +109,48 @@ Every file receives a unique 256-bit DEK derived from the tenant master key, per
 
 ---
 
-## 4. `WPHPBC03` Semantic-Stripped Binary Zend AST-Bytecode
+## 4. `WPHPBC04` String-Vault Binary Zend AST-Bytecode (`v2.0.0`)
 
-### 4.1 20-Byte Bytecode Header
+### 4.1 36-Byte `WPHPBC04` Bytecode Header (Backward-Compatible with 20-Byte `WPHPBC03`/`WPHPBC02`)
 
 | Offset | Field | Size | Value |
 |---|---|---|---|
-| 0 | `bc_magic` | 8 bytes | `"WPHPBC03"` (semantic-stripped) or `"WPHPBC02"` (unstripped) |
-| 8 | `zend_module_api_no` | `u32` | Exact `ZEND_MODULE_API_NO` (e.g. `20210902` PHP 8.1, `20220829` PHP 8.2, `20230831` PHP 8.3, `20240924` PHP 8.4, `20250925` PHP 8.5) |
+| 0 | `bc_magic` | 8 bytes | `"WPHPBC04"` (`v2.0.0` string-vault), `"WPHPBC03"` (semantic-stripped), or `"WPHPBC02"` (legacy) |
+| 8 | `zend_module_api_no` | `u32` | Exact `ZEND_MODULE_API_NO` (`20210902` PHP 8.1, `20220829` PHP 8.2, `20230831` PHP 8.3, `20240924` PHP 8.4, `20250925` PHP 8.5) |
 | 12 | `php_version_id` | `u32` | Compiler `PHP_VERSION_ID` |
-| 16 | `bc_flags` | `u32` | `1` (`WALLPHP_BC_FLAG_SEMANTIC_STRIPPED`) for `WPHPBC03`; `0` for `WPHPBC02` |
+| 16 | `bc_flags` | `u32` | Bitmask: `1` (`SEMANTIC_STRIPPED`), `2` (`STRING_VAULT`), `4` (`PRIVATE_SYMBOLS_STRIPPED`) |
+| 20 | `vault_nonce` *(WPHPBC04 only)* | 16 bytes | Per-file CSPRNG nonce (`RAND_bytes`) feeding HKDF/SHA-256-CTR string-literal masking |
 
-### 4.2 Scope-Safe Deterministic Local-Variable Alpha-Renaming
+### 4.2 String-Literal Vaulting, Local-Var Renaming & Opt-In `final class` Private-Symbol Stripping
 
-During read-only serialization of `ZEND_AST_FUNC_DECL`, `ZEND_AST_METHOD`, and `ZEND_AST_CLOSURE` bodies (with **zero mutation** of Zend's live `CG(ast)`):
-
-- **Preserved (Pinned):** `$this`, PHP superglobals (`$_SERVER`, `$_GET`, `$_POST`, `$_FILES`, `$_COOKIE`, `$_SESSION`, `$_REQUEST`, `$_ENV`, `$GLOBALS`, `$http_response_header`, `$argc`, `$argv`), all function/method parameters (preserving PHP 8 named arguments, constructor property promotion, and Laravel DI reflection), closure `use (...)` captures, `static` locals, property names (`$obj->prop`), static properties (`Foo::$bar`), and class/method/attribute names.
-- **Automatic Safety Bailout (Per-Scope):** If a function/method body uses dynamic variables (`$$var` / `${expr}`), `global`, `include`/`require`/`eval`, an implicit-capture arrow function (`fn(...) => ...`), or dynamic scope functions (`compact`, `extract`, `get_defined_vars`, `parse_str`), only that individual scope skips renaming while all other methods and docblock stripping proceed normally.
-- **Renamed:** All remaining local variable identifiers are deterministically mapped to `_w0`, `_w1`, `_w2`, ... (skipping any existing name collisions).
-- **Hardened Limits (Deserialization):** Max recursion depth `512`, max AST nodes `200,000`, max list children `65,535`, max string literal `8 MiB`, max stream `16 MiB`, exact `ZEND_MODULE_API_NO` check, zero trailing bytes allowed, PHP 8.4+ 6-child `ZEND_AST_PARAM` and PHP 8.5 `zend_ast_create_fcc()` supported natively.
+- **Keyed String-Literal Vault (`WPHPBC04`):** Every non-empty string literal in the serialized AST is XOR-masked with a deterministic per-file, per-index SHA-256-CTR keystream derived from `vault_nonce`, `zend_module_api_no`, and string index. Even if decrypted bytecode is inspected in RAM, no plaintext SQL, license constants, or business strings appear verbatim in the stream.
+- **Scope-Safe Local-Variable Alpha-Renaming:** Preserves `$this`, superglobals, parameters (preserving PHP 8 named arguments and Laravel DI), closure `use (...)`, `static` locals, and attributes while deterministically renaming local variables (`_w0`, `_w1`, ...), with automatic per-scope bailout on `$$var`/`global`/`include`/`eval`/arrow-fn/`compact`/`extract`/`get_defined_vars`/`parse_str`.
+- **Opt-In `final class` Private-Symbol Alpha-Renaming (`--strip-private-symbols`):** Conservatively renames `private` methods (`_m0`, ...), properties (`_p0`, ...), and constants (`_C0`, ...) only on `final class` declarations without dynamic `$this->$prop` / `$this->$method()` / `ReflectionClass` / `__get`/`__set`/`__call` usage, preserving magic methods and all `public`/`protected` contracts.
+- **Runtime-Only vs. Builder Split (`WHALEPHP_RUNTIME_ONLY`):** Production `whalephp_php8.x.so` omits the entire AST serializer/renamer (`compiler_enabled = false`) and exports ONLY `get_module`. Workstations/CI compile `WPHPBC04` with `whalephp_builder_php8.x.so`.
 
 ---
 
-## 5. Runtime Execution Sequence & INI Directives
+## 5. Runtime Execution Sequence, `.whalelic` / Signed CRL & INI Directives
 
 ```mermaid
 sequenceDiagram
   autonumber
   participant PHP as PHP 8.1–8.5 (CLI / FPM / OPcache)
-  participant Ext as whalephp.so (zend_compile_file)
+  participant Ext as whalephp.so (1 ELF Symbol · Runtime-Only)
   participant Rust as libwallphp_crypto.a (OpenSSL 3)
   participant AST as wallphp_bytecode.c (zend_ast_process)
 
-  PHP->>Ext: Compile protected.php
-  Ext->>Rust: Fast-peek 1024 B for /* WHALEPHP:B64: or WPHP01
-  Ext->>Rust: Peek key_id -> check whalephp.revoked_keys & revoked.<id>=1
+  Note over PHP,Ext: RINIT captures SAPI host & server IP immutably (blocks $_SERVER['HTTP_HOST'] spoofing)
+  PHP->>Ext: Compile protected.php (single atomic open(O_RDONLY) + fstat(S_ISREG))
+  Ext->>Ext: Pre-decrypt hostile guard (10 modules, zend_extensions allowlist, phpdbg, LD_PRELOAD, Frida, TracerPid)
+  Ext->>Rust: Peek key_id + product_id + flags -> check CKL + Ed25519 Signed CRL (revocations.sig.json)
+  Ext->>Rust: Verify HMAC anti-rollback watermark & Ed25519 customer .whalelic (product/domain/IP/FP/PHP/expiry)
   Ext->>Ext: Resolve 0600 whalephp.key_file[key_id] (or INI/env)
   Ext->>Rust: Constant-time JOSE/Claims match + Ed25519 verify BEFORE decrypt
-  Ext->>Rust: Enforce PHP bounds, expiry, domain lock, opaque SHA-256(rel_path)
-  Ext->>Rust: HKDF-SHA256 -> AES-256-GCM decrypt WPHPBC03 in RAM
-  Ext->>Ext: Enforce strict_runtime (10 blocked extensions, phpdbg, TracerPid)
-  Ext->>AST: Deserialize WPHPBC03 into CG(ast_arena) (exact ZEND_MODULE_API_NO)
-  AST->>PHP: Native zend_compile_top_stmt() -> zend_op_array* (OPcache cached)
+  Ext->>Rust: Enforce PHP bounds, expiry, immutable RINIT host, opaque SHA-256(rel_path)
+  Ext->>Rust: HKDF-SHA256 -> AES-256-GCM decrypt WPHPBC04 in RAM
+  Ext->>AST: Unmask String Vault & deserialize WPHPBC04 into CG(ast_arena) (optional scrub_debug_info=1)
+  AST->>PHP: Native zend_compile_top_stmt() -> zend_op_array* (OPcache isolated via WPHP04-2.0.0 entropy)
   Ext->>Rust: OPENSSL_cleanse() scrubs decrypted bytecode & DEK immediately
 ```
 
@@ -158,11 +161,23 @@ sequenceDiagram
 | `whalephp.key_file` | `""` | Path to owner-only `0600` keyring file outside webroot (`key.<id>.master`, `key.<id>.public`, `revoked.<id>=1`) |
 | `whalephp.master_key` | `""` | Single-key 64-hex AES-256 master key (also accepts `whalephp.decrypt_key`, `WHALEPHP_MASTER_KEY`) |
 | `whalephp.public_key` | `""` | Single-key 64-hex Ed25519 public verification key (also accepts `WHALEPHP_PUBLIC_KEY`) |
+| `whalephp.license_file` | `""` | Path to Ed25519-signed customer `.whalelic` runtime license (`whalephp-license-v1` schema) |
+| `whalephp.revocation_file` | `""` | Path to Ed25519-signed CRL (`revocations.sig.json`, `whalephp-crl-v1` schema) |
+| `whalephp.require_signed_crl` | `0` | When `1`, fail closed if `whalephp.revocation_file` is missing, invalid, or expired |
+| `whalephp.watermark_file` | `""` | Path to HMAC-SHA256 monotonic anti-rollback clock watermark file |
 | `whalephp.revoked_keys` | `""` | Comma-separated revoked `key_id`s blocked fail-closed BEFORE decryption (CKL) |
-| `whalephp.allowed_host` | `""` | Fallback hostname when CLI lacks `$_SERVER['HTTP_HOST']` |
-| `whalephp.strict_runtime` | `1` | Block 10 introspection/debugger extensions, `phpdbg`, and Linux `TracerPid` |
+| `whalephp.allowed_host` | `""` | Explicit server hostname pinned at `RINIT` (takes precedence over SAPI headers) |
+| `whalephp.server_ip` | `""` | Explicit server IP pinned at `RINIT` for `.whalelic` `allowed_server_ips` binding |
+| `whalephp.strict_runtime` | `1` | Pre-decrypt hostile-runtime guard (10 extensions, `zend_extensions` allowlist, `phpdbg`, `LD_PRELOAD`, Frida/Valgrind/ltrace, `TracerPid`) |
 | `whalephp.disable_core_dumps` | `1` | Apply `PR_SET_DUMPABLE=0` and `RLIMIT_CORE=0` on `MINIT` |
 | `whalephp.hide_error_paths` | `0` | Redact filesystem paths as `[protected-script]` in compile error messages |
+| `whalephp.scrub_debug_info` | `0` | Zero reconstructed AST line numbers during `WPHPBC04` deserialization |
+
+### Customer PHP Runtime Licensing API (`whalephp.so`)
+
+- `whalephp_license_status(): array` — Returns active `.whalelic` verification state (`loaded`, `license_id`, `product_id`, `plan`, `expires_at`, `features`, `key_id`).
+- `whalephp_license_has_feature(string $feature): bool` — Returns `true` iff the verified `.whalelic` grants `$feature` (or `"*"`).
+- `whalephp_license_require(string $feature): true` — Returns `true` if entitled; throws a fatal runtime error fail-closed otherwise.
 
 *(Backward-compatible `wallphp.*` INI aliases and `wallphp_loader_*` PHP function aliases remain supported.)*
 
@@ -170,4 +185,4 @@ sequenceDiagram
 
 ## 6. Honest Security Boundary (`REG-12`)
 
-WhalePHP `WPHP03` / `WPHPBC03` eliminates source code, comments, docblocks, local variable names, and disk filenames from protected PHP releases, authenticates every byte via Ed25519 + AES-256-GCM before decryption, blocks common debuggers/dumpers, and enables instant tenant revocation via `whalephp.revoked_keys`. However, as an honest security engineering boundary, **no client-side PHP loader can mathematically stop a privileged `root` host administrator who controls the server OS and CPU from inspecting live Zend opcodes in RAM**. Keep Tier-0 irreplaceable algorithms or secret APIs server-side behind an authenticated service boundary.
+WhalePHP `v2.0.0` (`WPHP04` / `WPHPBC04`) eliminates source code, comments, docblocks, local variable names, plaintext string literals, and disk filenames from protected PHP releases, locks `whalephp.so` down to **1 exported ELF symbol (`get_module`)**, verifies `.whalelic` runtime licenses, signed CRLs, HMAC anti-rollback watermarks, and Ed25519 + AES-256-GCM frames **before** decryption, and blocks common debuggers/preloaders/dumpers. However, as an honest security engineering boundary, **no client-side PHP loader can mathematically stop a privileged `root` host administrator who controls the server OS and CPU from inspecting live Zend opcodes in RAM**. Keep Tier-0 irreplaceable algorithms or secret APIs server-side behind an authenticated service boundary.

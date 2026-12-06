@@ -272,7 +272,7 @@
       </div>
 
       <div class="nav-footer">
-        <div class="nav-footer-text mono">v1.0.0 · SQLite Local</div>
+        <div class="nav-footer-text mono">v2.0.0 · SQLite Local</div>
         <div class="nav-footer-text">AI Egress: Blocked</div>
       </div>
     </nav>
@@ -328,7 +328,7 @@
   <!-- Bottom Status Strip -->
   <footer class="status-bar" aria-label="Workspace status bar">
     <div class="status-bar-group">
-      <span class="mono">WhalePHP v1.0.0</span>
+      <span class="mono">WhalePHP v2.0.0</span>
       <span>·</span>
       <span>{runtimeModeLabel}</span>
     </div>
