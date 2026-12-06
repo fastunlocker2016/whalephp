@@ -3,6 +3,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 
@@ -15,7 +16,15 @@ import (
 )
 
 func main() {
-	desktopApp, err := app.NewDesktopApp(config.DefaultDesktopConfig(""), ".")
+	fs := flag.NewFlagSet("wallphp", flag.ContinueOnError)
+	autoBootstrap := fs.Bool("auto-bootstrap", false, "Automatically download and SHA-256-verify missing portable runtime/compiler components on startup")
+	_ = fs.Parse(os.Args[1:])
+
+	desktopApp, err := app.NewDesktopAppWithOptions(
+		config.DefaultDesktopConfig(""),
+		resolveWorkspaceRoot(),
+		app.WithStartupAutoBootstrap(*autoBootstrap),
+	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "WALLPHP desktop initialization failed: %v\n", err)
 		os.Exit(1)

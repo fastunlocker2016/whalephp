@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fastunlocker2016/whalephp/internal/clock"
@@ -26,6 +27,7 @@ type ServiceConfig struct {
 // enforcement, suspension, revocation, verification, and audit logging.
 type Service struct {
 	store      Store
+	signerMu   sync.RWMutex
 	signer     *Signer
 	keyRing    *KeyRing
 	clk        clock.Clock
@@ -134,6 +136,7 @@ func (s *Service) IssueLicense(ctx context.Context, req IssueLicenseRequest) (Is
 		skills = []string{}
 	}
 
+	signer := s.currentSigner()
 	lic := License{
 		ID:                licID,
 		ExternalRefs:      append([]string(nil), req.ExternalRefs...),
@@ -148,7 +151,7 @@ func (s *Service) IssueLicense(ctx context.Context, req IssueLicenseRequest) (Is
 		IssuedAt:          now,
 		ExpiresAt:         expiresAt,
 		OfflineGraceHours: graceHours,
-		SigningKeyID:      s.signer.KeyID(),
+		SigningKeyID:      signer.KeyID(),
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
@@ -157,7 +160,7 @@ func (s *Service) IssueLicense(ctx context.Context, req IssueLicenseRequest) (Is
 		return IssuedLicense{}, err
 	}
 
-	signed, err := s.signLicense(lic, "")
+	signed, err := signLicenseWith(signer, lic, "")
 	if err != nil {
 		return IssuedLicense{}, err
 	}
@@ -355,6 +358,12 @@ func (s *Service) RevokeLicense(ctx context.Context, licenseID, actorType, actor
 	if err := s.store.RevokeAllActivations(ctx, lic.ID, now); err != nil {
 		return err
 	}
+	_ = s.store.RecordRevocation(ctx, RevocationRecord{
+		TargetType: "license",
+		TargetID:   lic.ID,
+		Reason:     lic.RevocationReason,
+		RevokedAt:  now,
+	})
 	if actorType == "" {
 		actorType = "system"
 	}
@@ -370,6 +379,172 @@ func (s *Service) RevokeLicense(ctx context.Context, licenseID, actorType, actor
 	return nil
 }
 
+// RevokeSigningKey permanently revokes a signing key on the KeyRing and records it for CRL distribution.
+func (s *Service) RevokeSigningKey(ctx context.Context, keyID, actorType, actorID, reason string) error {
+	now := s.clk.Now().UTC().Truncate(time.Microsecond)
+	if err := s.keyRing.RevokeKey(keyID, now); err != nil {
+		return err
+	}
+	_ = s.store.RecordRevocation(ctx, RevocationRecord{
+		TargetType: "key",
+		TargetID:   strings.TrimSpace(keyID),
+		Reason:     strings.TrimSpace(reason),
+		RevokedAt:  now,
+	})
+	if actorType == "" {
+		actorType = "admin"
+	}
+	_ = s.store.AppendAuditLog(ctx, AuditEntry{
+		ActorType:  actorType,
+		ActorID:    actorID,
+		Action:     "signing_key.revoked",
+		TargetType: "signing_key",
+		TargetID:   strings.TrimSpace(keyID),
+		Metadata:   map[string]string{"reason": strings.TrimSpace(reason)},
+		CreatedAt:  now,
+	})
+	return nil
+}
+
+// BuildSignedCRL gathers all revoked signing keys and license IDs from both KeyRing and Store
+// and signs a canonical Ed25519 SignedRevocationList compatible with Go Desktop/CLI and C/Rust whalephp.so.
+func (s *Service) BuildSignedCRL(ctx context.Context, validFor time.Duration) (SignedRevocationList, error) {
+	now := s.clk.Now().UTC()
+	if validFor <= 0 {
+		validFor = 7 * 24 * time.Hour
+	}
+	var revokedKeys []string
+	var revokedLicenses []string
+	for _, k := range s.keyRing.PublicKeys() {
+		if k.Status == KeyStatusRevoked {
+			revokedKeys = append(revokedKeys, k.KeyID)
+		}
+	}
+	recs, err := s.store.ListRevocations(ctx)
+	if err != nil {
+		return SignedRevocationList{}, err
+	}
+	for _, r := range recs {
+		switch r.TargetType {
+		case "key":
+			revokedKeys = append(revokedKeys, r.TargetID)
+		case "license":
+			revokedLicenses = append(revokedLicenses, r.TargetID)
+		}
+	}
+	payload := RevocationListPayload{
+		CRLVersion:        1,
+		IssuedAtUnix:      now.Unix(),
+		RevokedKeyIDs:     revokedKeys,
+		RevokedLicenseIDs: revokedLicenses,
+		ValidUntilUnix:    now.Add(validFor).Unix(),
+	}
+	return SignCRL(ctx, s.currentSigner(), payload)
+}
+
+// IssueRuntimeAppLicenseRequest describes a customer PHP server `.whalelic` to mint.
+type IssueRuntimeAppLicenseRequest struct {
+	LicenseID                string
+	ProductID                string
+	PlanCode                 string
+	CustomerIdentifier       string
+	AllowedDomains           []string
+	AllowedServerIPs         []string
+	Features                 []string
+	MachineFingerprintSHA256 string
+	MinPHPID                 uint32
+	MaxPHPID                 uint32
+	ValidFor                 time.Duration
+	ExpiresAt                time.Time
+	LeaseRefreshHours        int
+	ActorType                string
+	ActorID                  string
+}
+
+// IssueRuntimeAppLicense signs a customer PHP runtime `.whalelic` license, stores metadata, and logs an audit entry.
+func (s *Service) IssueRuntimeAppLicense(ctx context.Context, req IssueRuntimeAppLicenseRequest) (SignedRuntimeLicense, error) {
+	productID := strings.TrimSpace(req.ProductID)
+	planCode := strings.TrimSpace(req.PlanCode)
+	if productID == "" || planCode == "" {
+		return SignedRuntimeLicense{}, fmt.Errorf("%w: product_id and plan_code are required", ErrInvalidInput)
+	}
+	now := s.clk.Now().UTC()
+	licID := strings.TrimSpace(req.LicenseID)
+	if licID == "" {
+		licID = "WLIC-" + strings.ToUpper(strings.ReplaceAll(uuid.NewString()[:13], "-", ""))
+	}
+	expiresAt := req.ExpiresAt.UTC()
+	if expiresAt.IsZero() {
+		validFor := req.ValidFor
+		if validFor <= 0 {
+			validFor = 365 * 24 * time.Hour
+		}
+		expiresAt = now.Add(validFor)
+	}
+	var leaseRefresh int64
+	if req.LeaseRefreshHours > 0 {
+		leaseRefresh = now.Add(time.Duration(req.LeaseRefreshHours) * time.Hour).Unix()
+	}
+	signer := s.currentSigner()
+	payload := RuntimeLicensePayload{
+		AllowedDomains:           req.AllowedDomains,
+		AllowedServerIPs:         req.AllowedServerIPs,
+		CustomerHash:             HashCustomer(req.CustomerIdentifier, s.deviceSalt),
+		ExpiresAtUnix:            expiresAt.Unix(),
+		Features:                 req.Features,
+		IssuedAtUnix:             now.Unix(),
+		KeyID:                    signer.KeyID(),
+		LeaseRefreshAfterUnix:    leaseRefresh,
+		LicenseID:                licID,
+		MachineFingerprintSHA256: req.MachineFingerprintSHA256,
+		MaxPHPID:                 req.MaxPHPID,
+		MinPHPID:                 req.MinPHPID,
+		NotBeforeUnix:            now.Unix(),
+		PlanCode:                 planCode,
+		ProductID:                productID,
+	}
+	signed, err := SignRuntimeLicense(ctx, signer, payload)
+	if err != nil {
+		return SignedRuntimeLicense{}, err
+	}
+	rawJSON, _ := marshalCompactNoHTML(signed)
+	_ = s.store.SaveAppLicense(ctx, AppLicenseRecord{
+		LicenseID:      signed.Payload.LicenseID,
+		ProductID:      signed.Payload.ProductID,
+		PlanCode:       signed.Payload.PlanCode,
+		CustomerHash:   signed.Payload.CustomerHash,
+		KeyID:          signed.Payload.KeyID,
+		AllowedDomains: signed.Payload.AllowedDomains,
+		Features:       signed.Payload.Features,
+		ExpiresAt:      expiresAt,
+		Status:         StatusActive,
+		SignedJSON:     string(rawJSON),
+		CreatedAt:      now,
+	})
+	actorType := req.ActorType
+	if actorType == "" {
+		actorType = "admin"
+	}
+	_ = s.store.AppendAuditLog(ctx, AuditEntry{
+		ActorType:  actorType,
+		ActorID:    req.ActorID,
+		Action:     "app_license.issued",
+		TargetType: "app_license",
+		TargetID:   signed.Payload.LicenseID,
+		Metadata: map[string]string{
+			"product_id": signed.Payload.ProductID,
+			"plan_code":  signed.Payload.PlanCode,
+		},
+		CreatedAt: now,
+	})
+	return signed, nil
+}
+
+// ListAppLicenses returns issued customer PHP runtime `.whalelic` records.
+func (s *Service) ListAppLicenses(ctx context.Context, productID string) ([]AppLicenseRecord, error) {
+	return s.store.ListAppLicenses(ctx, strings.TrimSpace(productID))
+}
+
 // VerifyActivationRequest verifies an online device activation status.
 type VerifyActivationRequest struct {
 	RawLicenseKey string
@@ -378,11 +553,12 @@ type VerifyActivationRequest struct {
 	DeviceIDHash  string
 }
 
-// VerifyActivationResult returns verification status and a freshly signed entitlement.
+// VerifyActivationResult returns verification status, a freshly signed entitlement, and optional signed CRL.
 type VerifyActivationResult struct {
-	Valid             bool              `json:"valid"`
-	LicenseStatus     string            `json:"license_status"`
-	SignedEntitlement SignedEntitlement `json:"signed_entitlement"`
+	Valid             bool                  `json:"valid"`
+	LicenseStatus     string                `json:"license_status"`
+	SignedEntitlement SignedEntitlement     `json:"signed_entitlement"`
+	SignedCRL         *SignedRevocationList `json:"signed_crl,omitempty"`
 }
 
 // VerifyActivation confirms that a license is active/unexpired and the requesting
@@ -425,10 +601,15 @@ func (s *Service) VerifyActivation(ctx context.Context, req VerifyActivationRequ
 	if err != nil {
 		return VerifyActivationResult{}, err
 	}
+	var crlPtr *SignedRevocationList
+	if crl, crlErr := s.BuildSignedCRL(ctx, 7*24*time.Hour); crlErr == nil {
+		crlPtr = &crl
+	}
 	return VerifyActivationResult{
 		Valid:             true,
 		LicenseStatus:     lic.Status,
 		SignedEntitlement: signed,
+		SignedCRL:         crlPtr,
 	}, nil
 }
 
@@ -459,6 +640,8 @@ func (s *Service) RotateSigner(newSigner *Signer) error {
 		return fmt.Errorf("%w: new signer is required", ErrInvalidKey)
 	}
 	now := s.clk.Now().UTC()
+	s.signerMu.Lock()
+	defer s.signerMu.Unlock()
 	oldKeyID := s.signer.KeyID()
 	if err := s.keyRing.AddPublicKey(newSigner.KeyID(), newSigner.PublicKey(), KeyStatusActive); err != nil {
 		return err
@@ -468,6 +651,12 @@ func (s *Service) RotateSigner(newSigner *Signer) error {
 	}
 	s.signer = newSigner
 	return nil
+}
+
+func (s *Service) currentSigner() *Signer {
+	s.signerMu.RLock()
+	defer s.signerMu.RUnlock()
+	return s.signer
 }
 
 func (s *Service) resolveLicense(ctx context.Context, rawKey, licenseID string) (License, error) {
@@ -492,9 +681,13 @@ func (s *Service) resolveDeviceHash(rawDeviceID, deviceIDHash string) (string, e
 }
 
 func (s *Service) signLicense(lic License, deviceIDHash string) (SignedEntitlement, error) {
+	return signLicenseWith(s.currentSigner(), lic, deviceIDHash)
+}
+
+func signLicenseWith(signer *Signer, lic License, deviceIDHash string) (SignedEntitlement, error) {
 	ent := Entitlement{
 		LicenseID:        lic.ID,
-		KeyID:            s.signer.KeyID(),
+		KeyID:            signer.KeyID(),
 		ProductCode:      lic.ProductCode,
 		PlanCode:         lic.PlanCode,
 		CustomerHash:     lic.CustomerHash,
@@ -506,7 +699,7 @@ func (s *Service) signLicense(lic License, deviceIDHash string) (SignedEntitleme
 		Status:           lic.Status,
 		OfflineGraceNote: DefaultOfflineGraceNote,
 	}
-	return s.signer.Sign(ent)
+	return signer.Sign(ent)
 }
 
 func generateLicenseKey() (string, error) {

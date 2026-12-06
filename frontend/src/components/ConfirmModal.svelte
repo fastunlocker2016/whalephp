@@ -26,6 +26,7 @@
   }: Props = $props();
 
   let cancelBtn: HTMLButtonElement | undefined = $state();
+  let confirmBtn: HTMLButtonElement | undefined = $state();
   let previouslyFocused: HTMLElement | null = null;
 
   $effect(() => {
@@ -35,8 +36,11 @@
         cancelBtn?.focus();
       });
     } else if (previouslyFocused) {
-      previouslyFocused.focus();
+      const target = previouslyFocused;
       previouslyFocused = null;
+      if (target.isConnected) {
+        target.focus();
+      }
     }
   });
 
@@ -45,6 +49,33 @@
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      onCancel();
+      return;
+    }
+
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const focusables = [cancelBtn, confirmBtn].filter(
+        (btn): btn is HTMLButtonElement => Boolean(btn && !btn.disabled)
+      );
+      if (focusables.length === 0) return;
+      if (focusables.length === 1) {
+        focusables[0].focus();
+        return;
+      }
+      const activeIdx = focusables.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.shiftKey) {
+        const prevIdx = activeIdx <= 0 ? focusables.length - 1 : activeIdx - 1;
+        focusables[prevIdx].focus();
+      } else {
+        const nextIdx = activeIdx < 0 || activeIdx >= focusables.length - 1 ? 0 : activeIdx + 1;
+        focusables[nextIdx].focus();
+      }
+    }
+  }
+
+  function handleBackdropClick(event: MouseEvent) {
+    if (event.target === event.currentTarget) {
       onCancel();
     }
   }
@@ -56,7 +87,8 @@
 </script>
 
 {#if open}
-  <div class="modal-backdrop" role="presentation">
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div class="modal-backdrop" role="presentation" onclick={handleBackdropClick}>
     <div
       class="modal-dialog"
       role="alertdialog"
@@ -81,6 +113,7 @@
           {cancelLabel}
         </button>
         <button
+          bind:this={confirmBtn}
           type="button"
           class={danger ? 'btn btn-danger' : 'btn btn-primary'}
           onclick={onConfirm}

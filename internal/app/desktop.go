@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -19,10 +18,12 @@ import (
 
 	"github.com/fastunlocker2016/whalephp/internal/aipolicy"
 	"github.com/fastunlocker2016/whalephp/internal/billing"
+	"github.com/fastunlocker2016/whalephp/internal/bootstrap"
 	"github.com/fastunlocker2016/whalephp/internal/clock"
 	"github.com/fastunlocker2016/whalephp/internal/config"
 	"github.com/fastunlocker2016/whalephp/internal/jobs"
 	"github.com/fastunlocker2016/whalephp/internal/licensing"
+	"github.com/fastunlocker2016/whalephp/internal/nativeengine"
 	"github.com/fastunlocker2016/whalephp/internal/plugins"
 	"github.com/fastunlocker2016/whalephp/internal/privacy"
 	"github.com/fastunlocker2016/whalephp/internal/project"
@@ -31,7 +32,6 @@ import (
 	"github.com/fastunlocker2016/whalephp/internal/scanner"
 	"github.com/fastunlocker2016/whalephp/internal/skills"
 	"github.com/fastunlocker2016/whalephp/internal/storage/sqlite"
-	"github.com/fastunlocker2016/whalephp/internal/vendoradapter"
 )
 
 const (
@@ -54,12 +54,12 @@ type projectScanStats struct {
 type Option func(*desktopOptions)
 
 type desktopOptions struct {
-	clk          clock.Clock
-	ids          clock.IDGenerator
-	keyRing      *licensing.KeyRing
-	phpInspector *runtimephp.Inspector
-	phpcube      vendoradapter.Adapter
-	ioncube      vendoradapter.Adapter
+	clk                  clock.Clock
+	ids                  clock.IDGenerator
+	keyRing              *licensing.KeyRing
+	phpInspector         *runtimephp.Inspector
+	bootstrapMgr         *bootstrap.Manager
+	startupAutoBootstrap bool
 }
 
 // WithClock injects a deterministic Clock.
@@ -98,19 +98,7 @@ func WithPHPInspector(ins *runtimephp.Inspector) Option {
 	}
 }
 
-// WithVendorAdapters injects custom read-only PHPcube and ionCube preflight adapters.
-func WithVendorAdapters(phpcube, ioncube vendoradapter.Adapter) Option {
-	return func(o *desktopOptions) {
-		if phpcube != nil {
-			o.phpcube = phpcube
-		}
-		if ioncube != nil {
-			o.ioncube = ioncube
-		}
-	}
-}
-
-// DesktopApp is the Wails v2 bound Go facade orchestrating WALLPHP's local-first desktop services.
+// DesktopApp is the Wails v2 bound Go facade orchestrating WhalePHP's local-first desktop services.
 // Security invariant: DesktopApp NEVER stores Ed25519 private signing keys, NEVER executes project
 // code, and NEVER modifies registered project source directories.
 type DesktopApp struct {
@@ -126,28 +114,37 @@ type DesktopApp struct {
 	reports      *report.Writer
 	egressGuard  *aipolicy.EgressGuard
 	plugins      *plugins.Registry
-	phpcube      vendoradapter.Adapter
-	ioncube      vendoradapter.Adapter
 	keyRing      *licensing.KeyRing
 	billingReg   *billing.Registry
+	bootstrapMgr *bootstrap.Manager
 
-	mu               sync.RWMutex
-	ctx              context.Context
-	closed           bool
-	consent          ConsentPreferences
-	lastRuntime      *PHPRuntimeResponse
-	lastFingerprint  *runtimephp.RuntimeFingerprint
-	jobReports       map[string]*InspectionReport
-	projectStats     map[string]projectScanStats
-	skillPackStates  map[string]bool
-	loadedSkillPacks []skills.LoadedSkillPack
-	verifiedLicense  *licensing.Entitlement
-	deviceHashPrefix string
-	ephemeralKeys    map[string]ephemeralBuildKey
-	ephemeralOrder   []string
+	mu                   sync.RWMutex
+	ctx                  context.Context
+	closed               bool
+	startupAutoBootstrap bool
+	bootstrapCancel      context.CancelFunc
+	consent              ConsentPreferences
+	lastRuntime          *PHPRuntimeResponse
+	lastFingerprint      *runtimephp.RuntimeFingerprint
+	jobReports           map[string]*InspectionReport
+	projectStats         map[string]projectScanStats
+	skillPackStates      map[string]bool
+	loadedSkillPacks     []skills.LoadedSkillPack
+	verifiedLicense      *licensing.Entitlement
+	deviceIDHash         string
+	deviceHashPrefix     string
+	machineFP            string
+	cachedCRL            *licensing.SignedRevocationList
+	ownerAPIURL          string
+	lastOnlineSyncAt     *time.Time
+	watermarkUnix        int64
+	watermarkTampered    bool
+	licenseDiag          string
+	ephemeralKeys        map[string]ephemeralBuildKey
+	ephemeralOrder       []string
 }
 
-// NewDesktopApp initializes WALLPHP's local-first desktop core with SQLite storage and all core services.
+// NewDesktopApp initializes WhalePHP's local-first desktop core with SQLite storage and all core services.
 func NewDesktopApp(cfg config.DesktopConfig, repoRoot string) (*DesktopApp, error) {
 	return NewDesktopAppWithOptions(cfg, repoRoot)
 }
@@ -182,8 +179,6 @@ func NewDesktopAppWithOptions(cfg config.DesktopConfig, repoRoot string, opts ..
 		clk:     clock.SystemClock{},
 		ids:     clock.CryptoIDGenerator{},
 		keyRing: licensing.NewKeyRing(),
-		phpcube: vendoradapter.NewPHPcubePreflightAdapter(""),
-		ioncube: vendoradapter.NewIonCubePreflightAdapter(""),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -215,39 +210,52 @@ func NewDesktopAppWithOptions(cfg config.DesktopConfig, repoRoot string, opts ..
 
 	trustedPluginKeys := extractPublicKeyMap(dOpts.keyRing)
 
-	host, _ := os.Hostname()
-	devHash := licensing.HashDeviceID(host+"|"+runtime.GOOS+"|"+runtime.GOARCH, "wallphp-local-desktop-v1")
+	devHash := licensing.CurrentDeviceIDHash(licensing.DefaultDeviceSalt)
 	devPrefix := "sha256:" + devHash[:12] + "..."
+	machineFP := licensing.CurrentMachineFingerprintSHA256()
+
+	if dOpts.bootstrapMgr == nil {
+		dOpts.bootstrapMgr = bootstrap.NewManager(bootstrap.Options{
+			ToolchainsDir: filepath.Join(cfg.DataDir, "toolchains"),
+			Clock:         dOpts.clk,
+		})
+	}
 
 	app := &DesktopApp{
-		cfg:              cfg,
-		repoRoot:         resolvedRepoRoot,
-		clk:              dOpts.clk,
-		ids:              dOpts.ids,
-		db:               db,
-		projects:         project.NewService(db.Projects(), dOpts.clk, dOpts.ids),
-		scanner:          scanner.New(dOpts.clk),
-		phpInspector:     dOpts.phpInspector,
-		jobs:             jobs.NewManager(db.Jobs(), dOpts.clk, dOpts.ids),
-		reports:          report.NewWriter(),
-		egressGuard:      aipolicy.NewDefaultEgressGuard(),
-		plugins:          plugins.NewRegistry(trustedPluginKeys),
-		phpcube:          dOpts.phpcube,
-		ioncube:          dOpts.ioncube,
-		keyRing:          dOpts.keyRing,
-		billingReg:       billing.NewRegistry(),
-		ctx:              initCtx,
-		consent:          defaultConsentPreferences(cfg),
-		jobReports:       make(map[string]*InspectionReport),
-		projectStats:     make(map[string]projectScanStats),
-		skillPackStates:  make(map[string]bool),
-		deviceHashPrefix: devPrefix,
-		ephemeralKeys:    make(map[string]ephemeralBuildKey),
+		cfg:                  cfg,
+		repoRoot:             resolvedRepoRoot,
+		clk:                  dOpts.clk,
+		ids:                  dOpts.ids,
+		db:                   db,
+		projects:             project.NewService(db.Projects(), dOpts.clk, dOpts.ids),
+		scanner:              scanner.New(dOpts.clk),
+		phpInspector:         dOpts.phpInspector,
+		jobs:                 jobs.NewManager(db.Jobs(), dOpts.clk, dOpts.ids),
+		reports:              report.NewWriter(),
+		egressGuard:          aipolicy.NewDefaultEgressGuard(),
+		plugins:              plugins.NewRegistry(trustedPluginKeys),
+		keyRing:              dOpts.keyRing,
+		billingReg:           billing.NewRegistry(),
+		bootstrapMgr:         dOpts.bootstrapMgr,
+		ctx:                  initCtx,
+		startupAutoBootstrap: dOpts.startupAutoBootstrap,
+		consent:              defaultConsentPreferences(cfg),
+		jobReports:           make(map[string]*InspectionReport),
+		projectStats:         make(map[string]projectScanStats),
+		skillPackStates:      make(map[string]bool),
+		deviceIDHash:         devHash,
+		deviceHashPrefix:     devPrefix,
+		machineFP:            machineFP,
+		ephemeralKeys:        make(map[string]ephemeralBuildKey),
 	}
 
 	app.loadPersistedPreferences(initCtx)
+	app.loadPersistedLicenseState(initCtx)
 	app.refreshSkillPacksLocked()
 	app.loadPersistedPluginStates(initCtx)
+	if activePHP := app.bootstrapMgr.ResolveActivePHPPath(initCtx); activePHP != "" {
+		app.syncManagedPHPPath(activePHP)
+	}
 
 	return app, nil
 }
@@ -255,10 +263,16 @@ func NewDesktopAppWithOptions(cfg config.DesktopConfig, repoRoot string, opts ..
 // Startup is invoked by Wails v2 when the desktop application starts.
 func (a *DesktopApp) Startup(ctx context.Context) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if ctx != nil {
 		a.ctx = ctx
 	}
+	effectiveCtx := a.ctx
+	a.mu.Unlock()
+
+	if effectiveCtx == nil {
+		effectiveCtx = context.Background()
+	}
+	a.maybeStartAutoBootstrap(effectiveCtx)
 }
 
 // Shutdown is invoked by Wails v2 when the desktop application terminates.
@@ -269,6 +283,8 @@ func (a *DesktopApp) Shutdown(_ context.Context) {
 		return
 	}
 	a.closed = true
+	cancelBoot := a.bootstrapCancel
+	a.bootstrapCancel = nil
 	for k, entry := range a.ephemeralKeys {
 		clear(entry.aesKey)
 		delete(a.ephemeralKeys, k)
@@ -277,6 +293,9 @@ func (a *DesktopApp) Shutdown(_ context.Context) {
 	db := a.db
 	a.mu.Unlock()
 
+	if cancelBoot != nil {
+		cancelBoot()
+	}
 	if db != nil {
 		_ = db.Close()
 	}
@@ -340,8 +359,12 @@ func (a *DesktopApp) GetOverview() (OverviewResponse, error) {
 		licenseStatus = "Active"
 	}
 
-	warnings := []WorkspaceWarning{
-		{
+	warnings := make([]WorkspaceWarning, 0, 3)
+	if envWarn := a.buildEnvironmentWarning(a.baseContext()); envWarn != nil {
+		warnings = append(warnings, *envWarn)
+	}
+	warnings = append(warnings,
+		WorkspaceWarning{
 			ID:          "warn-web-sapi-unknown",
 			Severity:    "warning",
 			Title:       "Web/FPM SAPI: Unknown / not inspected",
@@ -349,15 +372,15 @@ func (a *DesktopApp) GetOverview() (OverviewResponse, error) {
 			ActionLabel: "Open Runtime & Engines",
 			TargetView:  "runtime",
 		},
-		{
-			ID:          "warn-vendor-not-detected",
+		WorkspaceWarning{
+			ID:          "info-whalephp-native-engine",
 			Severity:    "info",
-			Title:       "Licensed vendor encoders in read-only preflight mode",
-			Detail:      "PHPcube V2 and ionCube Encoder 15 remain Vendor-stated / Blocked until licensed binaries are configured and exact-target tests pass. Dry-run inspections and AI policy packs work locally.",
-			ActionLabel: "Review Vendor Preflight",
-			TargetView:  "runtime",
+			Title:       "100% First-Party WhalePHP v2.0.0 Native Engine (WPHP04 Armored Bytecode & Licensing)",
+			Detail:      "WhalePHP compiles and seals PHP natively with its own Rust OpenSSL 3 encoder and hardened runtime-only C Zend extension (whalephp, 1 exported ELF symbol) into /* WHALEPHP:B64:... WHALEPHP:END */ WPHPBC04 String-Vault bytecode with .whalelic runtime licensing, Ed25519 Signed CRL, HMAC anti-rollback watermark, pre-decrypt anti-debugger guards, and zero third-party licenses.",
+			ActionLabel: "Open Protection Studio",
+			TargetView:  "protection",
 		},
-	}
+	)
 
 	recentProjects := projects
 	if len(recentProjects) > 5 {
@@ -387,7 +410,7 @@ func (a *DesktopApp) GetOverview() (OverviewResponse, error) {
 		LastInspectionStatus: lastInspectionStatus,
 		PHPCLIVersion:        phpVersion,
 		WebSAPIStatus:        runtimephp.WebSAPIUnknownStatus,
-		VendorStatusSummary:  "PHPcube V2: Vendor-stated / Blocked · ionCube 15: Vendor-stated / Blocked",
+		VendorStatusSummary:  "WhalePHP Native (whalephp · WPHP03/WPHPBC03) · Portable Envelope (Zero-Ext Fallback)",
 		LicenseStatus:        licenseStatus,
 		Warnings:             warnings,
 		RecentProjects:       recentProjects,
@@ -940,7 +963,7 @@ func (a *DesktopApp) RunAntiNullingAudit(req AntiNullingAuditRequest) (AntiNulli
 		}
 	}
 
-	sigStatus := string(vendoradapter.StatusUnknown)
+	sigStatus := string(runtimephp.StatusUnknown)
 	keyID := "none"
 	manifestSHA := ""
 	filesVerified := scanRes.FileCount
@@ -949,7 +972,7 @@ func (a *DesktopApp) RunAntiNullingAudit(req AntiNullingAuditRequest) (AntiNulli
 	if req.VerifyManifestSignature {
 		manifestPath := locateManifestForTarget(scanRes.RootPath)
 		if manifestPath == "" {
-			sigStatus = string(vendoradapter.StatusBlocked)
+			sigStatus = string(runtimephp.StatusBlocked)
 			signatureFailed = true
 			findings = append(findings, AntiNullingFinding{
 				RuleID:   "AN-003",
@@ -961,7 +984,7 @@ func (a *DesktopApp) RunAntiNullingAudit(req AntiNullingAuditRequest) (AntiNulli
 		} else {
 			mRaw, mReadErr := readBoundedRegularFile(manifestPath, maxAuditFileBytes)
 			if mReadErr != nil {
-				sigStatus = string(vendoradapter.StatusBlocked)
+				sigStatus = string(runtimephp.StatusBlocked)
 				signatureFailed = true
 				findings = append(findings, AntiNullingFinding{
 					RuleID:   "AN-003",
@@ -976,7 +999,7 @@ func (a *DesktopApp) RunAntiNullingAudit(req AntiNullingAuditRequest) (AntiNulli
 
 				var signed aipolicy.SignedManifest
 				if uErr := json.Unmarshal(mRaw, &signed); uErr != nil {
-					sigStatus = string(vendoradapter.StatusBlocked)
+					sigStatus = string(runtimephp.StatusBlocked)
 					signatureFailed = true
 					findings = append(findings, AntiNullingFinding{
 						RuleID:   "AN-003",
@@ -989,7 +1012,7 @@ func (a *DesktopApp) RunAntiNullingAudit(req AntiNullingAuditRequest) (AntiNulli
 					keyID = signed.KeyID
 					keyRec, ok := a.keyRing.Lookup(signed.KeyID)
 					if !ok || (keyRec.Status != licensing.KeyStatusActive && keyRec.Status != licensing.KeyStatusRetiring) {
-						sigStatus = string(vendoradapter.StatusBlocked)
+						sigStatus = string(runtimephp.StatusBlocked)
 						signatureFailed = true
 						findings = append(findings, AntiNullingFinding{
 							RuleID:   "AN-003",
@@ -1002,7 +1025,7 @@ func (a *DesktopApp) RunAntiNullingAudit(req AntiNullingAuditRequest) (AntiNulli
 						intRep, vErr := aipolicy.VerifyManifest(scanRes.RootPath, signed, keyRec.PublicKey)
 						filesVerified = intRep.CheckedFiles
 						if vErr != nil || !intRep.Valid {
-							sigStatus = string(vendoradapter.StatusBlocked)
+							sigStatus = string(runtimephp.StatusBlocked)
 							signatureFailed = true
 							findings = append(findings, AntiNullingFinding{
 								RuleID:   "AN-003",
@@ -1012,7 +1035,7 @@ func (a *DesktopApp) RunAntiNullingAudit(req AntiNullingAuditRequest) (AntiNulli
 								Detail:   strings.Join(intRep.Errors, "; "),
 							})
 						} else {
-							sigStatus = string(vendoradapter.StatusVerified)
+							sigStatus = string(runtimephp.StatusVerified)
 						}
 					}
 				}
@@ -1021,7 +1044,7 @@ func (a *DesktopApp) RunAntiNullingAudit(req AntiNullingAuditRequest) (AntiNulli
 	}
 
 	if req.SimulateTamper {
-		sigStatus = string(vendoradapter.StatusBlocked)
+		sigStatus = string(runtimephp.StatusBlocked)
 		signatureFailed = true
 		findings = append(findings, AntiNullingFinding{
 			RuleID:   "AN-003",
@@ -1105,7 +1128,7 @@ func (a *DesktopApp) ListPluginsAndSkills() (PluginsAndSkillsResponse, error) {
 		Plugins:        pluginItems,
 		SkillPacks:     skillPackItems,
 		AgentSkills:    agentSkills,
-		WasmTierStatus: string(vendoradapter.StatusPlanned),
+		WasmTierStatus: string(runtimephp.StatusPlanned),
 		WasmTierNote:   "Tier-2 WebAssembly Plugin Sandbox (pure-Go wazero runtime, zero-CGO memory isolation, capability-mediated host functions) is scoped for Phase 3+ behind an approved ADR. Go native .so plugins are permanently rejected.",
 	}, nil
 }
@@ -1161,11 +1184,33 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 	a.mu.RLock()
 	lic := a.verifiedLicense
 	devPrefix := a.deviceHashPrefix
+	machineFP := a.machineFP
+	ownerURL := a.ownerAPIURL
+	lastSync := a.lastOnlineSyncAt
+	crl := a.cachedCRL
+	wm := a.watermarkUnix
+	tampered := a.watermarkTampered
 	a.mu.RUnlock()
 
+	fpPrefix := ""
+	if len(machineFP) >= 12 {
+		fpPrefix = "sha256:" + machineFP[:12] + "..."
+	}
+	crlSynced := crl != nil
+	crlCount := 0
+	if crl != nil {
+		crlCount = len(crl.Payload.RevokedKeyIDs) + len(crl.Payload.RevokedLicenseIDs)
+	}
+	lastSyncStr := ""
+	if lastSync != nil && !lastSync.IsZero() {
+		lastSyncStr = lastSync.UTC().Format(time.RFC3339)
+	}
+
 	resp := BillingStatusResponse{
-		LicenseStatus:             "Unlicensed / Free Tier",
-		PlanTier:                  "WALLPHP Core (Local-First Free Tier)",
+		LicenseStatus:             "Limited Evaluation Mode",
+		Tier:                      licensing.TierEvaluation,
+		EvaluationMode:            true,
+		PlanTier:                  "WhalePHP Limited Evaluation (Inspect + Audit + 7-Day Demo)",
 		KeyID:                     "none",
 		SignatureVerified:         false,
 		SeatsUsed:                 0,
@@ -1174,7 +1219,13 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 		ExpiresAt:                 "",
 		OfflineGraceDaysRemaining: 0,
 		DeviceHashPrefix:          devPrefix,
-		UnlockedSkills:            []string{},
+		MachineFingerprintPrefix:  fpPrefix,
+		OwnerAPIURL:               ownerURL,
+		LastOnlineSyncAt:          lastSyncStr,
+		CRLSynced:                 crlSynced,
+		CRLRevokedCount:           crlCount,
+		ClockWatermarkUnix:        wm,
+		UnlockedSkills:            []string{licensing.FeatureInspect, licensing.FeatureAudit, licensing.FeatureDemoEval},
 		ActiveProvider:            billing.ProviderPaddle,
 		PortalURL:                 "https://customer.paddle.example/wallphp-portal",
 		PCINotice:                 "Payment cards, VAT/GST/Sales Tax remittance, and invoices are handled exclusively on the Merchant of Record hosted checkout/portal (PCI-DSS SAQ-A). WALLPHP desktop binaries and Owner API never touch or store raw payment card numbers or CVV data.",
@@ -1184,7 +1235,7 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 				ID:          billing.ProviderPaddle,
 				Name:        "Paddle Billing",
 				Role:        "Primary B2B & Desktop MoR",
-				Status:      string(vendoradapter.StatusVerified),
+				Status:      string(runtimephp.StatusVerified),
 				PCIBoundary: "Hosted Checkout & Portal (SAQ-A) · Paddle-Signature HMAC-SHA256",
 				Notes:       "Global VAT/GST/Sales Tax remittance, B2B invoicing, and automated webhook entitlement sync.",
 			},
@@ -1192,7 +1243,7 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 				ID:          billing.ProviderPolar,
 				Name:        "Polar.sh",
 				Role:        "Secondary Developer / GitHub-Native MoR",
-				Status:      string(vendoradapter.StatusVerified),
+				Status:      string(runtimephp.StatusVerified),
 				PCIBoundary: "Hosted Checkout (SAQ-A) · Standard Webhooks v1 HMAC-SHA256",
 				Notes:       "Built-in license benefit grants and developer-friendly MoR tax handling.",
 			},
@@ -1200,7 +1251,7 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 				ID:          billing.ProviderStripe,
 				Name:        "Stripe",
 				Role:        "Optional Enterprise Billing Adapter",
-				Status:      string(vendoradapter.StatusVerified),
+				Status:      string(runtimephp.StatusVerified),
 				PCIBoundary: "Stripe Checkout & Billing Portal (SAQ-A) · Stripe-Signature HMAC",
 				Notes:       "Enterprise billing adapter for organizations requiring direct Stripe Tax workflows.",
 			},
@@ -1215,8 +1266,12 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 		},
 	}
 
-	if lic != nil {
+	if lic != nil && !tampered {
+		tier := licensing.EffectiveTier(true, lic.PlanCode)
 		resp.LicenseStatus = "Active"
+		resp.Tier = tier
+		resp.EvaluationMode = tier == licensing.TierEvaluation
+		resp.LicenseID = lic.LicenseID
 		resp.PlanTier = lic.PlanCode
 		resp.KeyID = lic.KeyID
 		resp.SignatureVerified = true
@@ -1228,7 +1283,16 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 		if !lic.ExpiresAt.IsZero() {
 			resp.ExpiresAt = lic.ExpiresAt.UTC().Format(time.RFC3339)
 		}
-		resp.OfflineGraceDaysRemaining = licensing.DefaultOfflineGraceHours / 24
+		graceDays := licensing.DefaultOfflineGraceHours / 24
+		if lastSync != nil && !lastSync.IsZero() {
+			rem := time.Until(lastSync.UTC().Add(time.Duration(licensing.DefaultOfflineGraceHours) * time.Hour))
+			if rem < 0 {
+				graceDays = 0
+			} else {
+				graceDays = int(rem.Hours() / 24)
+			}
+		}
+		resp.OfflineGraceDaysRemaining = graceDays
 		resp.UnlockedSkills = append([]string{}, lic.Skills...)
 	}
 
@@ -1236,7 +1300,9 @@ func (a *DesktopApp) GetBillingStatus() (BillingStatusResponse, error) {
 }
 
 // VerifyLicensePayload verifies a signed WALLPHP entitlement JSON payload offline using ONLY
-// public Ed25519 keys from DesktopApp's KeyRing via licensing.Verifier (ZERO private keys in desktop).
+// public Ed25519 keys from DesktopApp's KeyRing via licensing.Verifier (ZERO private keys in desktop),
+// enforces hardware device binding, cached signed CRL, and monotonic clock watermark, and persists
+// valid `.walllic` entitlements to SQLite across restarts.
 func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificationResult, error) {
 	raw := strings.TrimSpace(payloadJson)
 	if raw == "" {
@@ -1248,9 +1314,10 @@ func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificati
 		return LicenseVerificationResult{
 			Valid:          false,
 			Verdict:        "INVALID JSON — REJECTED",
+			Tier:           licensing.TierEvaluation,
 			KeyID:          "unknown",
 			PlanCode:       "unknown",
-			Status:         string(vendoradapter.StatusBlocked),
+			Status:         string(runtimephp.StatusBlocked),
 			ExpiresAt:      "N/A",
 			UnlockedSkills: []string{},
 			Detail:         "Malformed JSON entitlement payload. Verification fails closed.",
@@ -1262,16 +1329,33 @@ func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificati
 		return LicenseVerificationResult{
 			Valid:          false,
 			Verdict:        "VERIFIER UNAVAILABLE — BLOCKED",
+			Tier:           licensing.TierEvaluation,
 			KeyID:          signed.Payload.KeyID,
 			PlanCode:       signed.Payload.PlanCode,
-			Status:         string(vendoradapter.StatusBlocked),
+			Status:         string(runtimephp.StatusBlocked),
 			ExpiresAt:      formatOptionalTime(signed.Payload.ExpiresAt),
 			UnlockedSkills: []string{},
 			Detail:         err.Error(),
 		}, nil
 	}
 
-	if vErr := verifier.Verify(signed, a.clk.Now().UTC()); vErr != nil {
+	a.mu.RLock()
+	devHash := a.deviceIDHash
+	crl := a.cachedCRL
+	wm := a.watermarkUnix
+	a.mu.RUnlock()
+
+	now := a.clk.Now().UTC()
+	var minWM time.Time
+	if wm > 0 {
+		minWM = time.Unix(wm, 0).UTC()
+	}
+	if vErr := verifier.VerifyWithOptions(signed, licensing.VerifyOptions{
+		Now:                  now,
+		ExpectedDeviceIDHash: devHash,
+		MinWatermarkUTC:      minWM,
+		CRL:                  crl,
+	}); vErr != nil {
 		keyID := signed.Payload.KeyID
 		if keyID == "" {
 			keyID = "missing"
@@ -1279,9 +1363,11 @@ func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificati
 		return LicenseVerificationResult{
 			Valid:          false,
 			Verdict:        "SIGNATURE FAILED — BLOCKED",
+			Tier:           licensing.TierEvaluation,
+			LicenseID:      signed.Payload.LicenseID,
 			KeyID:          keyID,
 			PlanCode:       signed.Payload.PlanCode,
-			Status:         string(vendoradapter.StatusBlocked),
+			Status:         string(runtimephp.StatusBlocked),
 			ExpiresAt:      formatOptionalTime(signed.Payload.ExpiresAt),
 			UnlockedSkills: []string{},
 			Detail:         fmt.Sprintf("Fail-closed Ed25519 verification rejected payload: %v", vErr),
@@ -1289,13 +1375,22 @@ func (a *DesktopApp) VerifyLicensePayload(payloadJson string) (LicenseVerificati
 	}
 
 	norm := signed.Payload.Normalize()
+	canonicalSignedBytes, _ := json.Marshal(licensing.SignedEntitlement{
+		Payload:         norm,
+		SignatureBase64: signed.SignatureBase64,
+	})
 	a.mu.Lock()
 	a.verifiedLicense = &norm
+	a.watermarkTampered = false
+	a.licenseDiag = ""
 	a.mu.Unlock()
+	a.persistLicenseState(a.baseContext(), string(canonicalSignedBytes), nil, "", nil)
 
 	return LicenseVerificationResult{
 		Valid:          true,
 		Verdict:        "ED25519 SIGNATURE VALID",
+		Tier:           licensing.EffectiveTier(true, norm.PlanCode),
+		LicenseID:      norm.LicenseID,
 		KeyID:          norm.KeyID,
 		PlanCode:       norm.PlanCode,
 		Status:         norm.Status,
@@ -1369,6 +1464,7 @@ func (a *DesktopApp) UpdateConsentPreferences(prefs ConsentPreferences) (Consent
 
 	if prefs.OfflineMode {
 		prefs.OptionalLicenseSync = false
+		prefs.AutoBootstrapOnStartup = false
 	}
 
 	if prefs.MaxScanFiles <= 0 || prefs.MaxScanFiles > 500000 {
@@ -1427,49 +1523,106 @@ func (a *DesktopApp) UpdateConsentPreferences(prefs ConsentPreferences) (Consent
 	return prefs, nil
 }
 
-// GetVendorPreflight runs strictly read-only Phase 1 preflight evaluations for official
-// PHPcube V2 and ionCube Encoder 15 adapters using canonical compatibility statuses (never fabricating Verified).
+// GetVendorPreflight runs strictly read-only environment readiness checks for WhalePHP's
+// 100% first-party protection engines (WhalePHP Native Engine WPHP03 + Portable Envelope)
+// using canonical compatibility statuses (never fabricating Verified for untested targets).
 func (a *DesktopApp) GetVendorPreflight() (VendorPreflightResponse, error) {
 	ctx := a.baseContext()
+	phpBin := a.resolveEffectivePHPBinary(ctx)
+	nativeStatus := nativeengine.Discover(ctx, a.repoRoot, phpBin)
 
-	a.mu.RLock()
-	lastFP := cloneRuntimeFingerprint(a.lastFingerprint)
-	a.mu.RUnlock()
-
-	target := vendoradapter.TargetEnvironment{
-		OS:   runtime.GOOS,
-		Arch: runtime.GOARCH,
-		SAPI: runtimephp.WebSAPIUnknownStatus,
-	}
-	if lastFP != nil {
-		target.PHPVersion = lastFP.CLI.MajorMinor
-		target.ThreadSafety = lastFP.CLI.ThreadSafety
+	nativeInstall := "Not Built Locally"
+	nativeOverall := string(runtimephp.StatusBlocked)
+	if nativeStatus.Ready {
+		nativeInstall = fmt.Sprintf("Ready (PHP %s · Zend API %d)", nativeStatus.PHPVersion, nativeStatus.ZendModuleAPINo)
+		nativeOverall = string(runtimephp.StatusVendorStated)
+	} else if nativeStatus.EncoderReady {
+		nativeInstall = "Rust Encoder Ready · Zend Extension Not Built for Host ABI"
+		nativeOverall = string(runtimephp.StatusPlanned)
 	}
 
-	phpcubeCaps := a.phpcube.GetCapabilities()
-	phpcubeRep, _ := a.phpcube.Preflight(ctx, target)
+	nativeCard := VendorPreflightCard{
+		ID:                       "whalephp-native",
+		Name:                     "WhalePHP Native Engine (whalephp · WPHP03)",
+		VersionLabel:             "WPHP03 Armored Base64 + WPHPBC03 Anti-AI Bytecode · PHP 8.1–8.5",
+		InstallStatus:            nativeInstall,
+		LicensePrerequisiteState: "100% First-Party Proprietary Engine — Zero Third-Party Vendor Licenses Required",
+		OverallStatus:            nativeOverall,
+		ArchitectureNotes:        nativeStatus.HonestyNotice,
+		Capabilities: []VendorCapabilityRow{
+			{
+				Target:     "Linux x86_64 PHP 8.1–8.5 (NTS)",
+				Capability: "WPHP03 Armored WPHPBC03 Binary AST-Bytecode",
+				Status:     nativeOverall,
+				Notes:      nativeStatus.Notes,
+			},
+			{
+				Target:     "Windows x64 PHP 8.1–8.5 (VC16/VC17)",
+				Capability: "Native php_whalephp.dll (config.w32)",
+				Status:     string(runtimephp.StatusPlanned),
+				Notes:      "Windows Zend DLL requires compiling native/wallphp-zend-ext against the exact Windows PHP SDK.",
+			},
+			{
+				Target:     "Web / PHP-FPM / Apache SAPI",
+				Capability: "Live Web SAPI Parity & OPcache Isolation",
+				Status:     string(runtimephp.StatusUnknown),
+				Notes:      "CLI verification never implies Web/FPM parity; verify phpinfo() under the live web server SAPI.",
+			},
+		},
+	}
 
-	ioncubeCaps := a.ioncube.GetCapabilities()
-	ioncubeRep, _ := a.ioncube.Preflight(ctx, target)
+	envelopeOverall := string(runtimephp.StatusVendorStated)
+	if phpBin == "" {
+		envelopeOverall = string(runtimephp.StatusBlocked)
+	}
+	envelopeCard := VendorPreflightCard{
+		ID:                       "sealed-envelope",
+		Name:                     "WhalePHP Portable Envelope (WALLPHP-ENV-V1)",
+		VersionLabel:             "Zero-Extension Fallback · AES-256-GCM + Ed25519 · PHP 8.1–8.5",
+		InstallStatus:            "Built-In (No Custom .so/.dll Required)",
+		LicensePrerequisiteState: "100% First-Party Shared-Host Fallback — Runs on Standard PHP with OpenSSL + Sodium",
+		OverallStatus:            envelopeOverall,
+		ArchitectureNotes:        "Provides confidentiality at rest and Ed25519 anti-tamper verification on shared hosting where custom Zend extensions are prohibited. Use WhalePHP Native Engine (whalephp.so) on VPS/dedicated hosts for zero-source binary bytecode.",
+		Capabilities: []VendorCapabilityRow{
+			{
+				Target:     "Shared Hosting (cPanel / Hostinger)",
+				Capability: "Zero-Extension AES-256-GCM + Ed25519 Verification",
+				Status:     envelopeOverall,
+				Notes:      "Requires standard PHP openssl + sodium extensions; zero custom .so/.dll installation needed.",
+			},
+			{
+				Target:     "Cross-OS Portability (Linux / Windows)",
+				Capability: "PHP 8.1–8.5 Execution Without ABI Matching",
+				Status:     envelopeOverall,
+				Notes:      "Ideal fallback when server does not permit loading custom Zend C extensions.",
+			},
+		},
+	}
 
 	return VendorPreflightResponse{
-		HonestyNotice: "Executable detection never proves target runtime compatibility, and Ubuntu verification never proves Windows support. Capabilities remain Vendor-stated until an automated WALLPHP test passes on the exact target OS, architecture, PHP minor, ZEND_MODULE_API_NO, NTS/ZTS, debug mode, and libc/VC runtime.",
+		HonestyNotice: "Executable detection never proves target runtime compatibility, and Ubuntu verification never proves Windows support. Capabilities remain non-Verified until an automated WhalePHP test passes on the exact target OS, architecture, PHP minor, ZEND_MODULE_API_NO, NTS/ZTS, debug mode, and libc/VC runtime.",
 		Vendors: []VendorPreflightCard{
-			buildVendorPreflightCard("phpcube", phpcubeCaps, phpcubeRep),
-			buildVendorPreflightCard("ioncube", ioncubeCaps, ioncubeRep),
+			nativeCard,
+			envelopeCard,
 		},
 		HostingChecks: []HostingPreflightItem{
 			{
-				Platform:    "cPanel / WHM (MultiPHP)",
-				Check:       "Per-domain PHP minor, SAPI (FPM/LSAPI), and Zend loader presence",
-				Status:      string(vendoradapter.StatusUnknown),
-				Remediation: "Verify exact domain PHP version and phpinfo() SAPI from hosting panel before building.",
+				Platform:    "VPS / Dedicated / Docker (Ubuntu, Debian, RHEL)",
+				Check:       "Install ABI-matched whalephp_php8.x.so + 0600 whalephp.keyring outside webroot",
+				Status:      nativeOverall,
+				Remediation: "Match exact PHP minor & ZEND_MODULE_API_NO; verify extension_loaded('whalephp') under live PHP-FPM SAPI.",
 			},
 			{
-				Platform:    "Hostinger Shared Hosting",
+				Platform:    "cPanel / WHM (MultiPHP)",
+				Check:       "Per-domain PHP minor, SAPI (FPM/LSAPI), and whalephp.so loader presence",
+				Status:      string(runtimephp.StatusUnknown),
+				Remediation: "Verify exact domain PHP version and phpinfo() SAPI from WHM/cPanel before building.",
+			},
+			{
+				Platform:    "Hostinger / Restricted Shared Hosting",
 				Check:       "Custom native Zend extension (.so) installation policy",
-				Status:      string(vendoradapter.StatusBlocked),
-				Remediation: "Shared plans disallow arbitrary custom .so extensions; confirm pre-installed loader or use VPS/dedicated target.",
+				Status:      string(runtimephp.StatusBlocked),
+				Remediation: "Shared plans disallow custom .so extensions; deploy with WhalePHP Portable Envelope or upgrade to VPS/Docker for WPHP03 bytecode.",
 			},
 		},
 	}, nil
@@ -1506,6 +1659,7 @@ func (a *DesktopApp) loadPersistedPreferences(ctx context.Context) {
 	loaded.TelemetryEnabled = false
 	if loaded.OfflineMode {
 		loaded.OptionalLicenseSync = false
+		loaded.AutoBootstrapOnStartup = false
 	}
 	if loaded.MaxScanFiles <= 0 {
 		loaded.MaxScanFiles = a.cfg.DefaultScanLimits.MaxFiles
@@ -1623,7 +1777,7 @@ func (a *DesktopApp) mapProjectRecord(ctx context.Context, p project.Project) Pr
 		lastScanAt = &ts
 	}
 	var lastDigest *string
-	lastStatus := string(vendoradapter.StatusUnknown)
+	lastStatus := string(runtimephp.StatusUnknown)
 	fileCount := 0
 	var totalBytes int64
 
@@ -2002,7 +2156,7 @@ func mapPHPRuntimeResponse(fp runtimephp.RuntimeFingerprint) PHPRuntimeResponse 
 			ExtensionDir:    "(not reported by -v/-m/--ini)",
 			LoadedModules:   modules,
 			InspectedAt:     fp.InspectedAt.UTC().Format(time.RFC3339),
-			Status:          string(vendoradapter.StatusVerified),
+			Status:          string(runtimephp.StatusVerified),
 		},
 		WebSAPI: PHPWebSAPIFingerprint{
 			Status:      runtimephp.WebSAPIUnknownStatus,
@@ -2105,64 +2259,6 @@ func mapSkillPackItem(lp skills.LoadedSkillPack, enabled bool) PluginItem {
 		Capabilities: caps,
 		Enabled:      enabled,
 		CanToggle:    canToggle,
-	}
-}
-
-func buildVendorPreflightCard(id string, caps vendoradapter.Capabilities, rep vendoradapter.PreflightReport) VendorPreflightCard {
-	installStatus := "Not Detected"
-	if rep.Installation.Installed {
-		installStatus = "Detected — Unverified"
-	}
-	licNote := "No licensed vendor CLI binary configured (Phase 1 strictly read-only preflight)"
-	if len(rep.Installation.Notes) > 0 {
-		licNote = rep.Installation.Notes[0]
-	}
-
-	rows := make([]VendorCapabilityRow, 0, len(caps.Claims)+len(rep.Checks))
-	for _, claim := range caps.Claims {
-		status := claim.Status
-		if status == vendoradapter.StatusVerified {
-			status = vendoradapter.StatusVendorStated
-		}
-		rows = append(rows, VendorCapabilityRow{
-			Target:     claim.Feature,
-			Capability: caps.Product,
-			Status:     string(status),
-			Notes:      claim.Description,
-		})
-	}
-	for _, chk := range rep.Checks {
-		status := chk.Status
-		if status == vendoradapter.StatusVerified {
-			status = vendoradapter.StatusVendorStated
-		}
-		rows = append(rows, VendorCapabilityRow{
-			Target:     "Preflight: " + chk.Name,
-			Capability: "Read-Only Environment Check",
-			Status:     string(status),
-			Notes:      chk.Message,
-		})
-	}
-
-	overall := rep.OverallStatus
-	if overall == "" || overall == vendoradapter.StatusVerified {
-		overall = vendoradapter.StatusUnknown
-	}
-
-	versionLabel := fmt.Sprintf("PHP syntax: %s · runtime: %s",
-		strings.Join(caps.SupportedPHPSyntax, ", "),
-		strings.Join(caps.SupportedPHPRuntime, ", "),
-	)
-
-	return VendorPreflightCard{
-		ID:                       id,
-		Name:                     caps.Product,
-		VersionLabel:             versionLabel,
-		InstallStatus:            installStatus,
-		LicensePrerequisiteState: licNote,
-		OverallStatus:            string(overall),
-		ArchitectureNotes:        caps.HonestBoundaryNote,
-		Capabilities:             rows,
 	}
 }
 

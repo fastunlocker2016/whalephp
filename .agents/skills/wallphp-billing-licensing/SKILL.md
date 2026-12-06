@@ -9,9 +9,9 @@ Use this skill when designing, implementing, or reviewing `cmd/wallphp-api`, `in
 
 ## Authoritative References
 - `docs/01-architecture/PAYMENT-AND-BILLING-SYSTEM.md`
-- `docs/02-INFRASTRUCTURE/DATABASE.md`
-- `docs/11-decisions/ADR-0002-payments-plugins-ai-policy.md`
-- `docs/05-security/PRIVACY-POLICY.md`
+- `docs/01-architecture/DATABASE.md`
+- `docs/07-decisions/ADR-0002-payments-plugins-ai-policy.md`
+- `docs/03-security/PRIVACY-POLICY.md`
 
 ## Mandatory Market & Architecture Rules (December 2026 Baseline)
 

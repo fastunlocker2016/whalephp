@@ -1,7 +1,7 @@
 # ==============================================================================
 # WALLPHP IDE & Coding-Agent Ignore Template (ide-ignore.template)
 # ==============================================================================
-# Reference: docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md
+# Reference: docs/03-security/AI-PROTECTION-AND-ANTI-NULLING.md
 #
 # Usage:
 #   Copy this template to your project root under each ignore filename used by

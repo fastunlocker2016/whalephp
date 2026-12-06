@@ -16,6 +16,7 @@ import (
 	"github.com/fastunlocker2016/whalephp/internal/clock"
 	"github.com/fastunlocker2016/whalephp/internal/config"
 	"github.com/fastunlocker2016/whalephp/internal/licensing"
+	"github.com/fastunlocker2016/whalephp/internal/version"
 )
 
 // ServerConfig configures the hardened Go Owner API HTTP handler.
@@ -26,19 +27,21 @@ type ServerConfig struct {
 	TrustProxyHeaders bool
 	Licensing         *licensing.Service
 	Webhooks          *billing.WebhookProcessor
+	BillingRegistry   *billing.Registry
 	Clock             clock.Clock
 	Logger            *slog.Logger
 }
 
 // Server exposes the hardened Owner API HTTP handler.
 type Server struct {
-	handler      http.Handler
-	adminToken   []byte
-	maxBodyBytes int64
-	rateLimiter  *RateLimiter
-	licenses     *licensing.Service
-	webhooks     *billing.WebhookProcessor
-	logger       *slog.Logger
+	handler         http.Handler
+	adminToken      []byte
+	maxBodyBytes    int64
+	rateLimiter     *RateLimiter
+	licenses        *licensing.Service
+	webhooks        *billing.WebhookProcessor
+	billingRegistry *billing.Registry
+	logger          *slog.Logger
 }
 
 // NewServer constructs a hardened Owner API server.
@@ -69,12 +72,13 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	}
 
 	s := &Server{
-		adminToken:   []byte(strings.TrimSpace(cfg.AdminToken)),
-		maxBodyBytes: maxBody,
-		rateLimiter:  NewRateLimiter(ratePerMin, cfg.RateLimitBurst, clk, cfg.TrustProxyHeaders),
-		licenses:     cfg.Licensing,
-		webhooks:     cfg.Webhooks,
-		logger:       logger,
+		adminToken:      []byte(strings.TrimSpace(cfg.AdminToken)),
+		maxBodyBytes:    maxBody,
+		rateLimiter:     NewRateLimiter(ratePerMin, cfg.RateLimitBurst, clk, cfg.TrustProxyHeaders),
+		licenses:        cfg.Licensing,
+		webhooks:        cfg.Webhooks,
+		billingRegistry: cfg.BillingRegistry,
+		logger:          logger,
 	}
 
 	mux := http.NewServeMux()
@@ -85,9 +89,11 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("GET /.well-known/ai.json", s.handleWellKnownAIJSON)
 	mux.HandleFunc("GET /.well-known/tdmrep.json", s.handleWellKnownTDMRep)
 
-	// Health & public Ed25519 key discovery.
+	// Health, public Ed25519 key discovery & signed CRL distribution.
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /v1/keys/public", s.handlePublicKeys)
+	mux.HandleFunc("GET /v1/keys", s.handlePublicKeys)
+	mux.HandleFunc("GET /v1/revocations", s.handleSignedCRL)
 
 	// Explicit provider-scoped webhook routes (never trust unverified body provider).
 	mux.HandleFunc("POST /v1/webhooks/paddle", s.handleWebhook(billing.ProviderPaddle))
@@ -95,13 +101,22 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("POST /v1/webhooks/stripe", s.handleWebhook(billing.ProviderStripe))
 	mux.HandleFunc("POST /v1/webhooks/lemon_squeezy", s.handleWebhook(billing.ProviderLemonSqueezy))
 
+	// PCI-DSS SAQ-A hosted checkout & customer portal session creation.
+	mux.HandleFunc("POST /v1/billing/checkout", s.handleBillingCheckout)
+	mux.HandleFunc("POST /v1/billing/portal", s.handleBillingPortal)
+
 	// Client licensing endpoints.
 	mux.HandleFunc("POST /v1/licenses/activate", s.handleActivateLicense)
 	mux.HandleFunc("POST /v1/licenses/verify", s.handleVerifyLicense)
+	mux.HandleFunc("POST /v1/licenses/refresh", s.handleVerifyLicense)
+	mux.HandleFunc("POST /v1/licenses/deactivate", s.handleDeactivateLicense)
 
-	// Admin licensing endpoints (constant-time Bearer token authenticated).
+	// Admin licensing, key rotation & customer `.whalelic` authority endpoints (constant-time Bearer auth).
 	mux.HandleFunc("POST /v1/admin/licenses", s.requireAdminAuth(s.handleAdminIssueLicense))
 	mux.HandleFunc("POST /v1/admin/licenses/revoke", s.requireAdminAuth(s.handleAdminRevokeLicense))
+	mux.HandleFunc("POST /v1/admin/keys/rotate", s.requireAdminAuth(s.handleAdminRotateKey))
+	mux.HandleFunc("POST /v1/admin/keys/revoke", s.requireAdminAuth(s.handleAdminRevokeKey))
+	mux.HandleFunc("POST /v1/admin/app-licenses", s.requireAdminAuth(s.handleAdminIssueAppLicense))
 
 	// Middleware order (outermost to innermost):
 	// 1. Security & AI opt-out headers (guaranteed on EVERY response including 429/413/401/404)
@@ -183,9 +198,12 @@ func (s *Server) handleWellKnownTDMRep(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	info := version.Current()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "ok",
 		"service": "wallphp-owner-api",
+		"version": info.Version,
+		"commit":  info.Commit,
 	})
 }
 
@@ -375,6 +393,263 @@ func (s *Server) handleAdminRevokeLicense(w http.ResponseWriter, r *http.Request
 		"status":     licensing.StatusRevoked,
 		"license_id": strings.TrimSpace(req.LicenseID),
 	})
+}
+
+func (s *Server) handleSignedCRL(w http.ResponseWriter, r *http.Request) {
+	crl, err := s.licenses.BuildSignedCRL(r.Context(), 7*24*time.Hour)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "crl_error", "failed to sign revocation list")
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	writeJSON(w, http.StatusOK, crl)
+}
+
+type deactivateLicenseHTTPRequest struct {
+	LicenseKey   string `json:"license_key"`
+	LicenseID    string `json:"license_id"`
+	DeviceID     string `json:"device_id"`
+	DeviceIDHash string `json:"device_id_hash"`
+}
+
+func (s *Server) handleDeactivateLicense(w http.ResponseWriter, r *http.Request) {
+	var req deactivateLicenseHTTPRequest
+	if !s.decodeBoundedJSON(w, r, &req) {
+		return
+	}
+	if err := s.licenses.DeactivateDevice(r.Context(), licensing.DeactivateDeviceRequest{
+		RawLicenseKey: req.LicenseKey,
+		LicenseID:     req.LicenseID,
+		RawDeviceID:   req.DeviceID,
+		DeviceIDHash:  req.DeviceIDHash,
+	}); err != nil {
+		writeLicensingError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": licensing.ActivationDeactivated,
+	})
+}
+
+type billingCheckoutHTTPRequest struct {
+	Provider      string            `json:"provider"`
+	PlanCode      string            `json:"plan_code"`
+	PriceID       string            `json:"price_id"`
+	CustomerEmail string            `json:"customer_email"`
+	Quantity      int               `json:"quantity"`
+	SuccessURL    string            `json:"success_url"`
+	CancelURL     string            `json:"cancel_url"`
+	Metadata      map[string]string `json:"metadata"`
+}
+
+func (s *Server) handleBillingCheckout(w http.ResponseWriter, r *http.Request) {
+	var req billingCheckoutHTTPRequest
+	if !s.decodeBoundedJSON(w, r, &req) {
+		return
+	}
+	provName := strings.ToLower(strings.TrimSpace(req.Provider))
+	if provName == billing.ProviderLemonSqueezy {
+		writeJSONError(w, http.StatusGone, "deprecated_provider", billing.ErrDeprecatedProvider.Error())
+		return
+	}
+	if s.billingRegistry == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "billing_unavailable", "billing providers not configured")
+		return
+	}
+	provider, err := s.billingRegistry.Provider(provName)
+	if err != nil {
+		if errors.Is(err, billing.ErrDeprecatedProvider) {
+			writeJSONError(w, http.StatusGone, "deprecated_provider", err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusNotFound, "provider_not_enabled", "requested billing provider is not enabled")
+		return
+	}
+	session, err := provider.CreateCheckoutSession(r.Context(), billing.CheckoutRequest{
+		PlanCode:      req.PlanCode,
+		PriceID:       req.PriceID,
+		CustomerEmail: req.CustomerEmail,
+		Quantity:      req.Quantity,
+		SuccessURL:    req.SuccessURL,
+		CancelURL:     req.CancelURL,
+		Metadata:      req.Metadata,
+	})
+	if err != nil {
+		if errors.Is(err, billing.ErrInvalidRequest) {
+			writeJSONError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusBadGateway, "provider_error", "failed to create hosted checkout session")
+		return
+	}
+	writeJSON(w, http.StatusOK, session)
+}
+
+type billingPortalHTTPRequest struct {
+	Provider   string `json:"provider"`
+	CustomerID string `json:"customer_id"`
+	ReturnURL  string `json:"return_url"`
+}
+
+func (s *Server) handleBillingPortal(w http.ResponseWriter, r *http.Request) {
+	var req billingPortalHTTPRequest
+	if !s.decodeBoundedJSON(w, r, &req) {
+		return
+	}
+	provName := strings.ToLower(strings.TrimSpace(req.Provider))
+	if provName == billing.ProviderLemonSqueezy {
+		writeJSONError(w, http.StatusGone, "deprecated_provider", billing.ErrDeprecatedProvider.Error())
+		return
+	}
+	if s.billingRegistry == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "billing_unavailable", "billing providers not configured")
+		return
+	}
+	provider, err := s.billingRegistry.Provider(provName)
+	if err != nil {
+		if errors.Is(err, billing.ErrDeprecatedProvider) {
+			writeJSONError(w, http.StatusGone, "deprecated_provider", err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusNotFound, "provider_not_enabled", "requested billing provider is not enabled")
+		return
+	}
+	portal, err := provider.CreatePortalSession(r.Context(), req.CustomerID, req.ReturnURL)
+	if err != nil {
+		if errors.Is(err, billing.ErrInvalidRequest) {
+			writeJSONError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusBadGateway, "provider_error", "failed to create hosted customer portal session")
+		return
+	}
+	writeJSON(w, http.StatusOK, portal)
+}
+
+type adminRotateKeyHTTPRequest struct {
+	NewKeyID      string `json:"new_key_id"`
+	PrivateKeyB64 string `json:"private_key_b64"`
+	GenerateNew   bool   `json:"generate_new"`
+}
+
+func (s *Server) handleAdminRotateKey(w http.ResponseWriter, r *http.Request) {
+	var req adminRotateKeyHTTPRequest
+	if !s.decodeBoundedJSON(w, r, &req) {
+		return
+	}
+	keyID := strings.TrimSpace(req.NewKeyID)
+	if keyID == "" {
+		writeJSONError(w, http.StatusBadRequest, "invalid_input", "new_key_id is required")
+		return
+	}
+	var newSigner *licensing.Signer
+	var err error
+	if strings.TrimSpace(req.PrivateKeyB64) != "" {
+		priv, parseErr := licensing.ParsePrivateKeyBase64(req.PrivateKeyB64)
+		if parseErr != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_key", "invalid Ed25519 private_key_b64")
+			return
+		}
+		newSigner, err = licensing.NewSigner(keyID, priv)
+	} else if req.GenerateNew {
+		newSigner, _, err = licensing.GenerateEphemeralSigner(keyID)
+	} else {
+		writeJSONError(w, http.StatusBadRequest, "invalid_input", "provide private_key_b64 or set generate_new=true")
+		return
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_key", err.Error())
+		return
+	}
+	if err := s.licenses.RotateSigner(newSigner); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "rotate_failed", err.Error())
+		return
+	}
+	s.logger.Info("admin rotated Ed25519 signing key", slog.String("new_key_id", keyID))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"rotated":     true,
+		"active_key":  keyID,
+		"public_keys": s.licenses.PublicKeys(),
+	})
+}
+
+type adminRevokeKeyHTTPRequest struct {
+	KeyID  string `json:"key_id"`
+	Reason string `json:"reason"`
+}
+
+func (s *Server) handleAdminRevokeKey(w http.ResponseWriter, r *http.Request) {
+	var req adminRevokeKeyHTTPRequest
+	if !s.decodeBoundedJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.KeyID) == "" {
+		writeJSONError(w, http.StatusBadRequest, "invalid_input", "key_id is required")
+		return
+	}
+	if err := s.licenses.RevokeSigningKey(r.Context(), req.KeyID, "user", "admin", req.Reason); err != nil {
+		writeJSONError(w, http.StatusNotFound, "revoke_key_failed", err.Error())
+		return
+	}
+	crl, _ := s.licenses.BuildSignedCRL(r.Context(), 7*24*time.Hour)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"revoked":    true,
+		"key_id":     strings.TrimSpace(req.KeyID),
+		"signed_crl": crl,
+	})
+}
+
+type adminIssueAppLicenseHTTPRequest struct {
+	LicenseID                string   `json:"license_id"`
+	ProductID                string   `json:"product_id"`
+	PlanCode                 string   `json:"plan_code"`
+	CustomerEmail            string   `json:"customer_email"`
+	CustomerID               string   `json:"customer_id"`
+	AllowedDomains           []string `json:"allowed_domains"`
+	AllowedServerIPs         []string `json:"allowed_server_ips"`
+	Features                 []string `json:"features"`
+	MachineFingerprintSHA256 string   `json:"machine_fingerprint_sha256"`
+	MinPHPID                 uint32   `json:"min_php_id"`
+	MaxPHPID                 uint32   `json:"max_php_id"`
+	ValidDays                int      `json:"valid_days"`
+	LeaseRefreshHours        int      `json:"lease_refresh_hours"`
+}
+
+func (s *Server) handleAdminIssueAppLicense(w http.ResponseWriter, r *http.Request) {
+	var req adminIssueAppLicenseHTTPRequest
+	if !s.decodeBoundedJSON(w, r, &req) {
+		return
+	}
+	validFor := time.Duration(req.ValidDays) * 24 * time.Hour
+	if validFor <= 0 {
+		validFor = 365 * 24 * time.Hour
+	}
+	customer := firstNonEmpty(req.CustomerEmail, req.CustomerID)
+	signed, err := s.licenses.IssueRuntimeAppLicense(r.Context(), licensing.IssueRuntimeAppLicenseRequest{
+		LicenseID:                req.LicenseID,
+		ProductID:                req.ProductID,
+		PlanCode:                 req.PlanCode,
+		CustomerIdentifier:       customer,
+		AllowedDomains:           req.AllowedDomains,
+		AllowedServerIPs:         req.AllowedServerIPs,
+		Features:                 req.Features,
+		MachineFingerprintSHA256: req.MachineFingerprintSHA256,
+		MinPHPID:                 req.MinPHPID,
+		MaxPHPID:                 req.MaxPHPID,
+		ValidFor:                 validFor,
+		LeaseRefreshHours:        req.LeaseRefreshHours,
+		ActorType:                "user",
+		ActorID:                  "admin",
+	})
+	if err != nil {
+		writeLicensingError(w, err)
+		return
+	}
+	s.logger.Info("admin issued runtime app license",
+		slog.String("license_id", signed.Payload.LicenseID),
+		slog.String("product_id", signed.Payload.ProductID),
+	)
+	writeJSON(w, http.StatusCreated, signed)
 }
 
 func (s *Server) readBoundedBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {

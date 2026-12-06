@@ -307,7 +307,7 @@ When a desktop client activates or refreshes a license via `POST /v1/licenses/ac
 
 - Payment card data, billing addresses, VAT IDs, and tax invoices remain with the Merchant of Record (Paddle Billing, Polar.sh, or Stripe).
 - Owner MySQL stores only customer email, account/role state, plan/order/subscription metadata, provider reference IDs, hashed license keys, salted `device_id_hash`, and redacted audit/payment event logs.
-- Desktop never transmits customer source code, project file paths, or build outputs to the Owner API or any billing provider. See [Privacy Policy](../05-security/PRIVACY-POLICY.md) and [Database Design](../02-INFRASTRUCTURE/DATABASE.md).
+- Desktop never transmits customer source code, project file paths, or build outputs to the Owner API or any billing provider. See [Privacy Policy](../03-security/PRIVACY-POLICY.md) and [Database Design](DATABASE.md).
 
 ### 7.2 Mandatory Automated Tests
 
@@ -326,8 +326,8 @@ Every billing adapter and entitlement workflow must ship with deterministic unit
 ## 8. Related Documents
 
 - [System Architecture](SYSTEM-ARCHITECTURE.md)
-- [Database Design](../02-INFRASTRUCTURE/DATABASE.md)
-- [Infrastructure Architecture](../02-INFRASTRUCTURE/INFRASTRUCTURE.md)
-- [Phase M05: Owner Licensing and Release](../05-PHASE-M05-LICENSING-RELEASE/README.md)
-- [Privacy Policy](../05-security/PRIVACY-POLICY.md)
-- [ADR-0002: Payments, Plugins, Tooling, and AI-Policy Decisions](../11-decisions/ADR-0002-payments-plugins-ai-policy.md)
+- [Database Design](DATABASE.md)
+- [Infrastructure Architecture](INFRASTRUCTURE.md)
+- [Canonical Roadmap (`v1.0.0`)](../06-roadmap/ROADMAP.md)
+- [Privacy Policy](../03-security/PRIVACY-POLICY.md)
+- [ADR-0002: Payments, Plugins, Tooling, and AI-Policy Decisions](../07-decisions/ADR-0002-payments-plugins-ai-policy.md)

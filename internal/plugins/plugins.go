@@ -296,10 +296,10 @@ func BuiltInPlugins() []PluginManifest {
 		},
 		{
 			ID:           "core.vendor.preflight-contracts",
-			Name:         "Vendor Preflight Contracts",
+			Name:         "WhalePHP Engine & Hosting Preflight",
 			Version:      "1.0.0",
 			Kind:         "builtin-go",
-			Description:  "Strictly read-only Phase 1 preflight contracts for licensed PHPcube V2 and ionCube Encoder 15 installations using canonical compatibility vocabulary.",
+			Description:  "Strictly read-only runtime and hosting environment preflight contracts for WhalePHP Native Engine (whalephp / WPHP03) and Portable Envelope using canonical compatibility vocabulary.",
 			Capabilities: []Capability{CapFSRead, CapPHPInspect, CapCryptoVerify, CapVendorPreflight, CapReportExport},
 			TrustLevel:   TrustBuiltIn,
 		},

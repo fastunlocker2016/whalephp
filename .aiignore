@@ -8,7 +8,7 @@
 # Honesty notice: .aiignore is a static policy directive honored by compliant
 # AI tools. It is NOT a filesystem permission control or cryptographic barrier
 # against non-compliant software or privileged local users.
-# See: docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md
+# See: docs/03-security/AI-PROTECTION-AND-ANTI-NULLING.md
 
 # --- Protected Build Outputs & Isolated Workspaces ---
 dist/

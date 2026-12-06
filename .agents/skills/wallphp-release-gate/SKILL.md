@@ -9,9 +9,9 @@ Use this skill before opening a pull request, closing a roadmap phase, or cuttin
 
 ## Authoritative References
 - `AGENTS.md` and `.agents/rules/testing.md`
-- `docs/06-testing/TEST-STRATEGY.md`
-- `docs/07-implementation/ENGINEERING-PLAN.md`
-- `docs/01-DESIGN/UI-UX.md` and `docs/01-DESIGN/DESIGN-SYSTEM.md`
+- `docs/05-testing/TEST-STRATEGY.md`
+- `docs/06-roadmap/ENGINEERING-PLAN.md`
+- `docs/01-architecture/UI-UX.md` and `docs/01-architecture/DESIGN-SYSTEM.md`
 
 ## Mandatory Honesty Rule
 - Report **exact commands, tool versions, and pass/fail outputs**.

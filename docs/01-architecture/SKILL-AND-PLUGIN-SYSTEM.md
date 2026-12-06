@@ -268,7 +268,7 @@ All capabilities are **deny-by-default**. A plugin or Skill Pack cannot escalate
 
 - [System Architecture](SYSTEM-ARCHITECTURE.md)
 - [Engine Design](ENGINE-DESIGN.md)
-- [AI Protection and Anti-Nulling Specification](../05-security/AI-PROTECTION-AND-ANTI-NULLING.md)
-- [Privacy Policy](../05-security/PRIVACY-POLICY.md)
-- [Database Design](../02-INFRASTRUCTURE/DATABASE.md)
-- [ADR-0002: Payments, Plugins, Tooling, and AI-Policy Decisions](../11-decisions/ADR-0002-payments-plugins-ai-policy.md)
+- [AI Protection and Anti-Nulling Specification](../03-security/AI-PROTECTION-AND-ANTI-NULLING.md)
+- [Privacy Policy](../03-security/PRIVACY-POLICY.md)
+- [Database Design](DATABASE.md)
+- [ADR-0002: Payments, Plugins, Tooling, and AI-Policy Decisions](../07-decisions/ADR-0002-payments-plugins-ai-policy.md)

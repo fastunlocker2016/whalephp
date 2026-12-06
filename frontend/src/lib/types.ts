@@ -2,6 +2,7 @@ export type ViewId =
   | 'overview'
   | 'projects'
   | 'inspect'
+  | 'code-studio'
   | 'protection'
   | 'ai-policy'
   | 'skills'
@@ -179,10 +180,10 @@ export interface VendorCapabilityRow {
 }
 
 export interface VendorPreflightCard {
-  id: 'phpcube' | 'ioncube';
+  id: string;
   name: string;
   versionLabel: string;
-  installStatus: 'Not Detected' | 'Detected — Unverified' | 'Ready';
+  installStatus: string;
   licensePrerequisiteState: string;
   overallStatus: CompatibilityStatus;
   architectureNotes: string;
@@ -298,7 +299,17 @@ export interface MoRProviderSummary {
 }
 
 export interface BillingStatusResponse {
-  licenseStatus: 'Active' | 'Offline Grace' | 'Expired' | 'Unlicensed / Free Tier' | 'Revoked';
+  licenseStatus:
+    | 'Active'
+    | 'Offline Grace'
+    | 'Expired'
+    | 'Unlicensed / Free Tier'
+    | 'Limited Evaluation Mode'
+    | 'Revoked'
+    | string;
+  tier?: 'evaluation' | 'pro' | 'enterprise' | string;
+  evaluationMode?: boolean;
+  licenseId?: string;
   planTier: string;
   keyId: string;
   signatureVerified: boolean;
@@ -308,6 +319,12 @@ export interface BillingStatusResponse {
   expiresAt: string;
   offlineGraceDaysRemaining: number;
   deviceHashPrefix: string;
+  machineFingerprintPrefix?: string;
+  ownerApiUrl?: string;
+  lastOnlineSyncAt?: string;
+  crlSynced?: boolean;
+  crlRevokedCount?: number;
+  clockWatermarkUnix?: number;
   unlockedSkills: string[];
   activeProvider: 'paddle' | 'polar' | 'stripe';
   portalUrl: string;
@@ -319,12 +336,93 @@ export interface BillingStatusResponse {
 export interface LicenseVerificationResult {
   valid: boolean;
   verdict: string;
+  tier?: string;
+  licenseId?: string;
   keyId: string;
   planCode: string;
   status: string;
   expiresAt: string;
   unlockedSkills: string[];
   detail: string;
+}
+
+export interface OnlineActivateRequest {
+  ownerApiUrl: string;
+  licenseKey: string;
+  deviceLabel?: string;
+}
+
+export interface OnlineRefreshRequest {
+  ownerApiUrl?: string;
+  licenseKey?: string;
+}
+
+export interface OnlineDeactivateRequest {
+  ownerApiUrl?: string;
+  licenseKey?: string;
+}
+
+export interface CRLSyncResult {
+  verified: boolean;
+  keyId: string;
+  revokedKeysCount: number;
+  revokedLicenseCount: number;
+  validUntil: string;
+  activeLicenseValid: boolean;
+  detail: string;
+}
+
+export interface RuntimeAppLicenseRequest {
+  licenseId?: string;
+  productId: string;
+  planCode: string;
+  customerIdentifier?: string;
+  allowedDomains?: string[];
+  allowedServerIps?: string[];
+  features?: string[];
+  machineFingerprintSha256?: string;
+  minPhpId?: number;
+  maxPhpId?: number;
+  validDays?: number;
+  keyId?: string;
+  signingSeedHex?: string;
+  outputPath?: string;
+}
+
+export interface RuntimeAppLicenseResult {
+  licenseId: string;
+  productId: string;
+  planCode: string;
+  keyId: string;
+  publicKeyHex: string;
+  expiresAt: string;
+  outputPath?: string;
+  signedJson: string;
+  generatedNewKey: boolean;
+}
+
+export interface SignCRLRequest {
+  keyId: string;
+  signingSeedHex: string;
+  revokedKeyIds?: string[];
+  revokedLicenseIds?: string[];
+  validDays?: number;
+  outputPath?: string;
+}
+
+export interface SignCRLResult {
+  keyId: string;
+  publicKeyHex: string;
+  validUntil: string;
+  outputPath?: string;
+  signedJson: string;
+}
+
+export interface FeatureGateDecision {
+  allowed: boolean;
+  tier: string;
+  feature: string;
+  reason?: string;
 }
 
 export interface PrivacyPolicySection {
@@ -340,6 +438,7 @@ export interface ConsentPreferences {
   blockAIEgress: boolean;
   offlineMode: boolean;
   optionalLicenseSync: boolean;
+  autoBootstrapOnStartup: boolean;
   telemetryEnabled: false; // Strictly off in WALLPHP desktop
   defaultOutputDir: string;
   defaultPhpBinary: string;
@@ -359,7 +458,7 @@ export interface PrivacyPolicyResponse {
 }
 
 export type ProtectionInputMode = 'directory' | 'single_file' | 'zip';
-export type ProtectionEngine = 'sealed-envelope' | 'phpcube' | 'ioncube';
+export type ProtectionEngine = 'whalephp-native' | 'wallphp-native' | 'sealed-envelope';
 export type ProtectionDisposition =
   | 'protected'
   | 'intentionally_readable'
@@ -412,6 +511,13 @@ export interface ProtectionExecuteRequest {
   phpBinaryPath: string;
   encoderBinaryPath: string;
   licenseFilePath: string;
+  allowedDomain?: string;
+  expiresAtUnix?: number;
+  strictRuntime?: boolean;
+  stringVault?: boolean;
+  stripPrivateSymbols?: boolean;
+  requireRuntimeLicense?: boolean;
+  evaluationDemo?: boolean;
 }
 
 export interface TamperTestResultDTO {
@@ -475,6 +581,553 @@ export interface ProtectionExecuteResult {
   liveValidation?: LivePHPValidationResult;
 }
 
+export type LaravelScaffoldMode = 'official_composer' | 'blueprint';
+export type LaravelLayerProfile = 'minimal' | 'standard' | 'enterprise';
+export type CodeQualityLabel =
+  | 'Planned'
+  | 'Scaffolded'
+  | 'Buildable'
+  | 'Tested'
+  | 'Security-reviewed'
+  | 'Deployment-validated';
+
+export interface LaravelGenerateRequest {
+  appName: string;
+  vendorName: string;
+  packageSlug: string;
+  domainEntity: string;
+  phpConstraint: string;
+  laravelConstraint: string;
+  scaffoldMode: LaravelScaffoldMode;
+  layerProfile: LaravelLayerProfile;
+  includeApi: boolean;
+  includeAuthPolicies: boolean;
+  includeQueuesEvents: boolean;
+  includeAiDirectives: boolean;
+  includeNginxConfig: boolean;
+  outputDir: string;
+  registerProject: boolean;
+}
+
+export interface LaravelExtensionCheckDTO {
+  name: string;
+  required: boolean;
+  category: string;
+  present: boolean;
+}
+
+export interface LaravelLayerSummaryDTO {
+  number: number;
+  name: string;
+  included: boolean;
+  rationale: string;
+  fileCount: number;
+}
+
+export interface LaravelPlannedFileDTO {
+  relPath: string;
+  layer: string;
+  protectionDisposition: string;
+  purpose: string;
+}
+
+export interface LaravelPlanResponse {
+  plannedAt: string;
+  composerPackageName: string;
+  qualityLabel: CodeQualityLabel;
+  phpCliVersion: string;
+  phpCompatible: boolean;
+  composerAvailable: boolean;
+  composerVersion: string;
+  allLaravel13ExtsOk: boolean;
+  extensionChecks: LaravelExtensionCheckDTO[];
+  layers: LaravelLayerSummaryDTO[];
+  plannedFiles: LaravelPlannedFileDTO[];
+  protectedTargetCount: number;
+  readableTargetCount: number;
+  warnings: string[];
+  honestQualityNotice: string;
+}
+
+export interface LaravelSecurityFindingDTO {
+  ruleId: string;
+  severity: 'error' | 'warning' | 'info';
+  category: string;
+  relPath: string;
+  line: number;
+  title: string;
+  detail: string;
+  remediation: string;
+}
+
+export interface LaravelSecurityAuditRequest {
+  targetPath: string;
+}
+
+export interface LaravelSecurityAuditResponse {
+  auditedAt: string;
+  targetPath: string;
+  passed: boolean;
+  score: number;
+  filesScanned: number;
+  errorCount: number;
+  warningCount: number;
+  rulesEvaluated: string[];
+  findings: LaravelSecurityFindingDTO[];
+  aiDirectivesPresent: boolean;
+  honestLimitsNotice: string;
+}
+
+export interface LaravelGenerateResponse {
+  generatedAt: string;
+  outputDir: string;
+  scaffoldModeUsed: LaravelScaffoldMode;
+  laravelVersion: string;
+  qualityLabel: CodeQualityLabel;
+  filesWrittenCount: number;
+  filesWritten: string[];
+  projectTreeSha256: string;
+  aiDirectivesAttached: boolean;
+  registeredProjectId?: string;
+  securityAudit: LaravelSecurityAuditResponse;
+  plan: LaravelPlanResponse;
+  warnings: string[];
+  honestQualityNotice: string;
+}
+
+export interface LaravelGateStepDTO {
+  name: string;
+  command: string;
+  executed: boolean;
+  passed: boolean;
+  skipped: boolean;
+  exitCode: number;
+  durationMs: number;
+  summary: string;
+  output: string;
+}
+
+export interface LaravelHTTPProbeDTO {
+  path: string;
+  method: string;
+  passed: boolean;
+  statusCode: number;
+  bodyPreview: string;
+  securityHeadersOk: boolean;
+  aiDirectiveHeaders: boolean;
+  durationMs: number;
+  error?: string;
+}
+
+export interface LiveLaravelDemoRequest {
+  appName?: string;
+  domainEntity?: string;
+  scaffoldMode?: LaravelScaffoldMode;
+  layerProfile?: LaravelLayerProfile;
+  runHttpTest?: boolean;
+}
+
+export interface LiveLaravelDemoResponse {
+  validatedAt: string;
+  hostOs: string;
+  hostArch: string;
+  phpVersion: string;
+  laravelVersion: string;
+  scaffoldMode: LaravelScaffoldMode;
+  vendorInstalled: boolean;
+  qualityLabel: CodeQualityLabel;
+  passed: boolean;
+  sourceUnchanged: boolean;
+  zeroPlaintextPass: boolean;
+  manifestVerified: boolean;
+  securityAudit: LaravelSecurityAuditResponse;
+  nativeGateSteps: LaravelGateStepDTO[];
+  protectedBusinessFiles: string[];
+  preservedLaravelEntrypoints: string[];
+  protectedCliSteps: LaravelGateStepDTO[];
+  protectedHttpProbes: LaravelHTTPProbeDTO[];
+  tamperChecks: TamperTestResultDTO[];
+  allTamperChecksPassed: boolean;
+  strictRuntimeRejectedXdebug: boolean;
+  warnings: string[];
+  honestQualityNotice: string;
+  honestProtectionBoundary: string;
+}
+
+export type EnvironmentComponentState =
+  | 'ready_system'
+  | 'ready_managed'
+  | 'outdated'
+  | 'missing'
+  | 'guided_system_only'
+  | 'vendor_licensed_required'
+  | 'blocked_offline';
+
+export interface EnvironmentComponentStatus {
+  id: string;
+  name: string;
+  category: 'runtime' | 'compiler' | 'package_manager' | 'vcs' | 'vendor_encoder';
+  required: boolean;
+  status: EnvironmentComponentState;
+  detectedVersion: string;
+  requiredVersion: string;
+  activePath: string;
+  managedPath: string;
+  sourceOrigin: string;
+  autoDownloadable: boolean;
+  canInstallNow: boolean;
+  missingExtensions?: string[];
+  sha256Verified: boolean;
+  binarySha256?: string;
+  installedAt?: string;
+  notes: string;
+  guidedCommand?: string;
+}
+
+export interface EnvironmentStatusResponse {
+  hostOs: string;
+  hostArch: string;
+  toolchainsDir: string;
+  checkedAt: string;
+  offlineMode: boolean;
+  autoBootstrapOnStartup: boolean;
+  allCoreReady: boolean;
+  readyCount: number;
+  missingCount: number;
+  outdatedCount: number;
+  activePhpPath: string;
+  allowedDownloadHosts: string[];
+  components: EnvironmentComponentStatus[];
+  honestyNotice: string;
+}
+
+export interface EnvironmentBootstrapRequest {
+  components?: string[];
+  forceReinstall?: boolean;
+  explicitConsent: boolean;
+  offlineMode?: boolean;
+}
+
+export interface EnvironmentPlanItem {
+  componentId: string;
+  name: string;
+  action:
+    | 'download_install'
+    | 'already_ready'
+    | 'guided_system_install'
+    | 'vendor_license_required'
+    | 'blocked_offline';
+  targetVersion: string;
+  officialOrigin: string;
+  verificationMethod: string;
+  targetDir: string;
+  reason: string;
+}
+
+export interface EnvironmentBootstrapPlanResponse {
+  hostOs: string;
+  hostArch: string;
+  toolchainsDir: string;
+  plannedAt: string;
+  offlineBlocked: boolean;
+  consentRequired: boolean;
+  downloadCount: number;
+  allowedDownloadHosts: string[];
+  items: EnvironmentPlanItem[];
+  honestyNotice: string;
+}
+
+export interface ComponentInstallResult {
+  componentId: string;
+  name: string;
+  status: 'installed' | 'skipped_ready' | 'guided_only' | 'vendor_blocked' | 'failed';
+  version?: string;
+  downloadUrl?: string;
+  archiveSha256?: string;
+  binaryPath?: string;
+  binarySha256?: string;
+  configPath?: string;
+  smokeVerifyOutput?: string;
+  durationMs: number;
+  error?: string;
+  note?: string;
+}
+
+export interface EnvironmentBootstrapResultResponse {
+  startedAt: string;
+  finishedAt: string;
+  success: boolean;
+  toolchainsDir: string;
+  activePhpPath: string;
+  results: ComponentInstallResult[];
+  status: EnvironmentStatusResponse;
+  honestyNotice: string;
+}
+
+export interface VerifiedComponentRecord {
+  componentId: string;
+  version: string;
+  binaryPath: string;
+  expectedSha256: string;
+  actualSha256: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ManagedVerifyResponse {
+  checkedAt: string;
+  allPassed: boolean;
+  totalCount: number;
+  records: VerifiedComponentRecord[];
+}
+
+export interface NativeEngineStatusResponse {
+  ready: boolean;
+  encoderReady: boolean;
+  encoderPath: string;
+  encoderVersion: string;
+  loaderReady: boolean;
+  loaderPath: string;
+  loaderVersion: string;
+  buildProfile?: string;
+  builderReady?: boolean;
+  builderPath?: string;
+  coreVersion: string;
+  format: string;
+  bytecodeSupported?: boolean;
+  bytecodeFormat?: string;
+  stringVaultSupported?: boolean;
+  runtimeLicensingSupported?: boolean;
+  signedCrlSupported?: boolean;
+  phpBinary: string;
+  phpVersion: string;
+  phpVersionId: number;
+  zendModuleApiNo: number;
+  threadSafety: string;
+  sapi: string;
+  strictRuntimeDefault: boolean;
+  usesUserlandEval: boolean;
+  verifiedPhpVersions: string[];
+  plannedPhpVersions: string[];
+  notes: string;
+  honestyNotice: string;
+}
+
+export interface NativeSecurityCheckDTO {
+  name: string;
+  passed: boolean;
+  exitCode: number;
+  httpStatus?: number;
+  detail: string;
+}
+
+export interface LiveNativeDemoResponse {
+  passed: boolean;
+  engine: string;
+  format: string;
+  bytecodeMode?: boolean;
+  bytecodeFormat?: string;
+  encoderVersion: string;
+  loaderPath: string;
+  loaderVersion: string;
+  phpVersion: string;
+  zendModuleApiNo: number;
+  protectedFilesCount: number;
+  sourceUnchanged: boolean;
+  zeroPlaintextOnDisk: boolean;
+  usesUserlandEval: boolean;
+  cliDurationMs: number;
+  cliOutput: string;
+  httpStatus: number;
+  httpDurationMs: number;
+  httpOutput: string;
+  opcacheCompatible: boolean;
+  securityChecks: NativeSecurityCheckDTO[];
+  securityChecksPassed: number;
+  securityChecksTotal: number;
+  protectedPreviewHeader: string;
+  honestyNotice: string;
+}
+
+export interface AutoWorkspaceInfo {
+  hostOs: string;
+  hostArch: string;
+  dataDir: string;
+  importsDir: string;
+  encryptedDir: string;
+  exportsDir: string;
+  vaultDir: string;
+  activePhpBinary: string;
+  activePhpVersion: string;
+  nativeEncoderReady: boolean;
+  nativeLoaderReady: boolean;
+  nativeLoaderPath: string;
+  recommendedEngine: string;
+  recommendedEngineReason: string;
+  nativeDialogsAvailable: boolean;
+  recentBatches: AutoEncryptHistoryItem[];
+}
+
+export interface UploadedFileDTO {
+  relPath: string;
+  contentBase64: string;
+}
+
+export type AutoEngineChoice = 'auto' | 'wallphp-native' | 'sealed-envelope';
+
+export interface AutoEncryptRequest {
+  batchLabel?: string;
+  uploadedFiles?: UploadedFileDTO[];
+  localPaths?: string[];
+  engine?: AutoEngineChoice;
+  productId?: string;
+  allowedDomain?: string;
+  expiresAtUnix?: number;
+  strictRuntime?: boolean;
+  attachAiDirectives?: boolean;
+  runLiveTest?: boolean;
+  runHttpTest?: boolean;
+  liveEntryRelPath?: string;
+  stringVault?: boolean;
+  stripPrivateSymbols?: boolean;
+  requireRuntimeLicense?: boolean;
+  evaluationDemo?: boolean;
+}
+
+export interface AutoEncryptHistoryItem {
+  batchId: string;
+  batchLabel: string;
+  createdAt: string;
+  engine: string;
+  policyApplied: string;
+  importedCount: number;
+  protectedCount: number;
+  importDir: string;
+  outputDir: string;
+  zipOutputPath: string;
+  zipSha256: string;
+  keyVaultPath: string;
+  liveTested: boolean;
+  livePassed: boolean;
+  outputParityMatch: boolean;
+}
+
+export interface AutoEncryptResult {
+  batchId: string;
+  batchLabel: string;
+  createdAt: string;
+  requestedEngine: string;
+  selectedEngine: string;
+  engineSelectionReason: string;
+  policyApplied: string;
+  importedCount: number;
+  importDir: string;
+  outputDir: string;
+  zipOutputPath: string;
+  zipFileName: string;
+  zipSha256: string;
+  zipVerified: boolean;
+  keyVaultPath: string;
+  deployGuidePath: string;
+  runCommandHint: string;
+  entryRelPath: string;
+  plaintextBaselineRan: boolean;
+  plaintextBaselineOutput: string;
+  outputParityMatch: boolean;
+  zeroPlaintextVerified: boolean;
+  encryptedPreviewPath: string;
+  encryptedPreviewSnippet: string;
+  execution: ProtectionExecuteResult;
+}
+
+export interface BatchZipExportDTO {
+  batchId: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  contentBase64: string;
+}
+
+export type CodeStudioLanguage = 'laravel' | 'php' | 'go' | 'rust';
+
+export interface MultiLangGenerateRequest {
+  language: CodeStudioLanguage;
+  projectName: string;
+  vendorName: string;
+  packageSlug: string;
+  modulePath: string;
+  domainEntity: string;
+  layerProfile: LaravelLayerProfile;
+  outputDir: string;
+  includeDocker: boolean;
+  includeCi: boolean;
+  includeAiDirectives: boolean;
+  runNativeGates: boolean;
+  autoProtectBytecode: boolean;
+  registerProject: boolean;
+}
+
+export interface MultiLangPlanResponse {
+  plannedAt: string;
+  language: CodeStudioLanguage;
+  runtimeTarget: string;
+  toolchainName: string;
+  toolchainReady: boolean;
+  toolchainVersion: string;
+  supportsNativeBytecode: boolean;
+  plannedFiles: LaravelPlannedFileDTO[];
+  protectedTargetCount: number;
+  readableTargetCount: number;
+  qualityLabel: CodeQualityLabel;
+  warnings: string[];
+  honestQualityNotice: string;
+  honestProtectionBoundary: string;
+}
+
+export interface NativeGateCheckDTO {
+  name: string;
+  command: string;
+  passed: boolean;
+  skipped: boolean;
+  durationMs: number;
+  detail: string;
+}
+
+export interface MultiLangVerifyRequest {
+  language: CodeStudioLanguage;
+  targetDir: string;
+}
+
+export interface MultiLangVerifyResponse {
+  verifiedAt: string;
+  language: CodeStudioLanguage;
+  outputDir: string;
+  qualityLabel: CodeQualityLabel;
+  allPassed: boolean;
+  passedCount: number;
+  totalCount: number;
+  gates: NativeGateCheckDTO[];
+  antiNullingCount: number;
+  laravelAudit?: LaravelSecurityAuditResponse;
+  honestQualityNotice: string;
+}
+
+export interface MultiLangGenerateResponse {
+  generatedAt: string;
+  language: CodeStudioLanguage;
+  outputDir: string;
+  qualityLabel: CodeQualityLabel;
+  filesWrittenCount: number;
+  filesWritten: string[];
+  registeredProjectId?: string;
+  plan: MultiLangPlanResponse;
+  verification?: MultiLangVerifyResponse;
+  autoProtection?: AutoEncryptResult;
+  warnings: string[];
+  honestQualityNotice: string;
+  honestProtectionBoundary: string;
+}
+
 export interface DesktopAppBridge {
   GetOverview(): Promise<OverviewResponse>;
   ListProjects(): Promise<ProjectRecord[]>;
@@ -491,6 +1144,13 @@ export interface DesktopAppBridge {
   TogglePlugin(id: string, enabled: boolean): Promise<PluginItem>;
   GetBillingStatus(): Promise<BillingStatusResponse>;
   VerifyLicensePayload(payloadJson: string): Promise<LicenseVerificationResult>;
+  ActivateLicenseOnline(req: OnlineActivateRequest): Promise<LicenseVerificationResult>;
+  RefreshLicenseOnline(req: OnlineRefreshRequest): Promise<LicenseVerificationResult>;
+  DeactivateLicenseOnline(req: OnlineDeactivateRequest): Promise<BillingStatusResponse>;
+  SyncRevocationList(ownerApiUrl: string): Promise<CRLSyncResult>;
+  IssueRuntimeAppLicense(req: RuntimeAppLicenseRequest): Promise<RuntimeAppLicenseResult>;
+  SignRevocationListLocal(req: SignCRLRequest): Promise<SignCRLResult>;
+  CheckFeatureGate(feature: string): Promise<FeatureGateDecision>;
   GetPrivacyPolicy(): Promise<PrivacyPolicyResponse>;
   UpdateConsentPreferences(prefs: ConsentPreferences): Promise<ConsentPreferences>;
   GetVendorPreflight(): Promise<VendorPreflightResponse>;
@@ -498,6 +1158,25 @@ export interface DesktopAppBridge {
   ExecuteProtection(req: ProtectionExecuteRequest): Promise<ProtectionExecuteResult>;
   RunLivePHPValidation(req: LivePHPValidationRequest): Promise<LivePHPValidationResult>;
   RunLiveProtectionDemo(): Promise<ProtectionExecuteResult>;
+  PlanLaravelGeneration(req: LaravelGenerateRequest): Promise<LaravelPlanResponse>;
+  GenerateLaravelApp(req: LaravelGenerateRequest): Promise<LaravelGenerateResponse>;
+  AuditLaravelSecurity(req: LaravelSecurityAuditRequest): Promise<LaravelSecurityAuditResponse>;
+  RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse>;
+  GetEnvironmentStatus(): Promise<EnvironmentStatusResponse>;
+  PlanEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapPlanResponse>;
+  RunEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapResultResponse>;
+  VerifyManagedToolchains(): Promise<ManagedVerifyResponse>;
+  RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse>;
+  GetNativeEngineStatus(): Promise<NativeEngineStatusResponse>;
+  RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse>;
+  GetAutoWorkspaceInfo(): Promise<AutoWorkspaceInfo>;
+  PickLocalPHPFiles(mode: string): Promise<string[]>;
+  AutoImportAndEncrypt(req: AutoEncryptRequest): Promise<AutoEncryptResult>;
+  ListAutoEncryptHistory(): Promise<AutoEncryptHistoryItem[]>;
+  ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO>;
+  PlanProjectGeneration(req: MultiLangGenerateRequest): Promise<MultiLangPlanResponse>;
+  GenerateMultiLangProject(req: MultiLangGenerateRequest): Promise<MultiLangGenerateResponse>;
+  VerifyGeneratedProject(req: MultiLangVerifyRequest): Promise<MultiLangVerifyResponse>;
 }
 
 export type RuntimeMode = 'wails' | 'live-rpc' | 'preview';

@@ -9,9 +9,9 @@ Use this skill when reviewing or implementing filesystem scanning, ZIP handling,
 
 ## Authoritative References
 - `AGENTS.md` and `.agents/rules/security.md`
-- `docs/05-security/THREAT-MODEL.md`
-- `docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md`
-- `docs/05-security/PRIVACY-POLICY.md` and `PRIVACY.md`
+- `docs/03-security/THREAT-MODEL.md`
+- `docs/03-security/AI-PROTECTION-AND-ANTI-NULLING.md`
+- `docs/03-security/PRIVACY-POLICY.md` and `PRIVACY.md`
 - `policies/ai-directives/`
 
 ## Mandatory Audit Checks

@@ -11,9 +11,9 @@ Use this skill when building or reviewing `internal/runtimephp`, `internal/prote
 - `docs/04-platforms/COMPATIBILITY-MATRIX.md`
 - `docs/01-architecture/ARTIFACT-AND-EXTENSION-LAYOUT.md`
 - `docs/01-architecture/ENGINE-DESIGN.md`
-- `docs/03-protection/PROTECTION-PIPELINE.md`
-- `docs/10-operations/DEPLOYMENT-PROFILES.md`
-- `docs/09-research/VENDOR-AND-MARKET-RESEARCH.md`
+- `docs/02-encryption/PROTECTION-PIPELINE.md`
+- `docs/04-platforms/DEPLOYMENT-PROFILES.md`
+- `docs/07-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md`
 
 ## Core Compatibility Invariants
 

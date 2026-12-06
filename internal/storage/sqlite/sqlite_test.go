@@ -30,11 +30,11 @@ func TestOpenFileDBIdempotentMigrationsAndPragmas(t *testing.T) {
 	}
 
 	migs, err := db.AppliedMigrations(ctx)
-	if err != nil || len(migs) != 1 || migs[0].Version != "0001" {
+	if err != nil || len(migs) != 2 || migs[0].Version != "0001" || migs[1].Version != "0002" {
 		t.Fatalf("unexpected applied migrations: %+v err=%v", migs, err)
 	}
 
-	// Verify all 9 required tables exist.
+	// Verify all 10 required tables exist.
 	requiredTables := []string{
 		"schema_migrations",
 		"projects",
@@ -45,6 +45,7 @@ func TestOpenFileDBIdempotentMigrationsAndPragmas(t *testing.T) {
 		"installed_skills",
 		"ai_policy_profiles",
 		"preferences",
+		"license_state",
 	}
 	for _, tbl := range requiredTables {
 		var name string
@@ -52,6 +53,25 @@ func TestOpenFileDBIdempotentMigrationsAndPragmas(t *testing.T) {
 		if err != nil || name != tbl {
 			t.Fatalf("expected table %s to exist, got name=%q err=%v", tbl, name, err)
 		}
+	}
+
+	// Verify LicenseStateStore save/get/clear round-trip
+	syncTS := fixed
+	if err := db.LicenseState().Save(ctx, sqlite.LicenseState{
+		DeviceIDHash:           "dev-hash-test",
+		EntitlementJSON:        `{"payload":{"license_id":"LIC-1"},"signature_b64":"sig"}`,
+		SignedCRLJSON:          `{"payload":{"crl_version":1},"signature_b64":"crl"}`,
+		OwnerAPIURL:            "https://api.whalephp.example",
+		LastOnlineSyncAt:       &syncTS,
+		MonotonicWatermarkUnix: syncTS.Unix(),
+		WatermarkMAC:           "mac-hex",
+		UpdatedAt:              syncTS,
+	}); err != nil {
+		t.Fatalf("LicenseState.Save failed: %v", err)
+	}
+	gotLS, err := db.LicenseState().Get(ctx)
+	if err != nil || gotLS.DeviceIDHash != "dev-hash-test" || gotLS.MonotonicWatermarkUnix != syncTS.Unix() {
+		t.Fatalf("LicenseState.Get mismatch: %+v err=%v", gotLS, err)
 	}
 
 	if err := db.Close(); err != nil {
@@ -66,8 +86,15 @@ func TestOpenFileDBIdempotentMigrationsAndPragmas(t *testing.T) {
 	defer db2.Close()
 
 	migs2, err := db2.AppliedMigrations(ctx)
-	if err != nil || len(migs2) != 1 || migs2[0].ChecksumSHA256 != migs[0].ChecksumSHA256 {
+	if err != nil || len(migs2) != 2 || migs2[0].ChecksumSHA256 != migs[0].ChecksumSHA256 || migs2[1].ChecksumSHA256 != migs[1].ChecksumSHA256 {
 		t.Fatalf("re-open migration list mismatch: %+v err=%v", migs2, err)
+	}
+	if err := db2.LicenseState().ClearEntitlement(ctx); err != nil {
+		t.Fatalf("ClearEntitlement failed: %v", err)
+	}
+	gotLS2, err := db2.LicenseState().Get(ctx)
+	if err != nil || gotLS2.EntitlementJSON != "" || gotLS2.MonotonicWatermarkUnix != syncTS.Unix() {
+		t.Fatalf("expected cleared entitlement with preserved watermark, got %+v err=%v", gotLS2, err)
 	}
 }
 

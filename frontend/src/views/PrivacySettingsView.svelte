@@ -133,8 +133,37 @@
           aria-label="Toggle Strict Air-Gapped Offline Mode"
           onclick={() => {
             if (!prefs) return;
-            prefs = { ...prefs, offlineMode: !prefs.offlineMode };
+            const nextOffline = !prefs.offlineMode;
+            prefs = {
+              ...prefs,
+              offlineMode: nextOffline,
+              optionalLicenseSync: nextOffline ? false : prefs.optionalLicenseSync,
+              autoBootstrapOnStartup: nextOffline ? false : prefs.autoBootstrapOnStartup
+            };
             onOfflineModeChange(prefs.offlineMode);
+          }}
+        >
+          <span class="switch-thumb"></span>
+        </button>
+      </div>
+
+      <div class="switch-row">
+        <div>
+          <div style="font-weight: 500;">Auto-Download Missing Portable Runtimes on Startup (Opt-In)</div>
+          <div class="text-caption text-secondary">
+            When enabled, launching wallphp.exe automatically downloads missing open-source runtimes/compilers (PHP Windows NTS, Composer, Go, Node.js LTS) from official allowlisted HTTPS origins with SHA-256 verification into .wallphp/toolchains. Never downloads commercial vendor encoders or uploads source code.
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          class="switch-btn"
+          aria-checked={prefs.autoBootstrapOnStartup}
+          aria-label="Toggle Auto-Download Missing Portable Runtimes on Startup"
+          disabled={prefs.offlineMode}
+          onclick={() => {
+            if (!prefs) return;
+            prefs = { ...prefs, autoBootstrapOnStartup: !prefs.autoBootstrapOnStartup };
           }}
         >
           <span class="switch-thumb"></span>

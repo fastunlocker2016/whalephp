@@ -1,7 +1,7 @@
 -- ============================================================================
 -- WALLPHP Owner API — Initial MySQL 8.x Schema Migration
 -- File: migrations/mysql/001_initial_owner_schema.sql
--- Reference: docs/02-INFRASTRUCTURE/DATABASE.md
+-- Reference: docs/01-architecture/DATABASE.md
 --
 -- Security & Privacy Invariants:
 --   1. All timestamps are stored in UTC using DATETIME(6).
