@@ -1,8 +1,8 @@
 # WALLPHP Privacy Summary
 
-**Full legal policy:** [WALLPHP Privacy Policy (GDPR & 2026 CCPA/CPRA)](docs/05-security/PRIVACY-POLICY.md)  
-**AI & anti-nulling specification:** [AI Protection & Anti-Nulling](docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md)  
-**Security architecture:** [Threat Model](docs/05-security/THREAT-MODEL.md) | **Repo AI ignore policy:** [.aiignore](.aiignore)
+**Full legal policy:** [WALLPHP Privacy Policy (GDPR & 2026 CCPA/CPRA)](docs/03-security/PRIVACY-POLICY.md)  
+**AI & anti-nulling specification:** [AI Protection & Anti-Nulling](docs/03-security/AI-PROTECTION-AND-ANTI-NULLING.md)  
+**Security architecture:** [Threat Model](docs/03-security/THREAT-MODEL.md) | **Repo AI ignore policy:** [.aiignore](.aiignore)
 
 ---
 
@@ -37,4 +37,4 @@ Commercial checkout, VAT/GST/Sales Tax handling, and card processing are delegat
 - **Full GDPR rights (Art. 15–22)** and **California privacy rights**: access, rectification/correction, erasure/deletion, restriction, portability, objection, and non-discrimination.
 - **72-hour breach notification commitment** under GDPR Art. 33–34 and applicable breach statutes.
 
-For full lawful bases (GDPR Art. 6), Article 13 disclosures, retention schedules, subprocessor categories, international transfer safeguards, and how to submit a privacy request, read the complete [WALLPHP Privacy Policy](docs/05-security/PRIVACY-POLICY.md).
+For full lawful bases (GDPR Art. 6), Article 13 disclosures, retention schedules, subprocessor categories, international transfer safeguards, and how to submit a privacy request, read the complete [WALLPHP Privacy Policy](docs/03-security/PRIVACY-POLICY.md).

@@ -1,0 +1,330 @@
+name: WALLPHP Release Pipeline
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "SemVer override for dry-run build (defaults to VERSION file)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  validate-release-version:
+    name: Validate SemVer Tag & VERSION Alignment
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      build_date: ${{ steps.ver.outputs.build_date }}
+      short_sha: ${{ steps.ver.outputs.short_sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve and validate release version
+        id: ver
+        run: |
+          FILE_VER="$(tr -d '[:space:]' < VERSION)"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            TAG_VER="${TAG#v}"
+            if [ "$TAG_VER" != "$FILE_VER" ]; then
+              echo "ERROR: Git tag $TAG does not match VERSION file ($FILE_VER)!" >&2
+              exit 1
+            fi
+            REL_VER="$TAG_VER"
+          else
+            REL_VER="${{ inputs.release_version }}"
+            [ -z "$REL_VER" ] && REL_VER="$FILE_VER"
+            TAG="v${REL_VER}"
+          fi
+          echo "version=$REL_VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Validated release: tag=$TAG version=$REL_VER"
+
+  build-ubuntu-desktop-cli-api:
+    name: Release Build Ubuntu (Desktop, CLI, API)
+    needs: validate-release-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build production frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm test
+          npm run build
+
+      - name: Install GTK3 & WebKit2GTK 4.1
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config
+
+      - name: Build hardened Ubuntu release binaries
+        env:
+          VER: ${{ needs.validate-release-version.outputs.version }}
+          SHA: ${{ needs.validate-release-version.outputs.short_sha }}
+          BDATE: ${{ needs.validate-release-version.outputs.build_date }}
+        run: |
+          go test -race -count=1 ./...
+          LDFLAGS="-s -w -X github.com/fastunlocker2016/whalephp/internal/version.Version=${VER} -X github.com/fastunlocker2016/whalephp/internal/version.Commit=${SHA} -X github.com/fastunlocker2016/whalephp/internal/version.BuildDate=${BDATE}"
+          mkdir -p dist
+          go build -trimpath -buildvcs=false -ldflags="$LDFLAGS" -o dist/wallphp-cli-linux-amd64 ./cmd/wallphp-cli
+          go build -trimpath -buildvcs=false -ldflags="$LDFLAGS" -o dist/wallphp-api-linux-amd64 ./cmd/wallphp-api
+          go build -tags desktop,production,webkit2_41 -trimpath -buildvcs=false -ldflags="$LDFLAGS" -o dist/wallphp-desktop-linux-amd64 ./cmd/wallphp
+          if grep -aFq "Wails applications will not build without the correct build tags" dist/wallphp-desktop-linux-amd64; then
+            echo "ERROR: Wails stub detected in Linux desktop binary!" >&2
+            exit 1
+          fi
+          ./dist/wallphp-cli-linux-amd64 version --json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ubuntu-amd64
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows-installer-and-binaries:
+    name: Release Build Windows (Auto-Installer, Desktop, CLI, API, Encoder)
+    needs: validate-release-version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build production frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Build hardened Windows Desktop, CLI & API
+        shell: pwsh
+        env:
+          VER: ${{ needs.validate-release-version.outputs.version }}
+          SHA: ${{ needs.validate-release-version.outputs.short_sha }}
+          BDATE: ${{ needs.validate-release-version.outputs.build_date }}
+        run: |
+          $vflags = "-X github.com/fastunlocker2016/whalephp/internal/version.Version=$env:VER -X github.com/fastunlocker2016/whalephp/internal/version.Commit=$env:SHA -X github.com/fastunlocker2016/whalephp/internal/version.BuildDate=$env:BDATE"
+          New-Item -ItemType Directory -Force -Path bin, dist | Out-Null
+          go build -tags desktop,production -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui $vflags" -o bin/wallphp.exe ./cmd/wallphp
+          if (Select-String -Path bin/wallphp.exe -SimpleMatch "Wails applications will not build without the correct build tags" -Quiet) {
+            throw "ERROR: Wails stub detected in wallphp.exe!"
+          }
+          go build -trimpath -buildvcs=false "-ldflags=-s -w $vflags" -o bin/wallphp-cli.exe ./cmd/wallphp-cli
+          go build -trimpath -buildvcs=false "-ldflags=-s -w $vflags" -o bin/wallphp-api.exe ./cmd/wallphp-api
+          .\bin\wallphp-cli.exe version --json
+          $lines = @("bin/wallphp.exe", "bin/wallphp-cli.exe", "bin/wallphp-api.exe") | ForEach-Object {
+            $h = (Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $(Split-Path -Leaf $_)"
+          }
+          Set-Content -Path bin/SHA256SUMS.txt -Value ($lines -join "`n") -Encoding UTF8
+
+      - name: Build Rust WPHP03 Native Encoder for Windows
+        shell: pwsh
+        run: |
+          $candidates = @(
+            @{ Lib = "C:\Program Files\OpenSSL\lib\VC\x64\MD";       Bin = "C:\Program Files\OpenSSL\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL-Win64\lib\VC\x64\MD"; Bin = "C:\Program Files\OpenSSL-Win64\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL\lib";                 Bin = "C:\Program Files\OpenSSL\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL-Win64\lib";           Bin = "C:\Program Files\OpenSSL-Win64\bin" },
+            @{ Lib = "C:\vcpkg\installed\x64-windows\lib";           Bin = "C:\vcpkg\installed\x64-windows\bin" }
+          )
+          $found = $null
+          foreach ($c in $candidates) {
+            if (Test-Path (Join-Path $c.Lib "libcrypto.lib")) { $found = $c; break }
+          }
+          if (-not $found) {
+            choco install openssl -y --no-progress
+            foreach ($c in $candidates) {
+              if (Test-Path (Join-Path $c.Lib "libcrypto.lib")) { $found = $c; break }
+            }
+          }
+          if (-not $found) { throw "Could not locate OpenSSL libcrypto.lib on Windows runner" }
+          $env:OPENSSL_LIB_DIR = $found.Lib
+          cargo build --manifest-path native/wallphp-crypto-rs/Cargo.toml --release --bin wallphp-encoder
+          New-Item -ItemType Directory -Force -Path bin/native | Out-Null
+          Copy-Item -Force native/wallphp-crypto-rs/target/release/wallphp-encoder.exe bin/native/wallphp-encoder.exe
+          if (Test-Path $found.Bin) {
+            Get-ChildItem -Path $found.Bin -Filter "libcrypto-*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+              Copy-Item -Force $_.FullName (Join-Path "bin/native" $_.Name)
+            }
+          }
+
+      - name: Build version-stamped Windows Auto-Installer (NSIS)
+        shell: pwsh
+        env:
+          VER: ${{ needs.validate-release-version.outputs.version }}
+        run: |
+          $makensis = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          if (-not $makensis -and (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            $makensisPath = "C:\Program Files (x86)\NSIS\makensis.exe"
+          } elseif ($makensis) {
+            $makensisPath = $makensis.Source
+          } else {
+            choco install nsis -y --no-progress
+            $makensisPath = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          & $makensisPath /V3 "/DAPP_VERSION=$env:VER" packaging/windows/wallphp-installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+          Copy-Item -Force bin/WALLPHP-Setup-Windows-amd64.exe "dist/WALLPHP-Setup-$env:VER-Windows-amd64.exe"
+          Copy-Item -Force bin/wallphp.exe "dist/wallphp-$env:VER-windows-amd64.exe"
+          Copy-Item -Force bin/wallphp-cli.exe "dist/wallphp-cli-$env:VER-windows-amd64.exe"
+          Copy-Item -Force bin/wallphp-api.exe "dist/wallphp-api-$env:VER-windows-amd64.exe"
+          Copy-Item -Force bin/native/wallphp-encoder.exe "dist/wallphp-encoder-$env:VER-windows-amd64.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-amd64
+          path: dist/*
+          if-no-files-found: error
+
+  build-native-php-loaders:
+    name: Release Build Native Loader PHP ${{ matrix.php-version }} (Linux x86_64)
+    needs: validate-release-version
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ["8.1", "8.2", "8.3", "8.4", "8.5"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+
+      - name: Install OpenSSL and PHP ${{ matrix.php-version }} Zend headers
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libssl-dev pkg-config build-essential software-properties-common
+          VER="${{ matrix.php-version }}"
+          PHP_CFG=""
+          for cand in "php-config${VER}" "php-config"; do
+            if p="$(command -v "$cand" 2>/dev/null)" && "$p" --version 2>/dev/null | grep -q "^${VER}\."; then
+              PHP_CFG="$p"
+              break
+            fi
+          done
+          if [ -z "$PHP_CFG" ]; then
+            sudo add-apt-repository -y ppa:ondrej/php
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "php${VER}-dev"
+            PHP_CFG="$(command -v "php-config${VER}" || command -v php-config)"
+          fi
+          echo "PHP_CFG=$PHP_CFG" >> "$GITHUB_ENV"
+
+      - name: Build and live-test whalephp_php${{ matrix.php-version }}.so
+        run: |
+          cargo test --manifest-path native/wallphp-crypto-rs/Cargo.toml
+          make -C native/wallphp-zend-ext PHP_CONFIG="$PHP_CFG" all
+          mkdir -p frontend/dist dist
+          printf '<!doctype html>\n<title>WhalePHP CI placeholder</title>\n' > frontend/dist/index.html
+          go test -v -race -count=1 ./internal/nativeengine/...
+          cp "bin/native/whalephp_php${{ matrix.php-version }}.so" "dist/whalephp_php${{ matrix.php-version }}-linux-amd64.so"
+          if [ "${{ matrix.php-version }}" = "8.3" ]; then
+            cp "bin/native/wallphp-encoder" "dist/wallphp-encoder-linux-amd64"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-native-php${{ matrix.php-version }}-linux-amd64
+          path: dist/*
+          if-no-files-found: error
+
+  publish-github-release:
+    name: Assemble Checksums, Provenance & Publish GitHub Release
+    needs:
+      - validate-release-version
+      - build-ubuntu-desktop-cli-api
+      - build-windows-installer-and-binaries
+      - build-native-php-loaders
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate consolidated SHA256SUMS.txt and build-provenance.json
+        env:
+          VER: ${{ needs.validate-release-version.outputs.version }}
+          TAG: ${{ needs.validate-release-version.outputs.tag }}
+          SHA: ${{ github.sha }}
+          BDATE: ${{ needs.validate-release-version.outputs.build_date }}
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          python3 - <<'PY'
+          import json, os
+          sums = {}
+          for line in open("SHA256SUMS.txt", encoding="utf-8"):
+              digest, name = line.strip().split(None, 1)
+              sums[name] = digest
+          prov = {
+              "product": "WhalePHP",
+              "version": os.environ["VER"],
+              "tag": os.environ["TAG"],
+              "git_commit": os.environ["SHA"],
+              "built_at_utc": os.environ["BDATE"],
+              "native_format": "WPHP03 (ASCII-Armored WPHPBC03 AST-Bytecode + AES-256-GCM + Ed25519 + HKDF-SHA256)",
+              "php_loader_abi_verified": ["8.1", "8.2", "8.3", "8.4", "8.5"],
+              "artifacts_sha256": sums,
+          }
+          with open("build-provenance.json", "w", encoding="utf-8") as fh:
+              json.dump(prov, fh, indent=2)
+              fh.write("\n")
+          PY
+          cat SHA256SUMS.txt
+          cat build-provenance.json
+
+      - name: Upload consolidated release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-release-${{ needs.validate-release-version.outputs.tag }}
+          path: release-assets/*
+          retention-days: 30
+
+      - name: Publish GitHub Release (on SemVer tag push)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-release-version.outputs.tag }}
+          VER: ${{ needs.validate-release-version.outputs.version }}
+        run: |
+          gh release create "$TAG" release-assets/* \
+            --title "WhalePHP $TAG" \
+            --notes "Automated verified WhalePHP $VER release including Windows Auto-Installer (with bundled Rust wallphp-encoder.exe), Ubuntu/Windows Desktop/CLI/API, Linux PHP 8.1–8.5 native Zend loaders (whalephp_php8.x.so · WPHP03/WPHPBC03), consolidated SHA256SUMS.txt, and build-provenance.json. See CHANGELOG.md and SECURITY.md."

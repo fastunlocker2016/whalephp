@@ -1,19 +1,35 @@
 import {
   createAntiNullingAudit,
+  createEnvironmentBootstrapPlan,
+  createInitialAutoWorkspaceInfo,
   createInitialBillingStatus,
   createInitialConsentPreferences,
+  createInitialEnvironmentStatus,
   createInitialJobs,
+  createInitialNativeEngineStatus,
   createInitialPHPRuntime,
   createInitialPluginsAndSkills,
   createInitialProjects,
   createInitialVendorPreflight,
   createInitialWarnings,
+  createLaravelGenerateResponse,
+  createLaravelPlan,
+  createLaravelSecurityAudit,
+  createLiveLaravelDemoResponse,
+  createLiveNativeDemoResult,
   createLivePHPValidationResult,
   createLiveProtectionDemoResult,
+  createManagedVerifyResponse,
   createPrivacyPolicyResponse,
   createProtectionExecuteResult,
   createProtectionPlan,
   createSampleReport,
+  createSimulatedAutoEncryptResult,
+  createSimulatedBootstrapResult,
+  createSimulatedMultiLangGenerate,
+  createSimulatedMultiLangPlan,
+  createSimulatedMultiLangVerify,
+  createSimulatedZipExport,
   generateAIDirectiveBundle
 } from './fixtures';
 import type {
@@ -22,13 +38,37 @@ import type {
   AddProjectRequest,
   AntiNullingAuditRequest,
   AntiNullingAuditResult,
+  AutoEncryptHistoryItem,
+  AutoEncryptRequest,
+  AutoEncryptResult,
+  AutoWorkspaceInfo,
+  BatchZipExportDTO,
   BillingStatusResponse,
   ConsentPreferences,
   DesktopAppBridge,
+  EnvironmentBootstrapPlanResponse,
+  EnvironmentBootstrapRequest,
+  EnvironmentBootstrapResultResponse,
+  EnvironmentStatusResponse,
   JobRecord,
+  LaravelGenerateRequest,
+  LaravelGenerateResponse,
+  LaravelPlanResponse,
+  LaravelSecurityAuditRequest,
+  LaravelSecurityAuditResponse,
   LicenseVerificationResult,
+  LiveLaravelDemoRequest,
+  LiveLaravelDemoResponse,
+  LiveNativeDemoResponse,
   LivePHPValidationRequest,
   LivePHPValidationResult,
+  ManagedVerifyResponse,
+  MultiLangGenerateRequest,
+  MultiLangGenerateResponse,
+  MultiLangPlanResponse,
+  MultiLangVerifyRequest,
+  MultiLangVerifyResponse,
+  NativeEngineStatusResponse,
   OverviewResponse,
   PHPRuntimeResponse,
   PluginItem,
@@ -128,6 +168,9 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
   private billing: BillingStatusResponse = createInitialBillingStatus();
   private consent: ConsentPreferences = createInitialConsentPreferences();
   private vendorPreflight: VendorPreflightResponse = createInitialVendorPreflight();
+  private environmentStatus: EnvironmentStatusResponse = createInitialEnvironmentStatus(false, false);
+  private autoEncryptHistory: AutoEncryptHistoryItem[] = [];
+  private autoBatchSeq = 1;
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   dispose(): void {
@@ -149,14 +192,14 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
       localFirstOnly: this.consent.localFirstOnly,
       aiEgressBlocked: this.consent.blockAIEgress,
       offlineMode: this.consent.offlineMode,
-      appVersion: '0.1.0-dev',
+      appVersion: '1.0.0',
       projectCount: this.projects.length,
       activeJobCount,
       lastInspectionAt: latestJob?.finishedAt ?? latestJob?.startedAt ?? null,
       lastInspectionStatus: latestJob?.state ?? 'Unknown',
       phpCliVersion: `${this.phpRuntime.cli.phpVersion} (${this.phpRuntime.cli.threadSafety})`,
       webSapiStatus: this.phpRuntime.webSapi.status,
-      vendorStatusSummary: 'PHPcube: Vendor-stated / Blocked · ionCube 15: Vendor-stated / Blocked',
+      vendorStatusSummary: 'WhalePHP Native Engine (whalephp · WPHP03 Armored Bytecode): Verified · Zero Third-Party Licenses',
       licenseStatus: this.billing.licenseStatus,
       warnings: createInitialWarnings(),
       recentProjects: this.projects.slice(0, 5).map((p) => ({ ...p })),
@@ -507,9 +550,18 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
     if (prefs.maxScanFiles <= 0 || prefs.maxScanDepth <= 0) {
       throw new Error('Scan default limits must be strictly positive.');
     }
+    const offline = Boolean(prefs.offlineMode);
     this.consent = {
       ...prefs,
+      offlineMode: offline,
+      optionalLicenseSync: offline ? false : Boolean(prefs.optionalLicenseSync),
+      autoBootstrapOnStartup: offline ? false : Boolean(prefs.autoBootstrapOnStartup),
       telemetryEnabled: false // Strictly disabled invariant
+    };
+    this.environmentStatus = {
+      ...this.environmentStatus,
+      offlineMode: this.consent.offlineMode,
+      autoBootstrapOnStartup: this.consent.autoBootstrapOnStartup
     };
     return { ...this.consent };
   }
@@ -568,12 +620,7 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
       throw new Error('Shell metacharacters in PHP binary path are rejected.');
     }
     if (encoderBinaryPath && /[;&|`$<>]/.test(encoderBinaryPath)) {
-      throw new Error('Shell metacharacters in vendor encoder binary path are rejected.');
-    }
-    if ((req.engine === 'phpcube' || req.engine === 'ioncube') && !encoderBinaryPath) {
-      throw new Error(
-        `Licensed ${req.engine === 'phpcube' ? 'PHPcube V2' : 'ionCube Encoder 15'} CLI binary path is required. WALLPHP never bypasses vendor licenses or fabricates vendor-encoded output.`
-      );
+      throw new Error('Shell metacharacters in encoder binary path are rejected.');
     }
 
     return createProtectionExecuteResult(req);
@@ -596,6 +643,227 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
 
   async RunLiveProtectionDemo(): Promise<ProtectionExecuteResult> {
     return createLiveProtectionDemoResult();
+  }
+
+  private validateLaravelRequest(req: LaravelGenerateRequest, requireOutputDir: boolean): void {
+    const appName = req.appName.trim();
+    const vendorName = req.vendorName.trim().toLowerCase();
+    const packageSlug = req.packageSlug.trim().toLowerCase();
+    const domainEntity = req.domainEntity.trim();
+    const outputDir = req.outputDir.trim();
+
+    if (!appName || appName.length > 80 || /[\0\r\n`$]/.test(appName)) {
+      throw new Error('Application name must be 1..80 printable characters without control or shell characters.');
+    }
+    if (!/^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$/.test(vendorName)) {
+      throw new Error('Vendor name must match Composer lowercase slug rules (e.g. wallphp, acme-corp).');
+    }
+    if (!/^[a-z0-9]([a-z0-9_-]{0,38}[a-z0-9])?$/.test(packageSlug)) {
+      throw new Error('Package slug must match Composer lowercase slug rules (e.g. commerce-vault).');
+    }
+    if (!/^[A-Z][A-Za-z0-9]{1,39}$/.test(domainEntity)) {
+      throw new Error('Domain entity must be PascalCase alphanumeric (2..40 chars, e.g. LicenseOrder).');
+    }
+    if (outputDir && (outputDir.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(outputDir))) {
+      throw new Error('Unsafe output directory rejected: traversal (..) and NUL bytes are not permitted.');
+    }
+    if (requireOutputDir) {
+      if (!outputDir) {
+        throw new Error('Provide an explicit isolated output directory for the generated Laravel 13 project.');
+      }
+      if (!outputDir.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(outputDir)) {
+        throw new Error('Output directory must be an absolute path outside any existing source tree.');
+      }
+    }
+  }
+
+  async PlanLaravelGeneration(req: LaravelGenerateRequest): Promise<LaravelPlanResponse> {
+    this.validateLaravelRequest(req, false);
+    return createLaravelPlan(req);
+  }
+
+  async GenerateLaravelApp(req: LaravelGenerateRequest): Promise<LaravelGenerateResponse> {
+    this.validateLaravelRequest(req, true);
+    let registeredProjectId: string | undefined;
+    if (req.registerProject) {
+      const normOut = normalizeSlash(req.outputDir.trim());
+      const existing = this.projects.find((p) => normalizeSlash(p.rootPath) === normOut);
+      if (existing) {
+        registeredProjectId = existing.id;
+      } else {
+        const added = await this.AddProject({
+          name: req.packageSlug.trim() || req.appName.trim(),
+          rootPath: normOut
+        });
+        registeredProjectId = added.id;
+      }
+    }
+    return createLaravelGenerateResponse(req, registeredProjectId);
+  }
+
+  async AuditLaravelSecurity(req: LaravelSecurityAuditRequest): Promise<LaravelSecurityAuditResponse> {
+    const targetPath = req.targetPath.trim();
+    if (!targetPath) {
+      throw new Error('Specify a Laravel project directory path to audit.');
+    }
+    if (targetPath.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(targetPath)) {
+      throw new Error('Unsafe target directory rejected: traversal (..) and NUL bytes are not permitted.');
+    }
+    return createLaravelSecurityAudit(req);
+  }
+
+  async RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse> {
+    const entity = req.domainEntity?.trim();
+    if (entity && !/^[A-Z][A-Za-z0-9]{1,39}$/.test(entity)) {
+      throw new Error('Domain entity must be PascalCase alphanumeric (2..40 chars, e.g. LicenseOrder).');
+    }
+    return createLiveLaravelDemoResponse(req ?? {});
+  }
+
+  async GetEnvironmentStatus(): Promise<EnvironmentStatusResponse> {
+    return {
+      ...this.environmentStatus,
+      offlineMode: this.consent.offlineMode,
+      autoBootstrapOnStartup: this.consent.autoBootstrapOnStartup,
+      allowedDownloadHosts: [...this.environmentStatus.allowedDownloadHosts],
+      components: this.environmentStatus.components.map((c) => ({ ...c }))
+    };
+  }
+
+  async PlanEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapPlanResponse> {
+    const status = await this.GetEnvironmentStatus();
+    return createEnvironmentBootstrapPlan(status, req);
+  }
+
+  async RunEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapResultResponse> {
+    const offline = Boolean(this.consent.offlineMode || req.offlineMode);
+    if (offline) {
+      throw new Error('bootstrap: outbound toolchain downloads are blocked while strict offline mode is enabled');
+    }
+    if (!req.explicitConsent) {
+      throw new Error('bootstrap: explicit user consent is required before downloading external runtimes');
+    }
+    const status = await this.GetEnvironmentStatus();
+    const res = createSimulatedBootstrapResult(status, req);
+    this.environmentStatus = res.status;
+    return res;
+  }
+
+  async VerifyManagedToolchains(): Promise<ManagedVerifyResponse> {
+    return createManagedVerifyResponse(this.environmentStatus);
+  }
+
+  async RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse> {
+    const id = componentId.trim().toLowerCase();
+    if (!['php', 'composer', 'go', 'node'].includes(id)) {
+      throw new Error(`bootstrap: unknown or non-removable component identifier: ${componentId}`);
+    }
+    const updatedComponents = this.environmentStatus.components.map((c) => {
+      if (c.id !== id) return { ...c };
+      return {
+        ...c,
+        status: (this.consent.offlineMode ? 'blocked_offline' : 'missing') as EnvironmentStatusResponse['components'][number]['status'],
+        detectedVersion: '',
+        activePath: '',
+        managedPath: '',
+        sha256Verified: false,
+        binarySha256: undefined,
+        installedAt: undefined,
+        notes: `${c.name} managed installation removed; ready for fresh SHA-256 verified install.`
+      };
+    });
+    const nonVendor = updatedComponents.filter((c) => c.category !== 'vendor_encoder');
+    const readyCount = nonVendor.filter((c) => c.status === 'ready_system' || c.status === 'ready_managed').length;
+    const outdatedCount = nonVendor.filter((c) => c.status === 'outdated').length;
+    const missingCount = nonVendor.length - readyCount - outdatedCount;
+    this.environmentStatus = {
+      ...this.environmentStatus,
+      checkedAt: new Date().toISOString(),
+      readyCount,
+      missingCount,
+      outdatedCount,
+      allCoreReady: nonVendor.filter((c) => c.required).every((c) => c.status === 'ready_system' || c.status === 'ready_managed'),
+      components: updatedComponents
+    };
+    return this.GetEnvironmentStatus();
+  }
+
+  async GetNativeEngineStatus(): Promise<NativeEngineStatusResponse> {
+    return createInitialNativeEngineStatus();
+  }
+
+  async RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse> {
+    return createLiveNativeDemoResult();
+  }
+
+  async GetAutoWorkspaceInfo(): Promise<AutoWorkspaceInfo> {
+    return createInitialAutoWorkspaceInfo([...this.autoEncryptHistory]);
+  }
+
+  async PickLocalPHPFiles(_mode: string): Promise<string[]> {
+    throw new Error('native OS file dialog is only available inside the Wails desktop window; use the browser file picker or drag-and-drop instead');
+  }
+
+  async AutoImportAndEncrypt(req: AutoEncryptRequest): Promise<AutoEncryptResult> {
+    const res = createSimulatedAutoEncryptResult(req, this.autoBatchSeq++);
+    this.autoEncryptHistory = [
+      {
+        batchId: res.batchId,
+        batchLabel: res.batchLabel,
+        createdAt: res.createdAt,
+        engine: res.selectedEngine,
+        policyApplied: res.policyApplied,
+        importedCount: res.importedCount,
+        protectedCount: res.execution.protectedCount,
+        importDir: res.importDir,
+        outputDir: res.outputDir,
+        zipOutputPath: res.zipOutputPath,
+        zipSha256: res.zipSha256,
+        keyVaultPath: res.keyVaultPath,
+        liveTested: Boolean(res.execution.liveValidation?.executed),
+        livePassed: Boolean(res.execution.liveValidation?.allPassed),
+        outputParityMatch: res.outputParityMatch
+      },
+      ...this.autoEncryptHistory.slice(0, 24)
+    ];
+    return res;
+  }
+
+  async ListAutoEncryptHistory(): Promise<AutoEncryptHistoryItem[]> {
+    return [...this.autoEncryptHistory];
+  }
+
+  async ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO> {
+    return createSimulatedZipExport(batchId);
+  }
+
+  async PlanProjectGeneration(req: MultiLangGenerateRequest): Promise<MultiLangPlanResponse> {
+    const entity = req.domainEntity?.trim();
+    if (entity && !/^[A-Z][A-Za-z0-9]{1,39}$/.test(entity)) {
+      throw new Error('Domain entity must be PascalCase alphanumeric (2..40 chars, e.g. LicenseOrder).');
+    }
+    if (req.outputDir && (req.outputDir.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(req.outputDir))) {
+      throw new Error('Unsafe outputDir rejected: path traversal (..) is not allowed.');
+    }
+    return createSimulatedMultiLangPlan(req);
+  }
+
+  async GenerateMultiLangProject(req: MultiLangGenerateRequest): Promise<MultiLangGenerateResponse> {
+    const entity = req.domainEntity?.trim();
+    if (entity && !/^[A-Z][A-Za-z0-9]{1,39}$/.test(entity)) {
+      throw new Error('Domain entity must be PascalCase alphanumeric (2..40 chars, e.g. LicenseOrder).');
+    }
+    if (req.outputDir && (req.outputDir.includes('\0') || /(^|[\\/])\.\.([\\/]|$)/.test(req.outputDir))) {
+      throw new Error('Unsafe outputDir rejected: path traversal (..) is not allowed.');
+    }
+    return createSimulatedMultiLangGenerate(req, this.autoBatchSeq++);
+  }
+
+  async VerifyGeneratedProject(req: MultiLangVerifyRequest): Promise<MultiLangVerifyResponse> {
+    if (!req.targetDir.trim() || /(^|[\\/])\.\.([\\/]|$)/.test(req.targetDir)) {
+      throw new Error('Provide a safe target directory without path traversal.');
+    }
+    return createSimulatedMultiLangVerify(req);
   }
 }
 
@@ -729,6 +997,268 @@ export class HttpRpcDesktopBridge implements DesktopAppBridge {
   RunLiveProtectionDemo(): Promise<ProtectionExecuteResult> {
     return this.invoke<ProtectionExecuteResult>('RunLiveProtectionDemo', {});
   }
+
+  PlanLaravelGeneration(req: LaravelGenerateRequest): Promise<LaravelPlanResponse> {
+    return this.invoke<LaravelPlanResponse>('PlanLaravelGeneration', req);
+  }
+
+  GenerateLaravelApp(req: LaravelGenerateRequest): Promise<LaravelGenerateResponse> {
+    return this.invoke<LaravelGenerateResponse>('GenerateLaravelApp', req);
+  }
+
+  AuditLaravelSecurity(req: LaravelSecurityAuditRequest): Promise<LaravelSecurityAuditResponse> {
+    return this.invoke<LaravelSecurityAuditResponse>('AuditLaravelSecurity', req);
+  }
+
+  RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse> {
+    return this.invoke<LiveLaravelDemoResponse>('RunLiveLaravelProtectionDemo', req ?? {});
+  }
+
+  GetEnvironmentStatus(): Promise<EnvironmentStatusResponse> {
+    return this.invoke<EnvironmentStatusResponse>('GetEnvironmentStatus', {});
+  }
+
+  PlanEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapPlanResponse> {
+    return this.invoke<EnvironmentBootstrapPlanResponse>('PlanEnvironmentBootstrap', req);
+  }
+
+  RunEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapResultResponse> {
+    return this.invoke<EnvironmentBootstrapResultResponse>('RunEnvironmentBootstrap', req);
+  }
+
+  VerifyManagedToolchains(): Promise<ManagedVerifyResponse> {
+    return this.invoke<ManagedVerifyResponse>('VerifyManagedToolchains', {});
+  }
+
+  RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse> {
+    return this.invoke<EnvironmentStatusResponse>('RemoveManagedToolchain', { componentId });
+  }
+
+  GetNativeEngineStatus(): Promise<NativeEngineStatusResponse> {
+    return this.invoke<NativeEngineStatusResponse>('GetNativeEngineStatus', {});
+  }
+
+  RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse> {
+    return this.invoke<LiveNativeDemoResponse>('RunLiveNativeProtectionDemo', {});
+  }
+
+  GetAutoWorkspaceInfo(): Promise<AutoWorkspaceInfo> {
+    return this.invoke<AutoWorkspaceInfo>('GetAutoWorkspaceInfo', {});
+  }
+
+  PickLocalPHPFiles(mode: string): Promise<string[]> {
+    return this.invoke<string[]>('PickLocalPHPFiles', { mode });
+  }
+
+  AutoImportAndEncrypt(req: AutoEncryptRequest): Promise<AutoEncryptResult> {
+    return this.invoke<AutoEncryptResult>('AutoImportAndEncrypt', req);
+  }
+
+  ListAutoEncryptHistory(): Promise<AutoEncryptHistoryItem[]> {
+    return this.invoke<AutoEncryptHistoryItem[]>('ListAutoEncryptHistory', {});
+  }
+
+  ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO> {
+    return this.invoke<BatchZipExportDTO>('ExportEncryptedBatchZip', { batchId });
+  }
+
+  PlanProjectGeneration(req: MultiLangGenerateRequest): Promise<MultiLangPlanResponse> {
+    return this.invoke<MultiLangPlanResponse>('PlanProjectGeneration', req);
+  }
+
+  GenerateMultiLangProject(req: MultiLangGenerateRequest): Promise<MultiLangGenerateResponse> {
+    return this.invoke<MultiLangGenerateResponse>('GenerateMultiLangProject', req);
+  }
+
+  VerifyGeneratedProject(req: MultiLangVerifyRequest): Promise<MultiLangVerifyResponse> {
+    return this.invoke<MultiLangVerifyResponse>('VerifyGeneratedProject', req);
+  }
+}
+
+export class WailsDesktopBridge implements DesktopAppBridge {
+  private readonly wailsApp: Partial<DesktopAppBridge>;
+  private readonly fallback: DesktopAppBridge;
+
+  constructor(wailsApp: Partial<DesktopAppBridge>, fallback: DesktopAppBridge) {
+    this.wailsApp = wailsApp;
+    this.fallback = fallback;
+  }
+
+  private call<K extends keyof DesktopAppBridge>(
+    method: K,
+    ...args: Parameters<DesktopAppBridge[K]>
+  ): ReturnType<DesktopAppBridge[K]> {
+    const fn = this.wailsApp[method] as ((...a: unknown[]) => Promise<unknown>) | undefined;
+    if (typeof fn === 'function') {
+      return Promise.resolve(fn.apply(this.wailsApp, args)) as ReturnType<DesktopAppBridge[K]>;
+    }
+    const fb = this.fallback[method] as (...a: unknown[]) => Promise<unknown>;
+    return fb.apply(this.fallback, args) as ReturnType<DesktopAppBridge[K]>;
+  }
+
+  GetOverview(): Promise<OverviewResponse> {
+    return this.call('GetOverview');
+  }
+
+  ListProjects(): Promise<ProjectRecord[]> {
+    return this.call('ListProjects');
+  }
+
+  AddProject(req: AddProjectRequest): Promise<ProjectRecord> {
+    return this.call('AddProject', req);
+  }
+
+  RenameProject(id: string, newName: string): Promise<ProjectRecord> {
+    return this.call('RenameProject', id, newName);
+  }
+
+  RemoveProject(id: string): Promise<void> {
+    return this.call('RemoveProject', id);
+  }
+
+  RunInspection(req: RunInspectionRequest): Promise<JobRecord> {
+    return this.call('RunInspection', req);
+  }
+
+  CancelJob(jobId: string): Promise<JobRecord> {
+    return this.call('CancelJob', jobId);
+  }
+
+  ListJobs(): Promise<JobRecord[]> {
+    return this.call('ListJobs');
+  }
+
+  InspectPHPRuntime(binaryPath: string): Promise<PHPRuntimeResponse> {
+    return this.call('InspectPHPRuntime', binaryPath);
+  }
+
+  GenerateAIDirectives(profile: AIDirectiveProfile): Promise<AIDirectiveBundle> {
+    return this.call('GenerateAIDirectives', profile);
+  }
+
+  RunAntiNullingAudit(req: AntiNullingAuditRequest): Promise<AntiNullingAuditResult> {
+    return this.call('RunAntiNullingAudit', req);
+  }
+
+  ListPluginsAndSkills(): Promise<PluginsAndSkillsResponse> {
+    return this.call('ListPluginsAndSkills');
+  }
+
+  TogglePlugin(id: string, enabled: boolean): Promise<PluginItem> {
+    return this.call('TogglePlugin', id, enabled);
+  }
+
+  GetBillingStatus(): Promise<BillingStatusResponse> {
+    return this.call('GetBillingStatus');
+  }
+
+  VerifyLicensePayload(payloadJson: string): Promise<LicenseVerificationResult> {
+    return this.call('VerifyLicensePayload', payloadJson);
+  }
+
+  GetPrivacyPolicy(): Promise<PrivacyPolicyResponse> {
+    return this.call('GetPrivacyPolicy');
+  }
+
+  UpdateConsentPreferences(prefs: ConsentPreferences): Promise<ConsentPreferences> {
+    return this.call('UpdateConsentPreferences', prefs);
+  }
+
+  GetVendorPreflight(): Promise<VendorPreflightResponse> {
+    return this.call('GetVendorPreflight');
+  }
+
+  PlanProtection(req: ProtectionPlanRequest): Promise<ProtectionPlanResult> {
+    return this.call('PlanProtection', req);
+  }
+
+  ExecuteProtection(req: ProtectionExecuteRequest): Promise<ProtectionExecuteResult> {
+    return this.call('ExecuteProtection', req);
+  }
+
+  RunLivePHPValidation(req: LivePHPValidationRequest): Promise<LivePHPValidationResult> {
+    return this.call('RunLivePHPValidation', req);
+  }
+
+  RunLiveProtectionDemo(): Promise<ProtectionExecuteResult> {
+    return this.call('RunLiveProtectionDemo');
+  }
+
+  PlanLaravelGeneration(req: LaravelGenerateRequest): Promise<LaravelPlanResponse> {
+    return this.call('PlanLaravelGeneration', req);
+  }
+
+  GenerateLaravelApp(req: LaravelGenerateRequest): Promise<LaravelGenerateResponse> {
+    return this.call('GenerateLaravelApp', req);
+  }
+
+  AuditLaravelSecurity(req: LaravelSecurityAuditRequest): Promise<LaravelSecurityAuditResponse> {
+    return this.call('AuditLaravelSecurity', req);
+  }
+
+  RunLiveLaravelProtectionDemo(req: LiveLaravelDemoRequest): Promise<LiveLaravelDemoResponse> {
+    return this.call('RunLiveLaravelProtectionDemo', req);
+  }
+
+  GetEnvironmentStatus(): Promise<EnvironmentStatusResponse> {
+    return this.call('GetEnvironmentStatus');
+  }
+
+  PlanEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapPlanResponse> {
+    return this.call('PlanEnvironmentBootstrap', req);
+  }
+
+  RunEnvironmentBootstrap(req: EnvironmentBootstrapRequest): Promise<EnvironmentBootstrapResultResponse> {
+    return this.call('RunEnvironmentBootstrap', req);
+  }
+
+  VerifyManagedToolchains(): Promise<ManagedVerifyResponse> {
+    return this.call('VerifyManagedToolchains');
+  }
+
+  RemoveManagedToolchain(componentId: string): Promise<EnvironmentStatusResponse> {
+    return this.call('RemoveManagedToolchain', componentId);
+  }
+
+  GetNativeEngineStatus(): Promise<NativeEngineStatusResponse> {
+    return this.call('GetNativeEngineStatus');
+  }
+
+  RunLiveNativeProtectionDemo(): Promise<LiveNativeDemoResponse> {
+    return this.call('RunLiveNativeProtectionDemo');
+  }
+
+  GetAutoWorkspaceInfo(): Promise<AutoWorkspaceInfo> {
+    return this.call('GetAutoWorkspaceInfo');
+  }
+
+  PickLocalPHPFiles(mode: string): Promise<string[]> {
+    return this.call('PickLocalPHPFiles', mode);
+  }
+
+  AutoImportAndEncrypt(req: AutoEncryptRequest): Promise<AutoEncryptResult> {
+    return this.call('AutoImportAndEncrypt', req);
+  }
+
+  ListAutoEncryptHistory(): Promise<AutoEncryptHistoryItem[]> {
+    return this.call('ListAutoEncryptHistory');
+  }
+
+  ExportEncryptedBatchZip(batchId: string): Promise<BatchZipExportDTO> {
+    return this.call('ExportEncryptedBatchZip', batchId);
+  }
+
+  PlanProjectGeneration(req: MultiLangGenerateRequest): Promise<MultiLangPlanResponse> {
+    return this.call('PlanProjectGeneration', req);
+  }
+
+  GenerateMultiLangProject(req: MultiLangGenerateRequest): Promise<MultiLangGenerateResponse> {
+    return this.call('GenerateMultiLangProject', req);
+  }
+
+  VerifyGeneratedProject(req: MultiLangVerifyRequest): Promise<MultiLangVerifyResponse> {
+    return this.call('VerifyGeneratedProject', req);
+  }
 }
 
 export interface WallphpClient {
@@ -746,7 +1276,7 @@ export interface CreateDesktopClientOptions {
   rpcBaseUrl?: string;
 }
 
-const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
+export const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
   'GetOverview',
   'ListProjects',
   'AddProject',
@@ -768,7 +1298,26 @@ const ALL_BRIDGE_METHODS: ReadonlyArray<keyof DesktopAppBridge> = [
   'PlanProtection',
   'ExecuteProtection',
   'RunLivePHPValidation',
-  'RunLiveProtectionDemo'
+  'RunLiveProtectionDemo',
+  'PlanLaravelGeneration',
+  'GenerateLaravelApp',
+  'AuditLaravelSecurity',
+  'RunLiveLaravelProtectionDemo',
+  'GetEnvironmentStatus',
+  'PlanEnvironmentBootstrap',
+  'RunEnvironmentBootstrap',
+  'VerifyManagedToolchains',
+  'RemoveManagedToolchain',
+  'GetNativeEngineStatus',
+  'RunLiveNativeProtectionDemo',
+  'GetAutoWorkspaceInfo',
+  'PickLocalPHPFiles',
+  'AutoImportAndEncrypt',
+  'ListAutoEncryptHistory',
+  'ExportEncryptedBatchZip',
+  'PlanProjectGeneration',
+  'GenerateMultiLangProject',
+  'VerifyGeneratedProject'
 ];
 
 function buildDelegatedBridge(
@@ -804,16 +1353,7 @@ export function createDesktopClient(
 
   // Priority 1: Native Wails DesktopApp IPC
   if (wailsApp) {
-    const bridge = buildDelegatedBridge(<K extends keyof DesktopAppBridge>(method: K): DesktopAppBridge[K] => {
-      return ((...args: unknown[]) => {
-        const fn = wailsApp[method] as ((...a: unknown[]) => Promise<unknown>) | undefined;
-        if (typeof fn === 'function') {
-          return Promise.resolve(fn.apply(wailsApp, args));
-        }
-        const fb = fallback[method] as (...a: unknown[]) => Promise<unknown>;
-        return fb.apply(fallback, args);
-      }) as DesktopAppBridge[K];
-    });
+    const bridge = new WailsDesktopBridge(wailsApp, fallback);
 
     return {
       mode: 'wails',

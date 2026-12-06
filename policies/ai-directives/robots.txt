@@ -1,7 +1,7 @@
 # ==============================================================================
 # WALLPHP Static AI Opt-Out Policy Template — robots.txt
 # ==============================================================================
-# Reference: docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md
+# Reference: docs/03-security/AI-PROTECTION-AND-ANTI-NULLING.md
 #
 # Companion HTTP response headers (configure at web server / reverse proxy / API):
 #   Content-Usage: train-ai=n, ai-use=n

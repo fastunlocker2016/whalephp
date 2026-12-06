@@ -13,8 +13,8 @@ function mountApp(initialView?: ViewId) {
   return { ...result, bridge, client };
 }
 
-describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => {
-  it('navigates across all 9 views via nav buttons and Alt+1..Alt+9 with single <h1> and aria-current', async () => {
+describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () => {
+  it('navigates across all 10 views via nav buttons and Alt+1..Alt+9, Alt+0 with single <h1> and aria-current', async () => {
     const user = userEvent.setup();
     mountApp();
 
@@ -22,12 +22,13 @@ describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => 
       { shortcut: '1', navLabel: 'Overview', heading: /^Overview$/ },
       { shortcut: '2', navLabel: 'Projects', heading: /^Projects$/ },
       { shortcut: '3', navLabel: 'Inspection & Dry-Run', heading: /^Inspection & Dry-Run$/ },
-      { shortcut: '4', navLabel: 'Protection Studio', heading: /^Protection Studio$/ },
-      { shortcut: '5', navLabel: 'AI Policy & Anti-Nulling', heading: /^AI Policy & Anti-Nulling$/ },
-      { shortcut: '6', navLabel: 'Skills & Plugins', heading: /^Skills & Plugins$/ },
-      { shortcut: '7', navLabel: 'Runtime & Engines', heading: /^Runtime & Engines$/ },
-      { shortcut: '8', navLabel: 'Billing & Licensing', heading: /^Billing & Licensing$/ },
-      { shortcut: '9', navLabel: 'Privacy & Settings', heading: /^Privacy & Settings$/ }
+      { shortcut: '4', navLabel: 'Code Studio', heading: /^Code Studio$/ },
+      { shortcut: '5', navLabel: 'Protection Studio', heading: /^Protection Studio$/ },
+      { shortcut: '6', navLabel: 'AI Policy & Anti-Nulling', heading: /^AI Policy & Anti-Nulling$/ },
+      { shortcut: '7', navLabel: 'Skills & Plugins', heading: /^Skills & Plugins$/ },
+      { shortcut: '8', navLabel: 'Runtime & Engines', heading: /^Runtime & Engines$/ },
+      { shortcut: '9', navLabel: 'Billing & Licensing', heading: /^Billing & Licensing$/ },
+      { shortcut: '0', navLabel: 'Privacy & Settings', heading: /^Privacy & Settings$/ }
     ];
 
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
@@ -42,18 +43,11 @@ describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => 
       expect(btn).toHaveAttribute('aria-current', 'page');
     }
 
-    // Verify Alt+1..Alt+9 keyboard shortcuts including Alt+4 -> Protection Studio
-    await fireEvent.keyDown(window, { key: '4', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Protection Studio$/);
-
-    await fireEvent.keyDown(window, { key: '7', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Runtime & Engines$/);
-
-    await fireEvent.keyDown(window, { key: '5', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^AI Policy & Anti-Nulling$/);
-
-    await fireEvent.keyDown(window, { key: '9', altKey: true });
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Privacy & Settings$/);
+    // Verify all Alt+1..Alt+9 and Alt+0 keyboard shortcuts across all 10 views
+    for (const view of expectedViews) {
+      await fireEvent.keyDown(window, { key: view.shortcut, altKey: true });
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(view.heading);
+    }
 
     await fireEvent.keyDown(window, { key: '1', altKey: true });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Overview$/);
@@ -208,22 +202,20 @@ describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => 
     expect(screen.getByText('Planned')).toBeInTheDocument();
   });
 
-  it('strictly separates PHP CLI Fingerprint from Unknown Web/FPM SAPI and never fabricates Verified vendor badges', async () => {
+  it('strictly separates PHP CLI Fingerprint from Unknown Web/FPM SAPI and displays WALLPHP First-Party Native Engine with zero third-party license prompts', async () => {
     mountApp('runtime');
 
     await screen.findByRole('heading', { name: 'PHP CLI Fingerprint' });
     expect(screen.getByRole('heading', { name: 'Web / FPM SAPI' })).toBeInTheDocument();
     expect(screen.getAllByText(/Unknown \/ not inspected/i).length).toBeGreaterThan(0);
-    expect(screen.getByText('20230831')).toBeInTheDocument();
+    expect(screen.getAllByText('20230831').length).toBeGreaterThanOrEqual(2);
 
-    // Verify PHPcube V2 and ionCube Encoder 15 cards never claim Verified
-    const phpcubeCard = screen.getByRole('heading', { name: 'PHPcube V2' }).closest('article')!;
-    const ioncubeCard = screen.getByRole('heading', { name: 'ionCube Encoder 15' }).closest('article')!;
-
-    expect(within(phpcubeCard).getAllByText('Vendor-stated').length).toBeGreaterThan(0);
-    expect(within(phpcubeCard).queryByText(/^Verified$/)).not.toBeInTheDocument();
-    expect(within(ioncubeCard).getAllByText('Vendor-stated').length).toBeGreaterThan(0);
-    expect(within(ioncubeCard).queryByText(/^Verified$/)).not.toBeInTheDocument();
+    // First-party WhalePHP Native Engine + Rust compiler present; zero third-party PHPcube/ionCube license cards
+    expect(screen.getByRole('heading', { name: /WhalePHP v1\.0\.0 First-Party Native Engine/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Multi-Version PHP Support Matrix/i })).toBeInTheDocument();
+    expect(screen.getByText(/Rust Compiler \(rustc \+ cargo\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'PHPcube V2' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'ionCube Encoder 15' })).not.toBeInTheDocument();
   });
 
   it('renders provider-agnostic MoR billing, Lemon Squeezy sunset notice, and Ed25519 entitlement verifier', async () => {
@@ -271,22 +263,34 @@ describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => 
     await screen.findByText(/Saved local privacy and workspace settings/i);
   });
 
-  it('renders Protection Studio honest boundary, previews dry-run plan, and executes Live PHP 8.3 Encryption Demo with all 5 tamper checks', async () => {
+  it('renders first-party WALLPHP Native Protection Studio, runs Live Native Server Demo (6/6 checks), previews dry-run plan, and runs Portable Fallback Demo', async () => {
     const user = userEvent.setup();
     mountApp('protection');
 
     // Single <h1> and mandatory honest security boundary notice
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Protection Studio$/);
-    expect(screen.getByText(/Honest Security & Runtime Boundary/i)).toBeInTheDocument();
-    expect(screen.getByText(/does NOT provide native in-RAM Zend bytecode compilation/i)).toBeInTheDocument();
+    expect(screen.getByText(/100% First-Party WhalePHP v1\.0\.0 Protection Architecture/i)).toBeInTheDocument();
+    expect(screen.getByText(/0 source, 0 docblocks, 0 local var names, 0 disk filenames, 0 eval\(\)/i)).toBeInTheDocument();
 
-    // Canonical badges on engine selector radio cards
-    const sealedCard = screen.getByRole('radio', { name: /WALLPHP Sealed Envelope/i });
-    const phpcubeCard = screen.getByRole('radio', { name: /PHPcube V2/i });
-    const ioncubeCard = screen.getByRole('radio', { name: /ionCube Encoder 15/i });
-    expect(within(sealedCard).getByText('Verified')).toBeInTheDocument();
-    expect(within(phpcubeCard).getByText('Vendor-stated')).toBeInTheDocument();
-    expect(within(ioncubeCard).getByText('Vendor-stated')).toBeInTheDocument();
+    // First-party engine radio cards (only 2 cards: WhalePHP Native Engine + WhalePHP Portable Envelope)
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    const nativeCard = screen.getByRole('radio', { name: /WhalePHP Native Engine/i });
+    const portableCard = screen.getByRole('radio', { name: /WhalePHP Portable Envelope/i });
+    expect(nativeCard).toHaveAttribute('aria-checked', 'true');
+    expect(within(nativeCard).getByText('Verified')).toBeInTheDocument();
+    expect(within(portableCard).getByText('Verified')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /^PHPcube/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /^ionCube/i })).not.toBeInTheDocument();
+
+    // 0. Run Live Native Server Demo (whalephp + WPHP03 + HTTP 200 + 7/7 fail-closed vectors)
+    const nativeDemoBtn = document.getElementById('btn-run-live-native-demo') as HTMLButtonElement;
+    expect(nativeDemoBtn).toBeTruthy();
+    await user.click(nativeDemoBtn);
+    await screen.findByText(/Live WhalePHP Native Server Demo/i);
+    expect(screen.getByText('unauthorized_domain_http_500')).toBeInTheDocument();
+    expect(screen.getByText('expired_license_reject')).toBeInTheDocument();
+    expect(screen.getByText('revoked_key_ckl_reject')).toBeInTheDocument();
+    expect(screen.getByText('None (0)')).toBeInTheDocument();
 
     // 1. Preview Dry-Run Plan flow
     const dryRunBtn = document.getElementById('btn-preview-dryrun') as HTMLButtonElement;
@@ -304,7 +308,7 @@ describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => 
     expect(screen.queryByText('vendor/autoload.php')).not.toBeInTheDocument();
     await user.clear(filterInput);
 
-    // 2. Run Live PHP 8.3 Encryption Demo flow
+    // 2. Run Portable Fallback Demo flow
     const demoBtn = document.getElementById('btn-run-live-php-demo') as HTMLButtonElement;
     expect(demoBtn).toBeTruthy();
     await user.click(demoBtn);
@@ -321,20 +325,20 @@ describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => 
     expect(screen.getByText('HTTP 200 PASS')).toBeInTheDocument();
     expect(screen.getAllByText(/"total_cents":19800/).length).toBeGreaterThanOrEqual(2);
 
-    // All 5 live anti-tamper vectors rendered
-    expect(screen.getByText('tamper_ciphertext_flip')).toBeInTheDocument();
-    expect(screen.getByText('wrong_decryption_key')).toBeInTheDocument();
+    // All 5 live portable anti-tamper vectors rendered alongside 6 native server vectors
+    expect(screen.getAllByText('tamper_ciphertext_flip').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('wrong_decryption_key').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('missing_runtime_key')).toBeInTheDocument();
     expect(screen.getByText('cross_file_aad_swap')).toBeInTheDocument();
     expect(screen.getByText('whole_file_copy_swap')).toBeInTheDocument();
     expect(screen.getByText('5 / 5 vectors failed closed')).toBeInTheDocument();
 
-    // 3. Vendor engine without licensed binary fails closed with alert banner
-    await user.click(phpcubeCard);
-    const executeBtn = document.getElementById('btn-execute-protection') as HTMLButtonElement;
-    await user.click(executeBtn);
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/Licensed PHPcube V2 CLI binary path is required/i);
+    // 3. Verify first-party Domain Lock & Expiry controls toggle cleanly with engine selection
+    expect(screen.getByLabelText(/Allowed Server Domain Lock/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/License Expiry/i)).toBeInTheDocument();
+    await user.click(portableCard);
+    expect(portableCard).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByLabelText(/Allowed Server Domain Lock/i)).not.toBeInTheDocument();
   });
 
   it('reactively displays Live Go Core (Local RPC) badge when GET /api/health resolves live-rpc mode', async () => {
@@ -380,5 +384,273 @@ describe('WALLPHP Desktop UI — All 9 Views, Accessibility & Workflows', () => 
     await waitFor(() => {
       expect(screen.getAllByText('Live Go Core (Local RPC)').length).toBeGreaterThanOrEqual(2);
     });
+  });
+
+  it('runs Code Studio Laravel 13 dry-run planning, generation, and rejects unsafe traversal paths while preserving form inputs', async () => {
+    const user = userEvent.setup();
+    mountApp('code-studio');
+
+    // Single <h1>, honest quality ladder, and honest security boundary banner
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Code Studio$/);
+    expect(screen.getByText(/Honest Progressive Quality Ladder & Security Boundary/i)).toBeInTheDocument();
+    expect(screen.getByText(/WALLPHP-ENV-V1 provides portable AES-256-GCM/i)).toBeInTheDocument();
+    expect(screen.getByText('Planned')).toBeInTheDocument();
+    expect(screen.getByText('Scaffolded')).toBeInTheDocument();
+    expect(screen.getByText('Buildable')).toBeInTheDocument();
+    expect(screen.getByText('Tested')).toBeInTheDocument();
+    expect(screen.getByText('Security-reviewed')).toBeInTheDocument();
+    expect(screen.getByText('Deployment-validated')).toBeInTheDocument();
+
+    // Preview Dry-Run Plan
+    await user.click(screen.getByRole('button', { name: 'Preview Dry-Run Plan' }));
+    await screen.findByText('All 13 Laravel 13 Extensions Ready');
+    expect(screen.getByText('ctype')).toBeInTheDocument();
+    expect(screen.getByText('mbstring')).toBeInTheDocument();
+    expect(screen.getByText('openssl')).toBeInTheDocument();
+    expect(screen.getByText('tokenizer')).toBeInTheDocument();
+    expect(screen.getByText('14-Layer Architecture Rationale')).toBeInTheDocument();
+    expect(screen.getAllByText('Repository Interfaces').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('app/Domain/LicenseOrderPolicyEngine.php')).toBeInTheDocument();
+    expect(screen.getByText('public/index.php')).toBeInTheDocument();
+
+    // Filter planned files table
+    const searchInput = screen.getByPlaceholderText(/Filter path, layer, or purpose/i);
+    await user.type(searchInput, 'PricingService');
+    expect(screen.getByText('app/Services/LicenseOrderPricingService.php')).toBeInTheDocument();
+    expect(screen.queryByText('public/index.php')).not.toBeInTheDocument();
+    await user.clear(searchInput);
+
+    // Generate Laravel 13 Project
+    await user.click(screen.getByRole('button', { name: 'Generate Laravel 13 Project' }));
+    await screen.findByText('Generated Project Output Summary');
+    expect(screen.getByText('AI Directives Attached')).toBeInTheDocument();
+    expect(screen.getByText('Security Guard 100/100')).toBeInTheDocument();
+
+    // Negative path: traversal in output directory fails closed and preserves user input
+    const outInput = screen.getByLabelText('Isolated Output Directory') as HTMLInputElement;
+    await user.clear(outInput);
+    await user.type(outInput, '/tmp/wallphp/../../etc/bad');
+    await user.click(screen.getByRole('button', { name: 'Generate Laravel 13 Project' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/traversal/i);
+    expect(outInput.value).toBe('/tmp/wallphp/../../etc/bad');
+  });
+
+  it('runs Code Studio Laravel Security Guard (LSG-001–LSG-012) audit and Live Protected Laravel Lab end-to-end', async () => {
+    const user = userEvent.setup();
+    mountApp('code-studio');
+
+    // Keyboard tab navigation (ArrowRight) to Security Guard tab
+    const genTab = screen.getByRole('tab', { name: /Laravel 13 Generator & Dry-Run Plan/i });
+    genTab.focus();
+    await fireEvent.keyDown(genTab, { key: 'ArrowRight' });
+    const secTab = screen.getByRole('tab', { name: /Laravel Security Guard/i });
+    expect(secTab).toHaveAttribute('aria-selected', 'true');
+
+    // Run Security Audit on default workspace path
+    await user.click(screen.getByRole('button', { name: 'Run Security Audit' }));
+    await screen.findByText('95 / 100');
+    expect(screen.getByText('AI Directives: Present')).toBeInTheDocument();
+    expect(screen.getAllByText('LSG-007').length).toBeGreaterThanOrEqual(2);
+
+    // Audit an insecure directory path to verify blocking LSG error findings
+    const targetInput = screen.getByLabelText('Target Laravel Project Directory');
+    await user.clear(targetInput);
+    await user.type(targetInput, '/home/developer/projects/insecure-demo');
+    await user.click(screen.getByRole('button', { name: 'Run Security Audit' }));
+    await screen.findByText('10 / 100');
+    expect(screen.getByText('BLOCKED')).toBeInTheDocument();
+    expect(screen.getByText('AI Directives: Missing')).toBeInTheDocument();
+    expect(screen.getByText(/Hardcoded APP_DEBUG/i)).toBeInTheDocument();
+    expect(screen.getByText(/Mass-assignment protection disabled/i)).toBeInTheDocument();
+
+    // Switch to Tab 3: Live Protected Laravel Lab
+    await user.click(screen.getByRole('tab', { name: /Live Protected Laravel Lab/i }));
+    await user.click(
+      screen.getByRole('button', { name: 'Run Live Laravel Generate + Protect + PHP Test' })
+    );
+
+    // Verify progressive quality badge, invariants strip, gates, HTTP 200 probes, files, and 4/4 tamper checks
+    await screen.findByText('Live Validation Evidence Summary');
+    expect(screen.getAllByText('Deployment-validated').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Source Unchanged')).toBeInTheDocument();
+    expect(screen.getByText('Zero Plaintext')).toBeInTheDocument();
+    expect(screen.getByText('Ed25519 Manifest')).toBeInTheDocument();
+    expect(screen.getByText('4/4 Anti-Tamper')).toBeInTheDocument();
+    expect(screen.getByText('Strict Xdebug Rejected')).toBeInTheDocument();
+
+    // Native gates
+    expect(screen.getByText('composer_validate')).toBeInTheDocument();
+    expect(screen.getByText('php_syntax_lint')).toBeInTheDocument();
+    expect(screen.getByText('laravel_security_guard')).toBeInTheDocument();
+
+    // Protected HTTP 200 probes with security + Content-Usage headers
+    expect(screen.getByText('GET /api/health')).toBeInTheDocument();
+    expect(screen.getByText('POST /api/orders/quote')).toBeInTheDocument();
+    expect(screen.getAllByText('HTTP 200 PASS').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('Security Headers OK').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('Content-Usage OK').length).toBeGreaterThanOrEqual(2);
+
+    // Protected business files vs preserved Laravel entrypoints
+    expect(screen.getByText('app/Domain/LicenseOrderPolicyEngine.php')).toBeInTheDocument();
+    expect(screen.getByText('public/index.php')).toBeInTheDocument();
+    expect(screen.getByText('bootstrap/app.php')).toBeInTheDocument();
+
+    // 4-vector fail-closed tamper matrix
+    expect(screen.getByText('tamper_ciphertext_flip')).toBeInTheDocument();
+    expect(screen.getByText('wrong_decryption_key')).toBeInTheDocument();
+    expect(screen.getByText('missing_runtime_key')).toBeInTheDocument();
+    expect(screen.getByText('cross_file_aad_swap')).toBeInTheDocument();
+    expect(screen.getByText('4 / 4 vectors failed closed')).toBeInTheDocument();
+  });
+
+  it('previews, enforces consent on, executes, verifies, and removes Environment Auto-Bootstrapper toolchains with ConfirmModal', async () => {
+    const user = userEvent.setup();
+    mountApp('runtime');
+
+    // Environment & Compiler Auto-Bootstrapper renders with official HTTPS allowlist
+    await screen.findByRole('heading', { name: 'Environment & Compiler Auto-Bootstrapper' });
+    expect(screen.getByText('downloads.php.net')).toBeInTheDocument();
+    expect(screen.getByText('getcomposer.org')).toBeInTheDocument();
+    expect(screen.getByText('go.dev')).toBeInTheDocument();
+    expect(screen.getByText('nodejs.org')).toBeInTheDocument();
+    expect(screen.getByText('Composer 2')).toBeInTheDocument();
+
+    // 1. Dry-Run Preview
+    await user.click(screen.getByRole('button', { name: 'Preview Download Plan' }));
+    await screen.findByText('Dry-Run Bootstrap Plan');
+
+    // 2. Negative: Auto-download without explicit consent fails closed
+    await user.click(screen.getByRole('button', { name: 'Auto-Download & Install Missing' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/explicit user consent/i);
+
+    // 3. Positive: Grant explicit consent, auto-download & verify SHA-256
+    const consentCheckbox = screen.getByRole('checkbox', {
+      name: /Allow SHA-256 verified HTTPS downloads/i
+    });
+    await user.click(consentCheckbox);
+    await user.click(screen.getByRole('button', { name: 'Auto-Download & Install Missing' }));
+    await screen.findByText('Latest Bootstrap Execution');
+    expect(screen.getByText('Ready (Managed SHA-256)')).toBeInTheDocument();
+
+    // 4. Verify SHA-256 Checksums
+    await user.click(screen.getByRole('button', { name: 'Verify SHA-256 Checksums' }));
+    await screen.findByText('Managed Toolchain Integrity Verification');
+    expect(screen.getByText('1/1 SHA-256 Match')).toBeInTheDocument();
+
+    // 5. Destructive remove requires ConfirmModal confirmation
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Remove Managed Toolchain' }));
+    await screen.findByText('Missing');
+
+    // 6. Settings: Auto-bootstrap startup switch disables automatically in Strict Offline Mode
+    await user.click(screen.getByRole('button', { name: /Privacy & Settings/i }));
+    await screen.findByRole('heading', { name: 'Privacy & Settings' });
+    const autoSwitch = screen.getByRole('switch', {
+      name: 'Toggle Auto-Download Missing Portable Runtimes on Startup'
+    });
+    expect(autoSwitch).toHaveAttribute('aria-checked', 'false');
+    await user.click(autoSwitch);
+    expect(autoSwitch).toHaveAttribute('aria-checked', 'true');
+
+    const offlineSwitch = screen.getByRole('switch', {
+      name: 'Toggle Strict Air-Gapped Offline Mode'
+    });
+    await user.click(offlineSwitch);
+    expect(autoSwitch).toBeDisabled();
+    expect(autoSwitch).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('imports multiple PHP files at once, runs 1-click automated encryption with live parity proof, and records recent encrypted batches', async () => {
+    const user = userEvent.setup();
+    mountApp('protection');
+
+    // Auto-managed workspace folders are populated dynamically
+    await screen.findByText('/home/developer/.wallphp/imports');
+    expect(screen.getByText('/home/developer/.wallphp/encrypted')).toBeInTheDocument();
+    expect(screen.getByText('/home/developer/.wallphp/exports')).toBeInTheDocument();
+    expect(screen.getByText('/home/developer/.wallphp/vault')).toBeInTheDocument();
+
+    // 1. Auto-encrypt immediately when multiple PHP files are uploaded via multi-file input
+    const multiInput = document.getElementById('input-php-files') as HTMLInputElement;
+    expect(multiInput).toBeTruthy();
+    expect(multiInput.multiple).toBe(true);
+
+    const fileA = new File(['<?php final class A { public static function val() { return 42; } }'], 'A.php', {
+      type: 'application/x-httpd-php'
+    });
+    const fileB = new File(['<?php require_once __DIR__ . "/A.php"; echo A::val();'], 'index.php', {
+      type: 'application/x-httpd-php'
+    });
+    await user.upload(multiInput, [fileA, fileB]);
+
+    // Automated result panel renders immediately with live parity proof, zero plaintext, and Download ZIP CTA
+    await screen.findByText(/Automated Encryption Completed/i);
+    expect(screen.getByText('Plaintext == Encrypted Parity PASS')).toBeInTheDocument();
+    expect(screen.getAllByText('Zero Plaintext Verified').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/Download Verified ZIP/i)).toBeInTheDocument();
+    expect(screen.getByText('Recent Automated Encrypted Batches')).toBeInTheDocument();
+
+    // 2. Disable auto-encrypt-on-import, queue multiple files, remove one, then trigger 1-click Encrypt All
+    const autoOnImportToggle = document.getElementById('opt-auto-encrypt-on-import') as HTMLInputElement;
+    await user.click(autoOnImportToggle);
+    expect(autoOnImportToggle.checked).toBe(false);
+
+    const fileC = new File(['<?php echo "C";'], 'C.php', { type: 'application/x-httpd-php' });
+    const fileD = new File(['<?php echo "D";'], 'D.php', { type: 'application/x-httpd-php' });
+    await user.upload(multiInput, [fileC, fileD]);
+
+    await screen.findByText(/Queued Files \(2\)/i);
+    await user.click(screen.getByRole('button', { name: 'Remove C.php from queue' }));
+    await screen.findByText(/Queued Files \(1\)/i);
+
+    await user.click(screen.getByRole('button', { name: /Encrypt All 1 File\(s\) \(1-Click\)/i }));
+    await screen.findByText(/Automated Encryption Completed — D\.php/i);
+    expect(screen.getByText('2 saved locally')).toBeInTheDocument();
+  });
+
+  it('switches languages in Code Studio Tab 4 Multi-Language Studio, previews Go/Rust plans, and runs PHP generation with 1-click WPHP02 bytecode protection', async () => {
+    const user = userEvent.setup();
+    mountApp('code-studio');
+
+    // Open Tab 4: Multi-Language Studio (PHP · Go · Rust · Laravel)
+    const mlTab = screen.getByRole('tab', { name: /Multi-Language Studio/i });
+    await user.click(mlTab);
+    expect(mlTab).toHaveAttribute('aria-selected', 'true');
+
+    // 4 language radio cards rendered
+    const radios = screen.getAllByRole('radio');
+    expect(radios).toHaveLength(4);
+    const phpRadio = screen.getByRole('radio', { name: /Pure Modern PHP/i });
+    const goRadio = screen.getByRole('radio', { name: /Go Service/i });
+    const rustRadio = screen.getByRole('radio', { name: /Rust Service/i });
+    expect(phpRadio).toHaveAttribute('aria-checked', 'true');
+
+    // Switch to Go -> Go Module Path field appears, WPHP02 checkbox hides
+    await user.click(goRadio);
+    expect(goRadio).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText('Go Module Path')).toBeInTheDocument();
+    expect(screen.queryByText(/Auto-Protect Output with WALLPHP Native Bytecode/i)).not.toBeInTheDocument();
+
+    // Preview Go dry-run plan
+    await user.click(screen.getByRole('button', { name: 'Preview Multi-Language Plan' }));
+    await screen.findByRole('heading', { name: /GO Dry-Run Plan/i });
+    expect(screen.getByText('go.mod')).toBeInTheDocument();
+
+    // Switch to Rust and generate with native gates
+    await user.click(rustRadio);
+    await user.click(screen.getByRole('button', { name: /Generate & Verify RUST Project/i }));
+    await screen.findByText(/Generated RUST Output & Native Gate Report/i);
+    expect(screen.getByText('cargo_clippy')).toBeInTheDocument();
+    expect(screen.getByText('Quality: Security-reviewed')).toBeInTheDocument();
+
+    // Switch back to Pure Modern PHP and run Generate & Verify with 1-click WPHP03 bytecode auto-protect
+    await user.click(phpRadio);
+    expect(screen.getByText(/Auto-Protect Output with WhalePHP Native Bytecode \(WPHP03\)/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Generate & Verify PHP Project/i }));
+    await screen.findByText(/Generated PHP Output & Native Gate Report/i);
+    expect(screen.getByText(/1-Click Automated Bytecode Protection Complete/i)).toBeInTheDocument();
   });
 });

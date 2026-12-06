@@ -128,7 +128,7 @@
     <Banner
       variant="info"
       title="Three-Way License Separation"
-      message="1) WALLPHP Desktop License (Ed25519 signed by Owner API) is strictly separate from 2) Vendor Encoder Commercial Licenses (PHPcube / ionCube, managed in Runtime & Engines) and 3) Customer Application Licenses."
+      message="1) WhalePHP Workstation License (Ed25519 signed by Owner API) is strictly separate from 2) Your Protected PHP Application Runtime Keys (0600 whalephp.keyring / CKL revocation, owned solely by you) and 3) Customer Application Licenses."
     />
 
     <!-- Explicit Lemon Squeezy Sunset Notice -->

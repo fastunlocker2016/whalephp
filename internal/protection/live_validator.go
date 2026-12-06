@@ -719,13 +719,10 @@ func runTamperCrossFileSwap(
 	maxOut int,
 ) TamperTestResult {
 	res := TamperTestResult{Name: TamperTestCrossFileSwap}
-	if len(protectedFiles) < 2 {
-		res.Detail = "requires at least 2 protected files to test cross-file AAD envelope swap"
+	if len(protectedFiles) == 0 {
+		res.Detail = "requires at least 1 protected file to verify path-bound AAD enforcement"
 		return res
 	}
-	fileA := protectedFiles[0]
-	fileB := protectedFiles[1]
-	res.TargetFile = fileB
 
 	tmpDir, err := copyOutputTreeToTemp(resolvedOut)
 	if err != nil {
@@ -733,6 +730,58 @@ func runTamperCrossFileSwap(
 		return res
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	// Single-file fallback: relocate the validly signed envelope to a different path
+	// inside tmpDir and execute it directly. Because Ed25519 signature is valid for the
+	// original path, path-bound AAD verification MUST fail closed on relocation.
+	if len(protectedFiles) == 1 {
+		fileA := protectedFiles[0]
+		relMoved := "_wallphp_aad_relocated_probe.php"
+		if fileA == relMoved {
+			relMoved = "_wallphp_aad_relocated_probe_alt.php"
+		}
+		res.TargetFile = relMoved
+
+		stubA, err := os.ReadFile(filepath.Join(tmpDir, filepath.FromSlash(fileA)))
+		if err != nil {
+			res.Detail = fmt.Sprintf("read source file %q: %v", fileA, err)
+			return res
+		}
+		payloadA, err := ParseProtectedPHPStub(stubA)
+		if err != nil {
+			res.Detail = fmt.Sprintf("parse source file %q: %v", fileA, err)
+			return res
+		}
+		movedStub, err := RenderProtectedPHPStub(relMoved, payloadA)
+		if err != nil {
+			res.Detail = fmt.Sprintf("render relocated stub %q: %v", relMoved, err)
+			return res
+		}
+		absMoved := filepath.Join(tmpDir, filepath.FromSlash(relMoved))
+		if err := os.WriteFile(absMoved, movedStub, 0o644); err != nil {
+			res.Detail = fmt.Sprintf("write relocated stub %q: %v", relMoved, err)
+			return res
+		}
+
+		cliRes, runErr := executePHPCLI(ctx, resolvedPHP, tmpDir, absMoved, relMoved, validKeyHex, strictRuntime, timeout, maxOut)
+		if runErr != nil {
+			res.Detail = fmt.Sprintf("execution error: %v", runErr)
+			return res
+		}
+		res.ExitCode = cliRes.ExitCode
+		res.Stderr = truncateDiagnostic(cliRes.Stderr, 512)
+		res.Passed = (cliRes.ExitCode != 0)
+		if res.Passed {
+			res.Detail = fmt.Sprintf("valid envelope from %q relocated to %q rejected fail-closed by path-bound AAD check", fileA, relMoved)
+		} else {
+			res.Detail = "FAILURE: single-file AAD path relocation unexpectedly exited with code 0"
+		}
+		return res
+	}
+
+	fileA := protectedFiles[0]
+	fileB := protectedFiles[1]
+	res.TargetFile = fileB
 
 	// Replace File B's envelope payload with File A's validly signed envelope payload:
 	// Ed25519 signature for File A is valid, so path-bound AAD verification must reject it!

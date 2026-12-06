@@ -1,0 +1,28 @@
+name: Security Hardening Proposal
+description: Suggest a non-sensitive defensive hardening improvement (do NOT report active vulnerabilities here).
+title: "[hardening]: "
+labels: ["security", "hardening"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        **WARNING:** If you found an active security vulnerability or source-leak flaw, STOP and submit a **Private Security Advisory** instead (`Security -> Advisories`).
+  - type: dropdown
+    id: layer
+    attributes:
+      label: Defense Layer
+      options:
+        - Native WPHP01 Format / Rust Crypto Core
+        - PHP Zend Loader Runtime (wallphp_loader)
+        - Anti-Nulling & Secret Leak Scanner (AN-001..AN-007)
+        - Archive / Filesystem / Process Isolation
+        - CI / Release Provenance / Supply Chain
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Hardening Details & Threat Model Impact
+      description: Explain the attack surface reduced, trade-offs, and honest boundaries.
+    validations:
+      required: true

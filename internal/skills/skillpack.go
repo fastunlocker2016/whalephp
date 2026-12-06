@@ -384,7 +384,10 @@ func inspectPackTreeSafety(resolvedDir string) error {
 }
 
 func verifyDeclaredPackFiles(resolvedDir string, files []SkillPackFile) error {
+	declared := make(map[string]struct{}, len(files))
 	for _, f := range files {
+		declared[f.Path] = struct{}{}
+
 		full := filepath.Join(resolvedDir, filepath.FromSlash(f.Path))
 		rel, err := filepath.Rel(resolvedDir, full)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -411,7 +414,28 @@ func verifyDeclaredPackFiles(resolvedDir string, files []SkillPackFile) error {
 			}
 		}
 	}
-	return nil
+
+	// Fail closed if any undeclared extra file exists anywhere inside the pack directory.
+	return filepath.WalkDir(resolvedDir, func(current string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return fmt.Errorf("%w: walk pack files: %v", ErrInvalidSkillPack, walkErr)
+		}
+		if current == resolvedDir || d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(resolvedDir, current)
+		if err != nil {
+			return fmt.Errorf("%w: compute relative pack path: %v", ErrInvalidSkillPack, err)
+		}
+		relSlash := filepath.ToSlash(rel)
+		if relSlash == "skill.manifest.json" || relSlash == "skill.manifest.sig" {
+			return nil
+		}
+		if _, ok := declared[relSlash]; !ok {
+			return fmt.Errorf("%w: unexpected undeclared file %q in skill pack", ErrInvalidSkillPack, relSlash)
+		}
+		return nil
+	})
 }
 
 func verifyDetachedSig(sigPath string, rawManifest []byte, pub ed25519.PublicKey) error {

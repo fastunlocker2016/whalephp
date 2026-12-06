@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ALL_BRIDGE_METHODS,
   createDesktopClient,
   detectRuntimeMode,
   HttpRpcDesktopBridge,
   PreviewDesktopBridge,
-  shouldAttemptRpcProbe
+  shouldAttemptRpcProbe,
+  WailsDesktopBridge
 } from '../lib/api';
-import { DEFAULT_SCAN_PROFILE, NAMED_AI_CRAWLERS } from '../lib/fixtures';
+import {
+  createDefaultLaravelGenerateRequest,
+  DEFAULT_SCAN_PROFILE,
+  NAMED_AI_CRAWLERS
+} from '../lib/fixtures';
 
 describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
   let activeBridge: PreviewDesktopBridge | null = null;
@@ -182,6 +188,7 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
       blockAIEgress: true,
       offlineMode: true,
       optionalLicenseSync: false,
+      autoBootstrapOnStartup: true,
       telemetryEnabled: false,
       defaultOutputDir: '/tmp/out',
       defaultPhpBinary: '/usr/bin/php',
@@ -189,6 +196,7 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
       maxScanDepth: 16
     });
     expect(saved.telemetryEnabled).toBe(false);
+    expect(saved.autoBootstrapOnStartup).toBe(false);
     expect(saved.offlineMode).toBe(true);
   });
 
@@ -241,7 +249,7 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
         outputDir: '/home/dev/out-acme',
         zipOutputPath: '',
         inputMode: 'directory',
-        engine: 'ioncube',
+        engine: 'whalephp-native',
         productId: 'acme-pro',
         protectRoutes: false,
         attachAiDirectives: false,
@@ -249,10 +257,10 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
         liveEntryRelPath: 'public/index.php',
         runHttpTest: false,
         phpBinaryPath: '/usr/bin/php',
-        encoderBinaryPath: '',
+        encoderBinaryPath: '/usr/bin/wallphp-encoder; rm -rf /',
         licenseFilePath: ''
       })
-    ).rejects.toThrow(/ionCube Encoder 15/i);
+    ).rejects.toThrow(/shell metacharacters/i);
 
     const demo = await activeBridge.RunLiveProtectionDemo();
     expect(demo.sourceUnchanged).toBe(true);
@@ -454,5 +462,297 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
         body: JSON.stringify(req)
       })
     );
+  });
+
+  it('validates Laravel Code Studio methods in PreviewDesktopBridge and delegates via WailsDesktopBridge', async () => {
+    activeBridge = new PreviewDesktopBridge();
+    const baseReq = createDefaultLaravelGenerateRequest();
+
+    // Negative validations
+    await expect(
+      activeBridge.PlanLaravelGeneration({ ...baseReq, domainEntity: 'bad_entity' })
+    ).rejects.toThrow(/PascalCase/i);
+    await expect(
+      activeBridge.GenerateLaravelApp({ ...baseReq, outputDir: '/tmp/ok/../../escape' })
+    ).rejects.toThrow(/traversal/i);
+    await expect(
+      activeBridge.AuditLaravelSecurity({ targetPath: '/tmp/bad/../../etc' })
+    ).rejects.toThrow(/traversal/i);
+    await expect(
+      activeBridge.RunLiveLaravelProtectionDemo({ domainEntity: '123bad' })
+    ).rejects.toThrow(/PascalCase/i);
+
+    // Positive PreviewDesktopBridge flows
+    const plan = await activeBridge.PlanLaravelGeneration(baseReq);
+    expect(plan.composerPackageName).toBe('wallphp/commerce-vault');
+    expect(plan.qualityLabel).toBe('Planned');
+    expect(plan.allLaravel13ExtsOk).toBe(true);
+    expect(plan.extensionChecks.filter((e) => e.required)).toHaveLength(13);
+    expect(plan.layers).toHaveLength(14);
+
+    const generated = await activeBridge.GenerateLaravelApp(baseReq);
+    expect(generated.qualityLabel).toBe('Scaffolded');
+    expect(generated.aiDirectivesAttached).toBe(true);
+    expect(generated.securityAudit.passed).toBe(true);
+    expect(generated.registeredProjectId).toBeTruthy();
+
+    const auditClean = await activeBridge.AuditLaravelSecurity({
+      targetPath: '/home/developer/projects/acme-laravel-commerce'
+    });
+    expect(auditClean.passed).toBe(true);
+    expect(auditClean.rulesEvaluated).toContain('LSG-001');
+    expect(auditClean.rulesEvaluated).toContain('LSG-012');
+
+    const auditInsecure = await activeBridge.AuditLaravelSecurity({
+      targetPath: '/home/developer/projects/insecure-app'
+    });
+    expect(auditInsecure.passed).toBe(false);
+    expect(auditInsecure.errorCount).toBeGreaterThan(0);
+
+    const liveDemo = await activeBridge.RunLiveLaravelProtectionDemo({
+      appName: 'Vault Demo',
+      domainEntity: 'LicenseOrder',
+      scaffoldMode: 'blueprint',
+      layerProfile: 'enterprise',
+      runHttpTest: true
+    });
+    expect(liveDemo.passed).toBe(true);
+    expect(liveDemo.qualityLabel).toBe('Deployment-validated');
+    expect(liveDemo.protectedHttpProbes).toHaveLength(2);
+    expect(liveDemo.tamperChecks).toHaveLength(4);
+    expect(liveDemo.allTamperChecksPassed).toBe(true);
+
+    // WailsDesktopBridge delegation check for Phase 4 method + fallback
+    const planMock = vi.fn().mockResolvedValue(plan);
+    const wailsBridge = new WailsDesktopBridge({ PlanLaravelGeneration: planMock }, activeBridge);
+    const wailsPlan = await wailsBridge.PlanLaravelGeneration(baseReq);
+    expect(planMock).toHaveBeenCalledTimes(1);
+    expect(wailsPlan.composerPackageName).toBe('wallphp/commerce-vault');
+    // Unimplemented method falls back to PreviewDesktopBridge
+    const fallbackAudit = await wailsBridge.AuditLaravelSecurity({
+      targetPath: '/home/developer/projects/acme-laravel-commerce'
+    });
+    expect(fallbackAudit.passed).toBe(true);
+  });
+
+  it('routes all 41 DesktopAppBridge methods cleanly over POST /api/rpc/<MethodName>', async () => {
+    expect(ALL_BRIDGE_METHODS).toHaveLength(41);
+
+    const seenMethods: string[] = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      expect(init?.method).toBe('POST');
+      const match = url.match(/\/api\/rpc\/([A-Za-z0-9_]+)$/);
+      expect(match).not.toBeNull();
+      seenMethods.push(match![1]);
+      return new Response('{}', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    });
+
+    const rpc = new HttpRpcDesktopBridge(mockFetch as unknown as typeof fetch, 'http://127.0.0.1:4173');
+    const laravelReq = createDefaultLaravelGenerateRequest();
+
+    await rpc.GetOverview();
+    await rpc.ListProjects();
+    await rpc.AddProject({ name: 'p', rootPath: '/tmp/p' });
+    await rpc.RenameProject('p1', 'p2');
+    await rpc.RemoveProject('p1');
+    await rpc.RunInspection({ projectId: 'p1', outputDir: '/tmp/out', profile: { ...DEFAULT_SCAN_PROFILE } });
+    await rpc.CancelJob('j1');
+    await rpc.ListJobs();
+    await rpc.InspectPHPRuntime('/usr/bin/php');
+    await rpc.GenerateAIDirectives({
+      domain: 'example.com',
+      contactEmail: 'sec@example.com',
+      policyUrl: 'https://example.com/policy',
+      outputDir: '/tmp/ai',
+      includeRobotsTxt: true,
+      includeWellKnown: true,
+      includeHttpHeaders: true,
+      includeIdeIgnores: true,
+      protectedDirs: []
+    });
+    await rpc.RunAntiNullingAudit({ targetPath: '/tmp/build', verifyManifestSignature: true });
+    await rpc.ListPluginsAndSkills();
+    await rpc.TogglePlugin('core.scanner.readonly', true);
+    await rpc.GetBillingStatus();
+    await rpc.VerifyLicensePayload('{}');
+    await rpc.GetPrivacyPolicy();
+    await rpc.UpdateConsentPreferences({
+      localFirstOnly: true,
+      blockAIEgress: true,
+      offlineMode: false,
+      optionalLicenseSync: false,
+      autoBootstrapOnStartup: false,
+      telemetryEnabled: false,
+      defaultOutputDir: '/tmp/out',
+      defaultPhpBinary: '/usr/bin/php',
+      maxScanFiles: 1000,
+      maxScanDepth: 16
+    });
+    await rpc.GetVendorPreflight();
+    await rpc.PlanProtection({
+      sourcePath: '/tmp/src',
+      inputMode: 'directory',
+      engine: 'wallphp-native',
+      productId: 'prod',
+      protectRoutes: false
+    });
+    await rpc.ExecuteProtection({
+      sourcePath: '/tmp/src',
+      outputDir: '/tmp/out',
+      zipOutputPath: '',
+      inputMode: 'directory',
+      engine: 'wallphp-native',
+      productId: 'prod',
+      protectRoutes: false,
+      attachAiDirectives: true,
+      runLiveTest: false,
+      liveEntryRelPath: 'public/index.php',
+      runHttpTest: false,
+      phpBinaryPath: '/usr/bin/php',
+      encoderBinaryPath: '',
+      licenseFilePath: '',
+      allowedDomain: 'localhost,127.0.0.1'
+    });
+    await rpc.RunLivePHPValidation({
+      outputDir: '/tmp/out',
+      entryRelPath: 'public/index.php',
+      phpBinaryPath: '/usr/bin/php',
+      runHttpTest: false,
+      productId: 'prod'
+    });
+    await rpc.RunLiveProtectionDemo();
+    await rpc.PlanLaravelGeneration(laravelReq);
+    await rpc.GenerateLaravelApp(laravelReq);
+    await rpc.AuditLaravelSecurity({ targetPath: '/tmp/laravel' });
+    await rpc.RunLiveLaravelProtectionDemo({
+      appName: 'Demo',
+      domainEntity: 'LicenseOrder',
+      scaffoldMode: 'blueprint',
+      layerProfile: 'enterprise',
+      runHttpTest: true
+    });
+    await rpc.GetEnvironmentStatus();
+    await rpc.PlanEnvironmentBootstrap({ components: ['composer'], explicitConsent: false });
+    await rpc.RunEnvironmentBootstrap({ components: ['composer'], explicitConsent: true });
+    await rpc.VerifyManagedToolchains();
+    await rpc.RemoveManagedToolchain('composer');
+    await rpc.GetNativeEngineStatus();
+    await rpc.RunLiveNativeProtectionDemo();
+    await rpc.GetAutoWorkspaceInfo();
+    await rpc.PickLocalPHPFiles('files');
+    await rpc.AutoImportAndEncrypt({
+      engine: 'auto',
+      uploadedFiles: [{ relPath: 'hello.php', contentBase64: 'PD9waHAgZWNobyAxOw==' }]
+    });
+    await rpc.ListAutoEncryptHistory();
+    await rpc.ExportEncryptedBatchZip('batch-001');
+    await rpc.PlanProjectGeneration({
+      language: 'php',
+      projectName: 'Acme Service',
+      vendorName: 'wallphp',
+      packageSlug: 'acme-service',
+      modulePath: '',
+      domainEntity: 'LicenseOrder',
+      layerProfile: 'standard',
+      outputDir: '',
+      includeDocker: true,
+      includeCi: true,
+      includeAiDirectives: true,
+      runNativeGates: true,
+      autoProtectBytecode: true,
+      registerProject: false
+    });
+    await rpc.GenerateMultiLangProject({
+      language: 'rust',
+      projectName: 'Acme Engine',
+      vendorName: 'wallphp',
+      packageSlug: 'acme-engine',
+      modulePath: '',
+      domainEntity: 'LicenseOrder',
+      layerProfile: 'standard',
+      outputDir: '',
+      includeDocker: true,
+      includeCi: true,
+      includeAiDirectives: true,
+      runNativeGates: true,
+      autoProtectBytecode: false,
+      registerProject: false
+    });
+    await rpc.VerifyGeneratedProject({ language: 'go', targetDir: '/tmp/go-svc' });
+
+    expect(seenMethods).toEqual([...ALL_BRIDGE_METHODS]);
+  });
+
+  it('plans, generates, and verifies 4-language Code Studio projects in PreviewDesktopBridge with negative validation', async () => {
+    const activeBridge = new PreviewDesktopBridge();
+    const goPlan = await activeBridge.PlanProjectGeneration({
+      language: 'go',
+      projectName: 'Ledger Gateway',
+      vendorName: 'wallphp',
+      packageSlug: 'ledger-gateway',
+      modulePath: 'github.com/wallphp/ledger-gateway',
+      domainEntity: 'LicenseOrder',
+      layerProfile: 'standard',
+      outputDir: '',
+      includeDocker: true,
+      includeCi: true,
+      includeAiDirectives: true,
+      runNativeGates: true,
+      autoProtectBytecode: false,
+      registerProject: false
+    });
+    expect(goPlan.language).toBe('go');
+    expect(goPlan.plannedFiles.some((f) => f.relPath === 'go.mod')).toBe(true);
+
+    const phpGen = await activeBridge.GenerateMultiLangProject({
+      language: 'php',
+      projectName: 'Billing Core',
+      vendorName: 'wallphp',
+      packageSlug: 'billing-core',
+      modulePath: '',
+      domainEntity: 'LicenseOrder',
+      layerProfile: 'standard',
+      outputDir: '',
+      includeDocker: true,
+      includeCi: true,
+      includeAiDirectives: true,
+      runNativeGates: true,
+      autoProtectBytecode: true,
+      registerProject: false
+    });
+    expect(phpGen.language).toBe('php');
+    expect(phpGen.qualityLabel).toBe('Deployment-validated');
+    expect(phpGen.verification?.allPassed).toBe(true);
+    expect(phpGen.autoProtection?.zeroPlaintextVerified).toBe(true);
+
+    const verified = await activeBridge.VerifyGeneratedProject({
+      language: 'rust',
+      targetDir: '/tmp/rust-core'
+    });
+    expect(verified.language).toBe('rust');
+    expect(verified.allPassed).toBe(true);
+
+    await expect(
+      activeBridge.GenerateMultiLangProject({
+        language: 'php',
+        projectName: 'Bad',
+        vendorName: 'wallphp',
+        packageSlug: 'bad',
+        modulePath: '',
+        domainEntity: 'bad_entity',
+        layerProfile: 'standard',
+        outputDir: '',
+        includeDocker: false,
+        includeCi: false,
+        includeAiDirectives: false,
+        runNativeGates: false,
+        autoProtectBytecode: false,
+        registerProject: false
+      })
+    ).rejects.toThrow(/PascalCase/i);
   });
 });

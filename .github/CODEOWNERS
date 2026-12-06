@@ -1,0 +1,13 @@
+# WALLPHP Code Ownership
+# Security-critical native engine, cryptography, workflows, and release files require explicit owner review.
+* @fastunlocker2016
+/native/ @fastunlocker2016
+/internal/aipolicy/ @fastunlocker2016
+/internal/nativeengine/ @fastunlocker2016
+/internal/protection/ @fastunlocker2016
+/internal/licensing/ @fastunlocker2016
+/internal/billing/ @fastunlocker2016
+/.github/ @fastunlocker2016
+/packaging/ @fastunlocker2016
+/VERSION @fastunlocker2016
+/SECURITY.md @fastunlocker2016

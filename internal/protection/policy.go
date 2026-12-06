@@ -47,15 +47,24 @@ func IsValidInputMode(m InputMode) bool {
 type EngineID string
 
 const (
+	EngineWhalePHPNative EngineID = "whalephp-native"
+	EngineWALLPHPNative  EngineID = "wallphp-native"
 	EngineSealedEnvelope EngineID = "sealed-envelope"
-	EnginePHPcube        EngineID = "phpcube"
-	EngineIonCube        EngineID = "ioncube"
 )
 
-// IsValidEngine reports whether e is a recognized protection engine identifier.
+// NativeEngineHonestyNotice documents the honest security and ABI boundaries of WhalePHP's
+// first-party Rust + C Zend extension loader (whalephp.so / php_whalephp.dll).
+const NativeEngineHonestyNotice = "WhalePHP Native Engine (WPHP03) is 100% first-party proprietary technology (Rust OpenSSL 3 cryptographic core + native PHP Zend extension whalephp) delivering ASCII-armored /* WHALEPHP:B64:... WHALEPHP:END */ WPHPBC03 semantic-stripped binary AST-bytecode with HKDF-SHA256 per-file keys, AES-256-GCM, Ed25519 verify-before-decrypt, opaque SHA-256 path binding, domain/expiry locks, whalephp.revoked_keys CKL revocation, anti-debugger guards, and in-RAM Zend compilation (zero source on disk, zero docblocks, zero local variable names, zero userland eval()). Each target PHP minor version requires its exact ABI-matched whalephp loader binary; native loading substantially raises reverse-engineering and AI-reconstruction cost, but cannot mathematically stop a privileged root host administrator inspecting live process RAM."
+
+// IsNativeEngine reports whether e selects WhalePHP's first-party native Zend bytecode engine.
+func IsNativeEngine(e EngineID) bool {
+	return e == EngineWhalePHPNative || e == EngineWALLPHPNative
+}
+
+// IsValidEngine reports whether e is a recognized first-party WhalePHP protection engine.
 func IsValidEngine(e EngineID) bool {
 	switch e {
-	case EngineSealedEnvelope, EnginePHPcube, EngineIonCube:
+	case EngineWhalePHPNative, EngineWALLPHPNative, EngineSealedEnvelope:
 		return true
 	default:
 		return false
@@ -63,7 +72,7 @@ func IsValidEngine(e EngineID) bool {
 }
 
 // Disposition classifies how each file is handled in the protection pipeline
-// matching docs/03-protection/PROTECTION-PIPELINE.md.
+// matching docs/02-encryption/PROTECTION-PIPELINE.md.
 type Disposition string
 
 const (
@@ -276,8 +285,36 @@ func (p ProtectionPolicy) isProtectableExtension(relPath string) bool {
 
 func normalizePattern(raw string) string {
 	s := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
-	s = strings.TrimPrefix(s, "./")
-	s = strings.TrimPrefix(s, "/")
+	if s == "" {
+		return ""
+	}
+
+	// Collapse consecutive slashes in a single O(N) pass so redundant separators
+	// like "app//Services/*.php" normalize deterministically.
+	if strings.Contains(s, "//") {
+		var b strings.Builder
+		b.Grow(len(s))
+		prevSlash := false
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c == '/' {
+				if prevSlash {
+					continue
+				}
+				prevSlash = true
+			} else {
+				prevSlash = false
+			}
+			b.WriteByte(c)
+		}
+		s = b.String()
+	}
+
+	for strings.HasPrefix(s, "./") || strings.HasPrefix(s, "/") {
+		s = strings.TrimPrefix(s, "./")
+		s = strings.TrimPrefix(s, "/")
+	}
+	s = strings.TrimRight(s, "/")
 	return s
 }
 
@@ -435,10 +472,11 @@ func BuildDryRunPlan(ctx context.Context, srcRoot string, req DryRunRequest) (Dr
 		PolicyName:  policy.Name,
 		Counts:      emptyDispositionCounts(),
 	}
-	if engine == EngineSealedEnvelope {
+	switch {
+	case IsNativeEngine(engine):
+		plan.HonestSecurityNotice = NativeEngineHonestyNotice
+	default:
 		plan.HonestSecurityNotice = SealedEnvelopeHonestyNotice
-	} else {
-		plan.HonestSecurityNotice = "Vendor engine protection requires an official customer-licensed encoder binary and exact ABI-matching runtime loader; WALLPHP never promises 100% security or 100% compatibility."
 	}
 
 	var (

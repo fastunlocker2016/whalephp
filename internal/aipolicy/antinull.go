@@ -406,6 +406,7 @@ var (
 	reNulledMarker       = regexp.MustCompile(`(?i)(?:nulled\s+by|license\s+bypassed|cracked\s+by|return\s+true\s*;\s*//\s*bypass\s+license)`)
 	reRuntimeTamper      = regexp.MustCompile(`(?i)\b(?:runkit7?_function_redefine|uopz_set_return|uopz_set_hook|override_function)\s*\(`)
 	reDebugIntrospection = regexp.MustCompile(`(?i)\b(?:phpinfo|xdebug_[a-z0-9_]+|vld_[a-z0-9_]+|opcache_get_status)\s*\(`)
+	reLeakedSecret       = regexp.MustCompile(`(?:-----BEGIN (?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY-----|\bWALLPHP_(?:NATIVE_KEY|ENVELOPE_KEY|ENCODER_MASTER_KEY|ENCODER_SIGNING_SEED)\s*[:=]\s*['"]?[0-9a-fA-F]{64}['"]?|\bghp_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b|\bAKIA[0-9A-Z]{16}\b|\bsk_live_[A-Za-z0-9]{16,}\b)`)
 )
 
 var knownBinaryAssetExts = map[string]struct{}{
@@ -427,8 +428,8 @@ var knownBinaryAssetExts = map[string]struct{}{
 	".mp4":   {},
 }
 
-// ScanForNullingIndicators runs purely static anti-nulling and reverse-engineering-surface
-// checks on file bytes without executing PHP or untrusted code.
+// ScanForNullingIndicators runs purely static anti-nulling, reverse-engineering-surface,
+// and secret-leak checks on file bytes without executing PHP or untrusted code.
 //
 // Rules:
 //   - AN-001: Embedded NUL byte (\x00) inside PHP/text source files.
@@ -436,6 +437,7 @@ var knownBinaryAssetExts = map[string]struct{}{
 //   - AN-003: Explicit nulled/bypass stub markers (nulled by, license bypassed, cracked by, return true; // bypass license).
 //   - AN-004: Dangerous PHP runtime hook tampering (runkit_function_redefine, uopz_set_return, override_function).
 //   - AN-006: Reverse-engineering surface / debug exposure (.js.map/.css.map/.ts.map source maps or phpinfo/xdebug_/vld_/opcache_get_status calls).
+//   - AN-007: Leaked private keys, WALLPHP signing/master keys, or live cloud/payment API tokens in release artifacts.
 func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 	findings := make([]Finding, 0)
 
@@ -458,14 +460,21 @@ func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 	ext := strings.ToLower(filepath.Ext(relPath))
 	_, isBinaryAsset := knownBinaryAssetExts[ext]
 
+	// For WALLPHP Native WPHP01 binary protected PHP files, scan the PHP guard prefix
+	// before the binary WPHP01 payload (still flagging any tampering/NUL in the stub).
+	scanBytes := content
+	if wphpOffset, isWPHP := detectWPHP01FrameOffset(content); isWPHP {
+		scanBytes = content[:wphpOffset]
+	}
+
 	// AN-001: Embedded NUL byte in PHP/text source files.
 	if !isBinaryAsset {
-		if idx := bytes.IndexByte(content, 0x00); idx >= 0 {
+		if idx := bytes.IndexByte(scanBytes, 0x00); idx >= 0 {
 			findings = append(findings, Finding{
 				RuleID:     "AN-001",
 				Severity:   "error",
 				FilePath:   relPath,
-				Line:       lineNumberAtOffset(content, idx),
+				Line:       lineNumberAtOffset(scanBytes, idx),
 				ByteOffset: idx,
 				Summary:    "Embedded NUL byte (0x00) detected inside PHP or text source file",
 			})
@@ -473,36 +482,36 @@ func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 	}
 
 	// AN-002: Suspicious obfuscated dynamic execution chains.
-	for _, loc := range reObfuscatedExec.FindAllIndex(content, 16) {
+	for _, loc := range reObfuscatedExec.FindAllIndex(scanBytes, 16) {
 		findings = append(findings, Finding{
 			RuleID:     "AN-002",
 			Severity:   "error",
 			FilePath:   relPath,
-			Line:       lineNumberAtOffset(content, loc[0]),
+			Line:       lineNumberAtOffset(scanBytes, loc[0]),
 			ByteOffset: loc[0],
 			Summary:    "Suspicious obfuscated dynamic execution chain detected (eval/assert with decoder)",
 		})
 	}
 
 	// AN-003: Explicit nulled/bypass stub markers.
-	for _, loc := range reNulledMarker.FindAllIndex(content, 16) {
+	for _, loc := range reNulledMarker.FindAllIndex(scanBytes, 16) {
 		findings = append(findings, Finding{
 			RuleID:     "AN-003",
 			Severity:   "error",
 			FilePath:   relPath,
-			Line:       lineNumberAtOffset(content, loc[0]),
+			Line:       lineNumberAtOffset(scanBytes, loc[0]),
 			ByteOffset: loc[0],
 			Summary:    "Explicit license-bypass or nulled distribution marker detected",
 		})
 	}
 
 	// AN-004: Dangerous PHP runtime hook tampering.
-	for _, loc := range reRuntimeTamper.FindAllIndex(content, 16) {
+	for _, loc := range reRuntimeTamper.FindAllIndex(scanBytes, 16) {
 		findings = append(findings, Finding{
 			RuleID:     "AN-004",
 			Severity:   "error",
 			FilePath:   relPath,
-			Line:       lineNumberAtOffset(content, loc[0]),
+			Line:       lineNumberAtOffset(scanBytes, loc[0]),
 			ByteOffset: loc[0],
 			Summary:    "Dangerous PHP runtime function-tampering hook detected",
 		})
@@ -510,19 +519,64 @@ func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 
 	// AN-006: PHP debug / runtime introspection exposure in release PHP files.
 	if ext == ".php" || ext == ".phtml" {
-		for _, loc := range reDebugIntrospection.FindAllIndex(content, 16) {
+		for _, loc := range reDebugIntrospection.FindAllIndex(scanBytes, 16) {
 			findings = append(findings, Finding{
 				RuleID:     "AN-006",
 				Severity:   "warning",
 				FilePath:   relPath,
-				Line:       lineNumberAtOffset(content, loc[0]),
+				Line:       lineNumberAtOffset(scanBytes, loc[0]),
 				ByteOffset: loc[0],
 				Summary:    "PHP runtime debug or introspection call (phpinfo/xdebug/vld/opcache_get_status) widens reverse-engineering surface",
 			})
 		}
 	}
 
+	// AN-007: Leaked private keys, WALLPHP hex master/signing keys, or live cloud/payment credentials.
+	if !isBinaryAsset {
+		for _, loc := range reLeakedSecret.FindAllIndex(scanBytes, 16) {
+			findings = append(findings, Finding{
+				RuleID:     "AN-007",
+				Severity:   "error",
+				FilePath:   relPath,
+				Line:       lineNumberAtOffset(scanBytes, loc[0]),
+				ByteOffset: loc[0],
+				Summary:    "Leaked private key, WALLPHP cryptographic secret, or live API credential detected in artifact (value redacted)",
+			})
+		}
+	}
+
 	return findings
+}
+
+func detectWPHP01FrameOffset(content []byte) (int, bool) {
+	armorCap := len(content)
+	if armorCap > 1024 {
+		armorCap = 1024
+	}
+	if idx := bytes.Index(content[:armorCap], []byte("/* WHALEPHP:B64:")); idx >= 0 && bytes.Contains(content[idx:], []byte("WHALEPHP:END */")) {
+		return idx, true
+	}
+	magic := []byte("WPHP01")
+	if bytes.HasPrefix(content, magic) {
+		return 0, true
+	}
+	capLen := len(content)
+	if capLen > 512 {
+		capLen = 512
+	}
+	marker := []byte("__halt_compiler();")
+	idx := bytes.Index(content[:capLen], marker)
+	if idx < 0 {
+		return 0, false
+	}
+	off := idx + len(marker)
+	for off < len(content) && (content[off] == '\r' || content[off] == '\n' || content[off] == ' ') {
+		off++
+	}
+	if off+len(magic) <= len(content) && bytes.Equal(content[off:off+len(magic)], magic) {
+		return off, true
+	}
+	return 0, false
 }
 
 func lineNumberAtOffset(content []byte, offset int) int {

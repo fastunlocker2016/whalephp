@@ -1,7 +1,9 @@
 package app
 
-// AppVersion is the current WALLPHP desktop core version.
-const AppVersion = "0.1.0-dev"
+import "github.com/fastunlocker2016/whalephp/internal/version"
+
+// AppVersion is the current WALLPHP desktop core version injected via internal/version.
+var AppVersion = version.Version
 
 // WorkspaceWarning represents an actionable posture or compatibility notice displayed on Overview.
 type WorkspaceWarning struct {
@@ -343,15 +345,16 @@ type PrivacyPolicySection struct {
 
 // ConsentPreferences mirrors frontend/src/lib/types.ts ConsentPreferences.
 type ConsentPreferences struct {
-	LocalFirstOnly      bool   `json:"localFirstOnly"`
-	BlockAIEgress       bool   `json:"blockAIEgress"`
-	OfflineMode         bool   `json:"offlineMode"`
-	OptionalLicenseSync bool   `json:"optionalLicenseSync"`
-	TelemetryEnabled    bool   `json:"telemetryEnabled"`
-	DefaultOutputDir    string `json:"defaultOutputDir"`
-	DefaultPHPBinary    string `json:"defaultPhpBinary"`
-	MaxScanFiles        int    `json:"maxScanFiles"`
-	MaxScanDepth        int    `json:"maxScanDepth"`
+	LocalFirstOnly         bool   `json:"localFirstOnly"`
+	BlockAIEgress          bool   `json:"blockAIEgress"`
+	OfflineMode            bool   `json:"offlineMode"`
+	OptionalLicenseSync    bool   `json:"optionalLicenseSync"`
+	AutoBootstrapOnStartup bool   `json:"autoBootstrapOnStartup"`
+	TelemetryEnabled       bool   `json:"telemetryEnabled"`
+	DefaultOutputDir       string `json:"defaultOutputDir"`
+	DefaultPHPBinary       string `json:"defaultPhpBinary"`
+	MaxScanFiles           int    `json:"maxScanFiles"`
+	MaxScanDepth           int    `json:"maxScanDepth"`
 }
 
 // PrivacyPolicyResponse mirrors frontend/src/lib/types.ts PrivacyPolicyResponse.
@@ -370,7 +373,7 @@ type PrivacyPolicyResponse struct {
 type ProtectionPlanRequest struct {
 	SourcePath    string `json:"sourcePath"`
 	InputMode     string `json:"inputMode"` // "directory" | "single_file" | "zip"
-	Engine        string `json:"engine"`    // "sealed-envelope" | "phpcube" | "ioncube"
+	Engine        string `json:"engine"`    // "whalephp-native" | "wallphp-native" | "sealed-envelope"
 	ProductID     string `json:"productId"`
 	ProtectRoutes bool   `json:"protectRoutes"`
 }
@@ -415,6 +418,9 @@ type ProtectionExecuteRequest struct {
 	PHPBinaryPath      string `json:"phpBinaryPath"`
 	EncoderBinaryPath  string `json:"encoderBinaryPath"`
 	LicenseFilePath    string `json:"licenseFilePath"`
+	AllowedDomain      string `json:"allowedDomain,omitempty"`
+	ExpiresAtUnix      int64  `json:"expiresAtUnix,omitempty"`
+	StrictRuntime      *bool  `json:"strictRuntime,omitempty"`
 }
 
 // TamperTestResultDTO mirrors frontend/src/lib/types.ts TamperTestResultDTO.
@@ -480,4 +486,364 @@ type ProtectionExecuteResult struct {
 	Warnings               []string                 `json:"warnings"`
 	HonestyNotice          string                   `json:"honestyNotice"`
 	LiveValidation         *LivePHPValidationResult `json:"liveValidation,omitempty"`
+}
+
+// LaravelGenerateRequest mirrors frontend/src/lib/types.ts LaravelGenerateRequest.
+type LaravelGenerateRequest struct {
+	AppName             string `json:"appName"`
+	VendorName          string `json:"vendorName"`
+	PackageSlug         string `json:"packageSlug"`
+	DomainEntity        string `json:"domainEntity"`
+	PHPConstraint       string `json:"phpConstraint"`
+	LaravelConstraint   string `json:"laravelConstraint"`
+	ScaffoldMode        string `json:"scaffoldMode"` // "official_composer" | "blueprint"
+	LayerProfile        string `json:"layerProfile"` // "minimal" | "standard" | "enterprise"
+	IncludeAPI          bool   `json:"includeApi"`
+	IncludeAuthPolicies bool   `json:"includeAuthPolicies"`
+	IncludeQueuesEvents bool   `json:"includeQueuesEvents"`
+	IncludeAIDirectives bool   `json:"includeAiDirectives"`
+	IncludeNginxConfig  bool   `json:"includeNginxConfig"`
+	OutputDir           string `json:"outputDir"`
+	RegisterProject     bool   `json:"registerProject"`
+}
+
+// LaravelExtensionCheckDTO mirrors frontend/src/lib/types.ts LaravelExtensionCheckDTO.
+type LaravelExtensionCheckDTO struct {
+	Name     string `json:"name"`
+	Required bool   `json:"required"`
+	Category string `json:"category"`
+	Present  bool   `json:"present"`
+}
+
+// LaravelLayerSummaryDTO mirrors frontend/src/lib/types.ts LaravelLayerSummaryDTO.
+type LaravelLayerSummaryDTO struct {
+	Number    int    `json:"number"`
+	Name      string `json:"name"`
+	Included  bool   `json:"included"`
+	Rationale string `json:"rationale"`
+	FileCount int    `json:"fileCount"`
+}
+
+// LaravelPlannedFileDTO mirrors frontend/src/lib/types.ts LaravelPlannedFileDTO.
+type LaravelPlannedFileDTO struct {
+	RelPath               string `json:"relPath"`
+	Layer                 string `json:"layer"`
+	ProtectionDisposition string `json:"protectionDisposition"`
+	Purpose               string `json:"purpose"`
+}
+
+// LaravelPlanResponse mirrors frontend/src/lib/types.ts LaravelPlanResponse.
+type LaravelPlanResponse struct {
+	PlannedAt            string                     `json:"plannedAt"`
+	ComposerPackageName  string                     `json:"composerPackageName"`
+	QualityLabel         string                     `json:"qualityLabel"`
+	PHPCLIVersion        string                     `json:"phpCliVersion"`
+	PHPCompatible        bool                       `json:"phpCompatible"`
+	ComposerAvailable    bool                       `json:"composerAvailable"`
+	ComposerVersion      string                     `json:"composerVersion"`
+	AllLaravel13ExtsOK   bool                       `json:"allLaravel13ExtsOk"`
+	ExtensionChecks      []LaravelExtensionCheckDTO `json:"extensionChecks"`
+	Layers               []LaravelLayerSummaryDTO   `json:"layers"`
+	PlannedFiles         []LaravelPlannedFileDTO    `json:"plannedFiles"`
+	ProtectedTargetCount int                        `json:"protectedTargetCount"`
+	ReadableTargetCount  int                        `json:"readableTargetCount"`
+	Warnings             []string                   `json:"warnings"`
+	HonestQualityNotice  string                     `json:"honestQualityNotice"`
+}
+
+// LaravelSecurityFindingDTO mirrors frontend/src/lib/types.ts LaravelSecurityFindingDTO.
+type LaravelSecurityFindingDTO struct {
+	RuleID      string `json:"ruleId"`
+	Severity    string `json:"severity"` // "error" | "warning" | "info"
+	Category    string `json:"category"`
+	RelPath     string `json:"relPath"`
+	Line        int    `json:"line"`
+	Title       string `json:"title"`
+	Detail      string `json:"detail"`
+	Remediation string `json:"remediation"`
+}
+
+// LaravelSecurityAuditRequest mirrors frontend/src/lib/types.ts LaravelSecurityAuditRequest.
+type LaravelSecurityAuditRequest struct {
+	TargetPath string `json:"targetPath"`
+}
+
+// LaravelSecurityAuditResponse mirrors frontend/src/lib/types.ts LaravelSecurityAuditResponse.
+type LaravelSecurityAuditResponse struct {
+	AuditedAt           string                      `json:"auditedAt"`
+	TargetPath          string                      `json:"targetPath"`
+	Passed              bool                        `json:"passed"`
+	Score               int                         `json:"score"`
+	FilesScanned        int                         `json:"filesScanned"`
+	ErrorCount          int                         `json:"errorCount"`
+	WarningCount        int                         `json:"warningCount"`
+	RulesEvaluated      []string                    `json:"rulesEvaluated"`
+	Findings            []LaravelSecurityFindingDTO `json:"findings"`
+	AIDirectivesPresent bool                        `json:"aiDirectivesPresent"`
+	HonestLimitsNotice  string                      `json:"honestLimitsNotice"`
+}
+
+// LaravelGenerateResponse mirrors frontend/src/lib/types.ts LaravelGenerateResponse.
+type LaravelGenerateResponse struct {
+	GeneratedAt          string                       `json:"generatedAt"`
+	OutputDir            string                       `json:"outputDir"`
+	ScaffoldModeUsed     string                       `json:"scaffoldModeUsed"`
+	LaravelVersion       string                       `json:"laravelVersion"`
+	QualityLabel         string                       `json:"qualityLabel"`
+	FilesWrittenCount    int                          `json:"filesWrittenCount"`
+	FilesWritten         []string                     `json:"filesWritten"`
+	ProjectTreeSHA256    string                       `json:"projectTreeSha256"`
+	AIDirectivesAttached bool                         `json:"aiDirectivesAttached"`
+	RegisteredProjectID  string                       `json:"registeredProjectId,omitempty"`
+	SecurityAudit        LaravelSecurityAuditResponse `json:"securityAudit"`
+	Plan                 LaravelPlanResponse          `json:"plan"`
+	Warnings             []string                     `json:"warnings"`
+	HonestQualityNotice  string                       `json:"honestQualityNotice"`
+}
+
+// LaravelGateStepDTO mirrors frontend/src/lib/types.ts LaravelGateStepDTO.
+type LaravelGateStepDTO struct {
+	Name       string `json:"name"`
+	Command    string `json:"command"`
+	Executed   bool   `json:"executed"`
+	Passed     bool   `json:"passed"`
+	Skipped    bool   `json:"skipped"`
+	ExitCode   int    `json:"exitCode"`
+	DurationMS int64  `json:"durationMs"`
+	Summary    string `json:"summary"`
+	Output     string `json:"output"`
+}
+
+// LaravelHTTPProbeDTO mirrors frontend/src/lib/types.ts LaravelHTTPProbeDTO.
+type LaravelHTTPProbeDTO struct {
+	Path               string `json:"path"`
+	Method             string `json:"method"`
+	Passed             bool   `json:"passed"`
+	StatusCode         int    `json:"statusCode"`
+	BodyPreview        string `json:"bodyPreview"`
+	SecurityHeadersOK  bool   `json:"securityHeadersOk"`
+	AIDirectiveHeaders bool   `json:"aiDirectiveHeaders"`
+	DurationMS         int64  `json:"durationMs"`
+	Error              string `json:"error,omitempty"`
+}
+
+// LiveLaravelDemoRequest mirrors frontend/src/lib/types.ts LiveLaravelDemoRequest.
+type LiveLaravelDemoRequest struct {
+	AppName      string `json:"appName,omitempty"`
+	DomainEntity string `json:"domainEntity,omitempty"`
+	ScaffoldMode string `json:"scaffoldMode,omitempty"`
+	LayerProfile string `json:"layerProfile,omitempty"`
+	RunHTTPTest  *bool  `json:"runHttpTest,omitempty"`
+}
+
+// LiveLaravelDemoResponse mirrors frontend/src/lib/types.ts LiveLaravelDemoResponse.
+type LiveLaravelDemoResponse struct {
+	ValidatedAt                 string                       `json:"validatedAt"`
+	HostOS                      string                       `json:"hostOs"`
+	HostArch                    string                       `json:"hostArch"`
+	PHPVersion                  string                       `json:"phpVersion"`
+	LaravelVersion              string                       `json:"laravelVersion"`
+	ScaffoldMode                string                       `json:"scaffoldMode"`
+	VendorInstalled             bool                         `json:"vendorInstalled"`
+	QualityLabel                string                       `json:"qualityLabel"`
+	Passed                      bool                         `json:"passed"`
+	SourceUnchanged             bool                         `json:"sourceUnchanged"`
+	ZeroPlaintextPass           bool                         `json:"zeroPlaintextPass"`
+	ManifestVerified            bool                         `json:"manifestVerified"`
+	SecurityAudit               LaravelSecurityAuditResponse `json:"securityAudit"`
+	NativeGateSteps             []LaravelGateStepDTO         `json:"nativeGateSteps"`
+	ProtectedBusinessFiles      []string                     `json:"protectedBusinessFiles"`
+	PreservedLaravelEntrypoints []string                     `json:"preservedLaravelEntrypoints"`
+	ProtectedCLISteps           []LaravelGateStepDTO         `json:"protectedCliSteps"`
+	ProtectedHTTPProbes         []LaravelHTTPProbeDTO        `json:"protectedHttpProbes"`
+	TamperChecks                []TamperTestResultDTO        `json:"tamperChecks"`
+	AllTamperChecksPassed       bool                         `json:"allTamperChecksPassed"`
+	StrictRuntimeRejectedXdebug bool                         `json:"strictRuntimeRejectedXdebug"`
+	Warnings                    []string                     `json:"warnings"`
+	HonestQualityNotice         string                       `json:"honestQualityNotice"`
+	HonestProtectionBoundary    string                       `json:"honestProtectionBoundary"`
+}
+
+// AutoWorkspaceInfo describes WALLPHP's automatically managed local folders, detected PHP/native engine,
+// and persisted secret-free history so users never have to type manual paths.
+type AutoWorkspaceInfo struct {
+	HostOS                  string                   `json:"hostOs"`
+	HostArch                string                   `json:"hostArch"`
+	DataDir                 string                   `json:"dataDir"`
+	ImportsDir              string                   `json:"importsDir"`
+	EncryptedDir            string                   `json:"encryptedDir"`
+	ExportsDir              string                   `json:"exportsDir"`
+	VaultDir                string                   `json:"vaultDir"`
+	ActivePHPBinary         string                   `json:"activePhpBinary"`
+	ActivePHPVersion        string                   `json:"activePhpVersion"`
+	NativeEncoderReady      bool                     `json:"nativeEncoderReady"`
+	NativeLoaderReady       bool                     `json:"nativeLoaderReady"`
+	NativeLoaderPath        string                   `json:"nativeLoaderPath"`
+	RecommendedEngine       string                   `json:"recommendedEngine"`
+	RecommendedEngineReason string                   `json:"recommendedEngineReason"`
+	NativeDialogsAvailable  bool                     `json:"nativeDialogsAvailable"`
+	RecentBatches           []AutoEncryptHistoryItem `json:"recentBatches"`
+}
+
+// UploadedFileDTO represents a single file imported via drag-and-drop or multi-file picker.
+type UploadedFileDTO struct {
+	RelPath       string `json:"relPath"`
+	ContentBase64 string `json:"contentBase64"`
+}
+
+// AutoEncryptRequest configures 1-click automated multi-file PHP import and encryption.
+type AutoEncryptRequest struct {
+	BatchLabel         string            `json:"batchLabel,omitempty"`
+	UploadedFiles      []UploadedFileDTO `json:"uploadedFiles,omitempty"`
+	LocalPaths         []string          `json:"localPaths,omitempty"`
+	Engine             string            `json:"engine,omitempty"` // "auto" | "wallphp-native" | "sealed-envelope"
+	ProductID          string            `json:"productId,omitempty"`
+	AllowedDomain      string            `json:"allowedDomain,omitempty"`
+	ExpiresAtUnix      int64             `json:"expiresAtUnix,omitempty"`
+	StrictRuntime      *bool             `json:"strictRuntime,omitempty"`
+	AttachAIDirectives *bool             `json:"attachAiDirectives,omitempty"`
+	RunLiveTest        *bool             `json:"runLiveTest,omitempty"`
+	RunHTTPTest        *bool             `json:"runHttpTest,omitempty"`
+	LiveEntryRelPath   string            `json:"liveEntryRelPath,omitempty"`
+}
+
+// AutoEncryptHistoryItem stores a secret-free summary of a completed automated encryption batch.
+type AutoEncryptHistoryItem struct {
+	BatchID           string `json:"batchId"`
+	BatchLabel        string `json:"batchLabel"`
+	CreatedAt         string `json:"createdAt"`
+	Engine            string `json:"engine"`
+	PolicyApplied     string `json:"policyApplied"`
+	ImportedCount     int    `json:"importedCount"`
+	ProtectedCount    int    `json:"protectedCount"`
+	ImportDir         string `json:"importDir"`
+	OutputDir         string `json:"outputDir"`
+	ZipOutputPath     string `json:"zipOutputPath"`
+	ZipSHA256         string `json:"zipSha256"`
+	KeyVaultPath      string `json:"keyVaultPath"`
+	LiveTested        bool   `json:"liveTested"`
+	LivePassed        bool   `json:"livePassed"`
+	OutputParityMatch bool   `json:"outputParityMatch"`
+}
+
+// AutoEncryptResult returns full automated paths, verification proof, and deployment guidance.
+type AutoEncryptResult struct {
+	BatchID                 string                  `json:"batchId"`
+	BatchLabel              string                  `json:"batchLabel"`
+	CreatedAt               string                  `json:"createdAt"`
+	RequestedEngine         string                  `json:"requestedEngine"`
+	SelectedEngine          string                  `json:"selectedEngine"`
+	EngineSelectionReason   string                  `json:"engineSelectionReason"`
+	PolicyApplied           string                  `json:"policyApplied"`
+	ImportedCount           int                     `json:"importedCount"`
+	ImportDir               string                  `json:"importDir"`
+	OutputDir               string                  `json:"outputDir"`
+	ZipOutputPath           string                  `json:"zipOutputPath"`
+	ZipFileName             string                  `json:"zipFileName"`
+	ZipSHA256               string                  `json:"zipSha256"`
+	ZipVerified             bool                    `json:"zipVerified"`
+	KeyVaultPath            string                  `json:"keyVaultPath"`
+	DeployGuidePath         string                  `json:"deployGuidePath"`
+	RunCommandHint          string                  `json:"runCommandHint"`
+	EntryRelPath            string                  `json:"entryRelPath"`
+	PlaintextBaselineRan    bool                    `json:"plaintextBaselineRan"`
+	PlaintextBaselineOutput string                  `json:"plaintextBaselineOutput"`
+	OutputParityMatch       bool                    `json:"outputParityMatch"`
+	ZeroPlaintextVerified   bool                    `json:"zeroPlaintextVerified"`
+	EncryptedPreviewPath    string                  `json:"encryptedPreviewPath"`
+	EncryptedPreviewSnippet string                  `json:"encryptedPreviewSnippet"`
+	Execution               ProtectionExecuteResult `json:"execution"`
+}
+
+// BatchZipExportDTO returns a verified encrypted ZIP archive for 1-click UI download.
+type BatchZipExportDTO struct {
+	BatchID       string `json:"batchId"`
+	FileName      string `json:"fileName"`
+	SizeBytes     int64  `json:"sizeBytes"`
+	SHA256        string `json:"sha256"`
+	ContentBase64 string `json:"contentBase64"`
+}
+
+// MultiLangGenerateRequest configures 4-language Code Studio planning & generation (laravel, php, go, rust).
+type MultiLangGenerateRequest struct {
+	Language            string `json:"language"` // "laravel" | "php" | "go" | "rust"
+	ProjectName         string `json:"projectName"`
+	VendorName          string `json:"vendorName"`
+	PackageSlug         string `json:"packageSlug"`
+	ModulePath          string `json:"modulePath"`
+	DomainEntity        string `json:"domainEntity"`
+	LayerProfile        string `json:"layerProfile"`
+	OutputDir           string `json:"outputDir"`
+	IncludeDocker       bool   `json:"includeDocker"`
+	IncludeCI           bool   `json:"includeCi"`
+	IncludeAIDirectives bool   `json:"includeAiDirectives"`
+	RunNativeGates      bool   `json:"runNativeGates"`
+	AutoProtectBytecode bool   `json:"autoProtectBytecode"`
+	RegisterProject     bool   `json:"registerProject"`
+}
+
+// MultiLangPlanResponse returns a read-only dry-run plan for Laravel 13, Pure Modern PHP, Go, or Rust.
+type MultiLangPlanResponse struct {
+	PlannedAt                string                  `json:"plannedAt"`
+	Language                 string                  `json:"language"`
+	RuntimeTarget            string                  `json:"runtimeTarget"`
+	ToolchainName            string                  `json:"toolchainName"`
+	ToolchainReady           bool                    `json:"toolchainReady"`
+	ToolchainVersion         string                  `json:"toolchainVersion"`
+	SupportsNativeBytecode   bool                    `json:"supportsNativeBytecode"`
+	PlannedFiles             []LaravelPlannedFileDTO `json:"plannedFiles"`
+	ProtectedTargetCount     int                     `json:"protectedTargetCount"`
+	ReadableTargetCount      int                     `json:"readableTargetCount"`
+	QualityLabel             string                  `json:"qualityLabel"`
+	Warnings                 []string                `json:"warnings"`
+	HonestQualityNotice      string                  `json:"honestQualityNotice"`
+	HonestProtectionBoundary string                  `json:"honestProtectionBoundary"`
+}
+
+// NativeGateCheckDTO mirrors one executed compiler, formatter, test, or security gate.
+type NativeGateCheckDTO struct {
+	Name       string `json:"name"`
+	Command    string `json:"command"`
+	Passed     bool   `json:"passed"`
+	Skipped    bool   `json:"skipped"`
+	DurationMs int64  `json:"durationMs"`
+	Detail     string `json:"detail"`
+}
+
+// MultiLangVerifyRequest targets an existing generated directory for native compiler/test/security verification.
+type MultiLangVerifyRequest struct {
+	Language  string `json:"language"`
+	TargetDir string `json:"targetDir"`
+}
+
+// MultiLangVerifyResponse returns native gate results and honest quality progression.
+type MultiLangVerifyResponse struct {
+	VerifiedAt          string                        `json:"verifiedAt"`
+	Language            string                        `json:"language"`
+	OutputDir           string                        `json:"outputDir"`
+	QualityLabel        string                        `json:"qualityLabel"`
+	AllPassed           bool                          `json:"allPassed"`
+	PassedCount         int                           `json:"passedCount"`
+	TotalCount          int                           `json:"totalCount"`
+	Gates               []NativeGateCheckDTO          `json:"gates"`
+	AntiNullingCount    int                           `json:"antiNullingCount"`
+	LaravelAudit        *LaravelSecurityAuditResponse `json:"laravelAudit,omitempty"`
+	HonestQualityNotice string                        `json:"honestQualityNotice"`
+}
+
+// MultiLangGenerateResponse returns generated files, native verification results, and optional WPHP02 bytecode auto-protection.
+type MultiLangGenerateResponse struct {
+	GeneratedAt              string                   `json:"generatedAt"`
+	Language                 string                   `json:"language"`
+	OutputDir                string                   `json:"outputDir"`
+	QualityLabel             string                   `json:"qualityLabel"`
+	FilesWrittenCount        int                      `json:"filesWrittenCount"`
+	FilesWritten             []string                 `json:"filesWritten"`
+	RegisteredProjectID      string                   `json:"registeredProjectId,omitempty"`
+	Plan                     MultiLangPlanResponse    `json:"plan"`
+	Verification             *MultiLangVerifyResponse `json:"verification,omitempty"`
+	AutoProtection           *AutoEncryptResult       `json:"autoProtection,omitempty"`
+	Warnings                 []string                 `json:"warnings"`
+	HonestQualityNotice      string                   `json:"honestQualityNotice"`
+	HonestProtectionBoundary string                   `json:"honestProtectionBoundary"`
 }

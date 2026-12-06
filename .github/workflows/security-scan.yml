@@ -1,0 +1,239 @@
+name: WALLPHP Security & Leak Prevention
+
+on:
+  push:
+    branches: ["main", "feat/**"]
+  pull_request:
+  schedule:
+    # Weekly Monday 06:00 UTC supply-chain and secret hygiene audit
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-and-leak-audit:
+    name: Secret Leak, Anti-Nulling & Version Consistency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+
+      - name: Verify zero committed secrets, keys, .env, or binary artifacts
+        run: |
+          forbidden="$(git ls-files | grep -Ei '(^|/)\.env(\.[^/]*)?$|\.(so|dll|dylib|exe|a|lib|pem|key|p12|pfx|keyring|db|sqlite|sqlite3)$|(^|/)wallphp-vault' | grep -Ev '\.(example|sample|template)$' || true)"
+          if [ -n "$forbidden" ]; then
+            echo "ERROR: Forbidden secret, key, database, or binary files tracked in git:" >&2
+            echo "$forbidden" >&2
+            exit 1
+          fi
+          echo "OK: Zero forbidden secret/binary files tracked in git."
+
+      - name: Scan all tracked text files for leaked cryptographic keys or live tokens
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, sys
+
+          skip_paths = {
+              ".githooks/pre-commit",
+              ".github/workflows/security-scan.yml",
+              "internal/aipolicy/antinull.go",
+          }
+          patterns = [
+              ("PEM private key", re.compile(r"-----BEGIN " + r"(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY-----\r?\n[A-Za-z0-9+/=]{24,}")),
+              ("WALLPHP/WHALEPHP 64-hex secret", re.compile(r"\b(?:WALLPHP|WHALEPHP)_(?:MASTER_KEY|NATIVE_KEY|ENVELOPE_KEY|ENCODER_MASTER_KEY|ENCODER_SIGNING_SEED)\s*[:=]\s*['\"]?[0-9a-fA-F]{64}")),
+              ("GitHub PAT", re.compile(r"\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b")),
+              ("AWS Access Key ID", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+              ("Stripe live secret", re.compile(r"\bsk_live_[A-Za-z0-9]{16,}\b")),
+          ]
+
+          files = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+          hits = []
+          for raw in files:
+              if not raw:
+                  continue
+              path = raw.decode("utf-8", errors="replace")
+              if path in skip_paths:
+                  continue
+              try:
+                  data = open(path, "rb").read()
+              except OSError:
+                  continue
+              if b"\x00" in data[:4096]:
+                  continue
+              text = data.decode("utf-8", errors="ignore")
+              for label, pat in patterns:
+                  if pat.search(text):
+                      hits.append(f"{path}: matched {label}")
+
+          if hits:
+              print("ERROR: Potential leaked secret(s) detected:", file=sys.stderr)
+              for h in hits:
+                  print("  -", h, file=sys.stderr)
+              sys.exit(1)
+          print(f"OK: Scanned {len([f for f in files if f])} tracked files; zero leaked secrets found.")
+          PY
+
+      - name: Verify authoritative VERSION synchronization across Go, Rust, C Zend loader, UI & NSIS
+        run: |
+          VER="$(tr -d '[:space:]' < VERSION)"
+          echo "Authoritative VERSION: $VER"
+          echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          grep -Fq "Version   = \"$VER\"" internal/version/version.go
+          grep -Fq "version = \"$VER\"" native/wallphp-crypto-rs/Cargo.toml
+          grep -Fq "WhalePHP-Native-Core/$VER" native/wallphp-crypto-rs/src/ffi.rs
+          grep -Fq "wallphp-encoder $VER" native/wallphp-crypto-rs/src/bin/wallphp_encoder.rs
+          grep -Fq "#define PHP_WALLPHP_LOADER_VERSION \"$VER\"" native/wallphp-zend-ext/php_wallphp_loader.h
+          grep -Fq "!define APP_VERSION \"$VER\"" packaging/windows/wallphp-installer.nsi
+          grep -Fq "\"version\": \"$VER\"" frontend/package.json
+          echo "OK: All native, Go, UI, and installer version stamps match VERSION=$VER."
+
+      - name: Verify AN-001..AN-007 anti-nulling, secret-leak & REG-01..REG-12 auditor via wallphp-cli
+        run: |
+          mkdir -p frontend/dist
+          printf '<!doctype html>\n<title>WhalePHP CI placeholder</title>\n' > frontend/dist/index.html
+          go build -trimpath -buildvcs=false -o /tmp/wallphp-cli ./cmd/wallphp-cli
+          /tmp/wallphp-cli version --json
+          test_dir="$(mktemp -d)"
+          mkdir -p "$test_dir/clean" "$test_dir/leaked" "$test_dir/reg-pass"
+          printf '<?php\ndeclare(strict_types=1);\necho "clean-ok";\n' > "$test_dir/clean/index.php"
+          /tmp/wallphp-cli anti-null --root "$test_dir/clean" --json
+          cat > "$test_dir/reg-pass/protected.php" <<'PHP'
+          <?php
+          if (!extension_loaded('whalephp')) { exit(1); }
+          /* WHALEPHP:B64:eyJhbGciOiJFZDI1NTE5In0
+             eyJraWQiOiJrMSJ9
+             V1BIUDAxAQ==
+             WHALEPHP:END */
+          PHP
+          printf '{"version":"1.0.0","signature":"ok"}\n' > "$test_dir/reg-pass/manifest.sig.json"
+          printf 'User-agent: *\nDisallow: /\n' > "$test_dir/reg-pass/robots.txt"
+          reg_out="$(/tmp/wallphp-cli audit-regulations --target "$test_dir/reg-pass" --json)"
+          printf '%s\n' "$reg_out" | grep -Fq '"passed": true'
+          printf 'WALLPHP_NATIVE_KEY=%064d\n' 1 > "$test_dir/leaked/leaked.env"
+          set +e
+          leak_out="$(/tmp/wallphp-cli anti-null --root "$test_dir/leaked" --json)"
+          leak_rc=$?
+          /tmp/wallphp-cli audit-regulations --target "$test_dir/leaked" --json >/dev/null
+          reg_fail_rc=$?
+          set -e
+          if [ "$leak_rc" -eq 0 ] || [ "$reg_fail_rc" -eq 0 ]; then
+            echo "ERROR: Expected AN-007 and audit-regulations to reject leaked directory!" >&2
+            exit 1
+          fi
+          printf '%s\n' "$leak_out" | grep -Fq '"rule_id": "AN-007"'
+          rm -rf "$test_dir" /tmp/wallphp-cli
+          echo "OK: AN-001..AN-007 & REG-01..REG-12 detectors verified (clean passed rc=0, leak blocked rc=$leak_rc/$reg_fail_rc)."
+
+      - name: Verify all relative markdown links in README.md, CHANGELOG.md, and docs/
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          link_re = re.compile(r'\[[^\]]+\]\(([^)]+)\)')
+          md_files = ["README.md", "CHANGELOG.md", "docs/README.md"]
+          for root, _, fns in os.walk("docs"):
+              for fn in sorted(fns):
+                  if fn.endswith(".md"):
+                      p = os.path.join(root, fn)
+                      if p not in md_files:
+                          md_files.append(p)
+          broken = []
+          for md_path in md_files:
+              base_dir = os.path.dirname(os.path.abspath(md_path))
+              text = open(md_path, "r", encoding="utf-8").read()
+              for m in link_re.finditer(text):
+                  target = m.group(1).strip()
+                  if target.startswith(("http://", "https://", "mailto:", "#", "file://")):
+                      continue
+                  target_no_anchor = target.split("#", 1)[0]
+                  if not target_no_anchor:
+                      continue
+                  resolved = os.path.normpath(os.path.join(base_dir, target_no_anchor))
+                  if not os.path.exists(resolved):
+                      broken.append(f"{md_path} -> {target}")
+          if broken:
+              print("ERROR: Broken documentation links:", file=sys.stderr)
+              for b in broken:
+                  print("  -", b, file=sys.stderr)
+              sys.exit(1)
+          print(f"OK: All relative markdown links across {len(md_files)} documentation files resolved.")
+          PY
+
+  go-and-rust-security:
+    name: Go govulncheck & Rust Zero-Crate Clippy Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go (latest 1.26.x patch)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+
+      - name: Prepare placeholder frontend dist for embed
+        run: |
+          mkdir -p frontend/dist
+          printf '<!doctype html>\n<title>WALLPHP CI placeholder</title>\n' > frontend/dist/index.html
+
+      - name: Run govulncheck across Go packages
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+      - name: Verify Rust native core has zero external crate dependencies and clean clippy
+        run: |
+          if grep -Eq '^\[dependencies\]' native/wallphp-crypto-rs/Cargo.toml; then
+            echo "ERROR: Unexpected [dependencies] section in zero-crate Rust crypto core!" >&2
+            exit 1
+          fi
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libssl-dev pkg-config
+          cargo fmt --manifest-path native/wallphp-crypto-rs/Cargo.toml -- --check
+          cargo clippy --manifest-path native/wallphp-crypto-rs/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path native/wallphp-crypto-rs/Cargo.toml
+
+  frontend-supply-chain:
+    name: Frontend Production Supply-Chain & Source-Map Audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies cleanly from lockfile
+        run: npm ci --no-audit --no-fund
+
+      - name: Audit production runtime dependencies (high/critical)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Build production bundle and verify zero .map source maps emitted
+        run: |
+          npm run build
+          maps="$(find dist -name '*.map' || true)"
+          if [ -n "$maps" ]; then
+            echo "ERROR: Production frontend emitted source maps:" >&2
+            echo "$maps" >&2
+            exit 1
+          fi
+          echo "OK: Production frontend bundle built with zero .map source maps."

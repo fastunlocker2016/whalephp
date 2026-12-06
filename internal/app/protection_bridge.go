@@ -2,24 +2,26 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/fastunlocker2016/whalephp/internal/aipolicy"
 	"github.com/fastunlocker2016/whalephp/internal/archive"
+	"github.com/fastunlocker2016/whalephp/internal/nativeengine"
 	"github.com/fastunlocker2016/whalephp/internal/protection"
 	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
 	"github.com/fastunlocker2016/whalephp/internal/scanner"
-	"github.com/fastunlocker2016/whalephp/internal/vendoradapter"
 )
 
 const (
-	defaultProtectionProductID = "wallphp-app"
+	defaultProtectionProductID = "whalephp-app"
 	maxCachedEphemeralKeys     = 32
 )
 
@@ -60,77 +62,12 @@ func (a *archiveAdapter) CreateAndVerifyZIP(ctx context.Context, srcDir, destZIP
 	return res.ArchiveSHA256, nil
 }
 
-// vendorEncoderAdapter bridges internal/vendoradapter.EncoderAdapter into protection.VendorEncoder.
-type vendorEncoderAdapter struct {
-	engine  protection.EngineID
-	adapter vendoradapter.EncoderAdapter
-}
-
-var _ protection.VendorEncoder = (*vendorEncoderAdapter)(nil)
-
-func (v *vendorEncoderAdapter) Engine() protection.EngineID {
-	return v.engine
-}
-
-func (v *vendorEncoderAdapter) Encode(ctx context.Context, req protection.VendorEncodeRequest) (protection.VendorEncodeResult, error) {
-	if v.adapter == nil {
-		return protection.VendorEncodeResult{Engine: v.engine}, fmt.Errorf("%w: vendor adapter not configured", protection.ErrEngineUnavailable)
-	}
-	vReq := vendoradapter.EncodeRequest{
-		WorkspaceDir:      req.WorkInputDir,
-		OutputDir:         req.WorkOutDir,
-		PHPTarget:         req.TargetPHP,
-		ProtectedRelPaths: append([]string(nil), req.Files...),
-		EncoderBinaryPath: req.Options["encoder_binary_path"],
-		LicenseFilePath:   req.Options["license_file_path"],
-		PHPRuntimePath:    req.Options["php_runtime_path"],
-		EncryptScriptPath: req.Options["encrypt_script_path"],
-	}
-
-	encRes, err := v.adapter.Encode(ctx, vReq)
-	warnings := make([]string, 0, len(encRes.Warnings))
-	warnings = append(warnings, encRes.Warnings...)
-	if err != nil {
-		return protection.VendorEncodeResult{
-			Engine:   v.engine,
-			Warnings: warnings,
-		}, err
-	}
-
-	encoded := make([]string, len(req.Files))
-	copy(encoded, req.Files)
-	return protection.VendorEncodeResult{
-		Engine:         v.engine,
-		EncoderVersion: encRes.CommandSummary,
-		EncodedFiles:   encoded,
-		Warnings:       warnings,
-	}, nil
-}
-
-func (a *DesktopApp) resolveVendorEncoder(engine protection.EngineID) protection.VendorEncoder {
-	switch engine {
-	case protection.EnginePHPcube:
-		if enc, ok := a.phpcube.(vendoradapter.EncoderAdapter); ok {
-			return &vendorEncoderAdapter{engine: engine, adapter: enc}
-		}
-		return &vendorEncoderAdapter{engine: engine, adapter: vendoradapter.NewPHPcubeAdapter("")}
-	case protection.EngineIonCube:
-		if enc, ok := a.ioncube.(vendoradapter.EncoderAdapter); ok {
-			return &vendorEncoderAdapter{engine: engine, adapter: enc}
-		}
-		return &vendorEncoderAdapter{engine: engine, adapter: vendoradapter.NewIonCubeAdapter("")}
-	default:
-		return nil
-	}
-}
-
 func (a *DesktopApp) newProtectionPipeline() *protection.Pipeline {
 	return protection.NewPipeline(
 		protection.WithPipelineClock(a.clk),
 		protection.WithPipelineIDGenerator(a.ids),
 		protection.WithArchiveHandler(newArchiveAdapter()),
-		protection.WithVendorEncoder(a.resolveVendorEncoder(protection.EnginePHPcube)),
-		protection.WithVendorEncoder(a.resolveVendorEncoder(protection.EngineIonCube)),
+		protection.WithVendorEncoder(nativeengine.NewAdapter(a.repoRoot)),
 	)
 }
 
@@ -292,7 +229,7 @@ func (a *DesktopApp) executeProtectionInternal(
 	}
 
 	var aesKey []byte
-	if engine == protection.EngineSealedEnvelope {
+	if engine == protection.EngineSealedEnvelope || protection.IsNativeEngine(engine) {
 		aesKey, err = protection.GenerateEnvelopeKey()
 		if err != nil {
 			return ProtectionExecuteResult{}, err
@@ -312,6 +249,17 @@ func (a *DesktopApp) executeProtectionInternal(
 	}
 	if phpBin != "" {
 		vendorOpts["php_runtime_path"] = phpBin
+	}
+	if domain := strings.TrimSpace(req.AllowedDomain); domain != "" {
+		vendorOpts["allowed_domain"] = domain
+	}
+	if req.ExpiresAtUnix > 0 {
+		vendorOpts["expires_at_unix"] = strconv.FormatInt(req.ExpiresAtUnix, 10)
+	}
+	if req.StrictRuntime != nil && !*req.StrictRuntime {
+		vendorOpts["strict_runtime"] = "false"
+	} else {
+		vendorOpts["strict_runtime"] = "true"
 	}
 
 	pipe := a.newProtectionPipeline()
@@ -352,10 +300,43 @@ func (a *DesktopApp) executeProtectionInternal(
 	result := mapBuildResultToDTO(buildRes, req.AttachAIDirectives)
 
 	if req.RunLiveTest {
-		if engine != protection.EngineSealedEnvelope {
+		if protection.IsNativeEngine(engine) {
+			resolvedEntry := liveEntry
+			if resolvedEntry == "" {
+				resolvedEntry = detectDefaultLiveEntry(buildRes.OutputDir, buildRes.Files)
+			}
+			protectedRels := make([]string, 0, len(buildRes.Files))
+			for _, f := range buildRes.Files {
+				if f.Disposition == protection.DispositionProtected {
+					protectedRels = append(protectedRels, f.RelPath)
+				}
+			}
+			effectivePHP := phpBin
+			if effectivePHP == "" {
+				effectivePHP = a.resolveEffectivePHPBinary(ctx)
+			}
+			pubKeyHex := fmt.Sprintf("%x", []byte(signPriv.Public().(ed25519.PublicKey)))
+			masterKeyHex := fmt.Sprintf("%x", aesKey)
+			nativeRep, nErr := nativeengine.ValidateLiveNativeBuild(ctx, nativeengine.LiveNativeValidationRequest{
+				WorkspaceRoot:     a.repoRoot,
+				PHPBinary:         effectivePHP,
+				OutputDir:         buildRes.OutputDir,
+				EntryRelPath:      resolvedEntry,
+				ProtectedRelPaths: protectedRels,
+				MasterKeyHex:      masterKeyHex,
+				PublicKeyHex:      pubKeyHex,
+				AllowedHost:       req.AllowedDomain,
+				TestHTTP:          req.RunHTTPTest,
+			})
+			if nErr != nil {
+				return ProtectionExecuteResult{}, nErr
+			}
+			mapped := mapNativeLiveReportToDTO(nativeRep)
+			result.LiveValidation = &mapped
+		} else if engine != protection.EngineSealedEnvelope {
 			skipped := LivePHPValidationResult{
 				Executed:      false,
-				SkippedReason: fmt.Sprintf("Live ephemeral-key PHP validation is supported for sealed-envelope builds; engine %q requires a customer-licensed ABI-matched native Zend loader in target PHP.", engine),
+				SkippedReason: fmt.Sprintf("Live ephemeral-key PHP validation is supported for first-party wallphp-native and sealed-envelope builds; external engine %q requires its own runtime loader.", engine),
 				HostOS:        runtime.GOOS,
 				HostArch:      runtime.GOARCH,
 				WebSAPIStatus: runtimephp.WebSAPIUnknownStatus,
@@ -796,7 +777,7 @@ func parseProtectionEngine(raw string) (protection.EngineID, error) {
 	}
 	eng := protection.EngineID(trimmed)
 	if !protection.IsValidEngine(eng) {
-		return "", fmt.Errorf("unsupported engine %q (expected sealed-envelope, phpcube, or ioncube)", raw)
+		return "", fmt.Errorf("unsupported engine %q (expected whalephp-native, wallphp-native, or sealed-envelope)", raw)
 	}
 	return eng, nil
 }

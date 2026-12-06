@@ -22,7 +22,6 @@ import (
 	"github.com/fastunlocker2016/whalephp/internal/licensing"
 	"github.com/fastunlocker2016/whalephp/internal/privacy"
 	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
-	"github.com/fastunlocker2016/whalephp/internal/vendoradapter"
 )
 
 type stubPHPRunner struct{}
@@ -465,12 +464,12 @@ func TestDesktopAppAll18MethodsEndToEnd(t *testing.T) {
 		t.Fatalf("GetVendorPreflight: %+v err=%v", vp, err)
 	}
 	for _, v := range vp.Vendors {
-		if v.OverallStatus == string(vendoradapter.StatusVerified) {
-			t.Fatalf("vendor %s must NEVER fabricate Verified status in Phase 1 preflight", v.ID)
+		if v.OverallStatus == string(runtimephp.StatusVerified) {
+			t.Fatalf("engine %s must NEVER fabricate Verified status in read-only preflight", v.ID)
 		}
 		for _, c := range v.Capabilities {
-			if c.Status == string(vendoradapter.StatusVerified) {
-				t.Fatalf("vendor %s capability %s must NEVER fabricate Verified", v.ID, c.Target)
+			if c.Status == string(runtimephp.StatusVerified) {
+				t.Fatalf("engine %s capability %s must NEVER fabricate Verified", v.ID, c.Target)
 			}
 		}
 	}
@@ -1071,53 +1070,8 @@ func TestDesktopAppRunLiveProtectionDemo(t *testing.T) {
 	}
 }
 
-type stubVendorEncoder struct {
-	name   string
-	called bool
-}
-
-func (s *stubVendorEncoder) Name() string { return s.name }
-
-func (s *stubVendorEncoder) DetectInstallation(_ context.Context) (vendoradapter.InstallationInfo, error) {
-	return vendoradapter.InstallationInfo{Vendor: s.name, Status: vendoradapter.StatusVendorStated}, nil
-}
-
-func (s *stubVendorEncoder) GetCapabilities() vendoradapter.Capabilities {
-	return vendoradapter.Capabilities{Vendor: s.name, Product: s.name}
-}
-
-func (s *stubVendorEncoder) Preflight(_ context.Context, target vendoradapter.TargetEnvironment) (vendoradapter.PreflightReport, error) {
-	return vendoradapter.PreflightReport{Vendor: s.name, ReadOnly: true, OverallStatus: vendoradapter.StatusVendorStated, Target: target}, nil
-}
-
-func (s *stubVendorEncoder) BuildArguments(_ vendoradapter.EncodeRequest) (string, []string, string, error) {
-	return s.name, []string{}, s.name, nil
-}
-
-func (s *stubVendorEncoder) Encode(_ context.Context, req vendoradapter.EncodeRequest) (vendoradapter.EncodeResult, error) {
-	s.called = true
-	for _, rel := range req.ProtectedRelPaths {
-		dst := filepath.Join(req.OutputDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return vendoradapter.EncodeResult{}, err
-		}
-		if err := os.WriteFile(dst, []byte("<?php // vendor-encoded stub\n"), 0o644); err != nil {
-			return vendoradapter.EncodeResult{}, err
-		}
-	}
-	return vendoradapter.EncodeResult{
-		Engine:         s.name,
-		CommandSummary: s.name + " --version 2.0",
-		OutputDir:      req.OutputDir,
-		ProtectedCount: len(req.ProtectedRelPaths),
-		Status:         vendoradapter.StatusVendorStated,
-	}, nil
-}
-
-func TestDesktopAppSingleFileAndVendorBridge(t *testing.T) {
-	stubCube := &stubVendorEncoder{name: "phpcube"}
-	stubIon := &stubVendorEncoder{name: "ioncube"}
-	desktop, dataDir := newTestDesktopApp(t, WithVendorAdapters(stubCube, stubIon))
+func TestDesktopAppSingleFileAndFirstPartyEngines(t *testing.T) {
+	desktop, dataDir := newTestDesktopApp(t)
 
 	// 1. single_file mode PlanProtection + ExecuteProtection
 	singleSrcDir := t.TempDir()
@@ -1156,25 +1110,393 @@ func TestDesktopAppSingleFileAndVendorBridge(t *testing.T) {
 		t.Fatalf("secret key material leaked into local SQLite database")
 	}
 
-	// 2. Vendor adapter bridge wiring via stubVendorEncoder (phpcube)
+	// 2. Third-party vendor engine names fail closed (WhalePHP v1.0.0 is 100% first-party)
 	srcDir, origHashes := createRunnableLaravelFixture(t)
-	vendorOut := filepath.Join(dataDir, "vendor-bridge-out")
-	vendorRes, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
-		SourcePath:  srcDir,
-		OutputDir:   vendorOut,
-		InputMode:   "directory",
-		Engine:      "phpcube",
-		ProductID:   "vendor-test",
-		RunLiveTest: true,
-	})
-	if err != nil {
-		t.Fatalf("ExecuteProtection vendor bridge: %v", err)
-	}
-	if !stubCube.called || !vendorRes.SourceUnchanged || !vendorRes.ManifestVerified || vendorRes.ProtectedCount != 2 {
-		t.Fatalf("unexpected vendor bridge result: called=%t res=%+v", stubCube.called, vendorRes)
-	}
-	if vendorRes.LiveValidation == nil || vendorRes.LiveValidation.Executed || vendorRes.LiveValidation.AllPassed || vendorRes.LiveValidation.SkippedReason == "" {
-		t.Fatalf("expected honest skipped live validation for vendor engine, got: %+v", vendorRes.LiveValidation)
+	if _, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
+		SourcePath: srcDir,
+		OutputDir:  filepath.Join(dataDir, "unsupported-vendor-out"),
+		InputMode:  "directory",
+		Engine:     "phpcube",
+		ProductID:  "first-party-only",
+	}); err == nil {
+		t.Fatalf("expected removed third-party engine 'phpcube' to fail closed")
 	}
 	assertFilesUnchanged(t, srcDir, origHashes)
+}
+
+func assertJSONHasExactKeysAndNoNullSlices(t *testing.T, label string, v any, requiredKeys []string) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal %s: %v", label, err)
+	}
+	if strings.Contains(string(raw), ":null") {
+		t.Fatalf("%s marshaled unexpected null value in JSON: %s", label, string(raw))
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("unmarshal %s map: %v", label, err)
+	}
+	for _, k := range requiredKeys {
+		if _, ok := m[k]; !ok {
+			t.Fatalf("%s JSON missing expected camelCase key %q (payload=%s)", label, k, string(raw))
+		}
+	}
+	return raw
+}
+
+func TestDesktopAppPlanAndGenerateLaravelEndToEnd(t *testing.T) {
+	desktop, dataDir := newTestDesktopApp(t)
+
+	baseReq := LaravelGenerateRequest{
+		AppName:             "WALLPHP Commerce Vault",
+		VendorName:          "wallphp",
+		PackageSlug:         "commerce-vault",
+		DomainEntity:        "LicenseOrder",
+		PHPConstraint:       "^8.3",
+		LaravelConstraint:   "^13.0",
+		ScaffoldMode:        "blueprint",
+		LayerProfile:        "enterprise",
+		IncludeAPI:          true,
+		IncludeAuthPolicies: true,
+		IncludeQueuesEvents: true,
+		IncludeAIDirectives: true,
+		IncludeNginxConfig:  true,
+		OutputDir:           "",
+		RegisterProject:     true,
+	}
+
+	// 1. Negative PlanLaravelGeneration cases
+	negPlanCases := []struct {
+		name string
+		mod  func(*LaravelGenerateRequest)
+	}{
+		{"invalid_domain_entity", func(r *LaravelGenerateRequest) { r.DomainEntity = "bad_entity" }},
+		{"reserved_php_entity", func(r *LaravelGenerateRequest) { r.DomainEntity = "Class" }},
+		{"invalid_vendor_name", func(r *LaravelGenerateRequest) { r.VendorName = "BAD_VENDOR!" }},
+		{"unsupported_mode", func(r *LaravelGenerateRequest) { r.ScaffoldMode = "docker_magic" }},
+		{"unsupported_profile", func(r *LaravelGenerateRequest) { r.LayerProfile = "omega" }},
+		{"traversal_slash_out", func(r *LaravelGenerateRequest) { r.OutputDir = "/tmp/ok/../../escape" }},
+		{"traversal_backslash_out", func(r *LaravelGenerateRequest) { r.OutputDir = `C:\tmp\..\escape` }},
+		{"nul_byte_out", func(r *LaravelGenerateRequest) { r.OutputDir = "/tmp/bad\x00out" }},
+	}
+	for _, tc := range negPlanCases {
+		t.Run("plan_reject_"+tc.name, func(t *testing.T) {
+			bad := baseReq
+			tc.mod(&bad)
+			if _, err := desktop.PlanLaravelGeneration(bad); err == nil {
+				t.Fatalf("expected PlanLaravelGeneration to reject %s", tc.name)
+			}
+		})
+	}
+
+	// 2. Positive read-only PlanLaravelGeneration
+	plan, err := desktop.PlanLaravelGeneration(baseReq)
+	if err != nil {
+		t.Fatalf("PlanLaravelGeneration: %v", err)
+	}
+	if plan.ComposerPackageName != "wallphp/commerce-vault" || plan.QualityLabel != "Planned" {
+		t.Fatalf("unexpected plan header: %+v", plan)
+	}
+	if len(plan.Layers) != 14 {
+		t.Fatalf("expected 14 architectural layers, got %d", len(plan.Layers))
+	}
+	requiredExts := 0
+	for _, ec := range plan.ExtensionChecks {
+		if ec.Required {
+			requiredExts++
+		}
+	}
+	if requiredExts != 13 {
+		t.Fatalf("expected 13 required Laravel 13 extensions, got %d", requiredExts)
+	}
+	if plan.ProtectedTargetCount == 0 || plan.ReadableTargetCount == 0 || len(plan.PlannedFiles) == 0 || plan.HonestQualityNotice == "" {
+		t.Fatalf("unexpected plan counts/notice: %+v", plan)
+	}
+	assertJSONHasExactKeysAndNoNullSlices(t, "LaravelPlanResponse", plan, []string{
+		"plannedAt", "composerPackageName", "qualityLabel", "phpCliVersion", "phpCompatible",
+		"composerAvailable", "composerVersion", "allLaravel13ExtsOk", "extensionChecks",
+		"layers", "plannedFiles", "protectedTargetCount", "readableTargetCount",
+		"warnings", "honestQualityNotice",
+	})
+
+	// 3. Negative GenerateLaravelApp cases
+	existingProjDir, _ := createSampleLaravelFixture(t)
+	if _, err := desktop.AddProject(AddProjectRequest{Name: "Existing", RootPath: existingProjDir}); err != nil {
+		t.Fatalf("register existing project: %v", err)
+	}
+	nonEmptyDir := filepath.Join(dataDir, "non-empty-gen")
+	if err := os.MkdirAll(nonEmptyDir, 0o755); err != nil {
+		t.Fatalf("mkdir nonEmptyDir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(nonEmptyDir, "keep.txt"), []byte("keep"), 0o644); err != nil {
+		t.Fatalf("write keep.txt: %v", err)
+	}
+
+	negGenCases := []struct {
+		name   string
+		outDir string
+	}{
+		{"empty_output_dir", ""},
+		{"traversal_slash", dataDir + "/../escape-gen"},
+		{"traversal_backslash", `foo\..\bar`},
+		{"nul_byte", filepath.Join(dataDir, "bad\x00dir")},
+		{"inside_registered_project", filepath.Join(existingProjDir, "nested-gen")},
+		{"non_empty_existing_dir", nonEmptyDir},
+	}
+	for _, tc := range negGenCases {
+		t.Run("generate_reject_"+tc.name, func(t *testing.T) {
+			bad := baseReq
+			bad.OutputDir = tc.outDir
+			if _, err := desktop.GenerateLaravelApp(bad); err == nil {
+				t.Fatalf("expected GenerateLaravelApp to reject %s (%q)", tc.name, tc.outDir)
+			}
+		})
+	}
+
+	// 4. Positive GenerateLaravelApp with auto-registration
+	genOutDir := filepath.Join(dataDir, "generated-commerce-vault")
+	genReq := baseReq
+	genReq.OutputDir = genOutDir
+	genRes, err := desktop.GenerateLaravelApp(genReq)
+	if err != nil {
+		t.Fatalf("GenerateLaravelApp: %v", err)
+	}
+	if genRes.ScaffoldModeUsed != "blueprint" || genRes.QualityLabel != "Scaffolded" {
+		t.Fatalf("unexpected generation mode/quality: mode=%s quality=%s", genRes.ScaffoldModeUsed, genRes.QualityLabel)
+	}
+	if genRes.FilesWrittenCount != len(genRes.FilesWritten) || genRes.FilesWrittenCount < 25 {
+		t.Fatalf("unexpected filesWrittenCount=%d len=%d", genRes.FilesWrittenCount, len(genRes.FilesWritten))
+	}
+	if genRes.ProjectTreeSHA256 == "" || !genRes.AIDirectivesAttached {
+		t.Fatalf("expected project tree sha256 and AI directives attached: %+v", genRes)
+	}
+	if !genRes.SecurityAudit.Passed || genRes.SecurityAudit.ErrorCount != 0 || !genRes.SecurityAudit.AIDirectivesPresent {
+		t.Fatalf("expected clean security audit on generated app: %+v", genRes.SecurityAudit)
+	}
+	if genRes.RegisteredProjectID == "" {
+		t.Fatalf("expected RegisteredProjectID when RegisterProject=true")
+	}
+	assertJSONHasExactKeysAndNoNullSlices(t, "LaravelGenerateResponse", genRes, []string{
+		"generatedAt", "outputDir", "scaffoldModeUsed", "laravelVersion", "qualityLabel",
+		"filesWrittenCount", "filesWritten", "projectTreeSha256", "aiDirectivesAttached",
+		"registeredProjectId", "securityAudit", "plan", "warnings", "honestQualityNotice",
+	})
+
+	// Confirm project was registered read-only as Laravel stack
+	projects, err := desktop.ListProjects()
+	if err != nil {
+		t.Fatalf("ListProjects: %v", err)
+	}
+	foundReg := false
+	for _, p := range projects {
+		if p.ID == genRes.RegisteredProjectID {
+			foundReg = true
+			if p.Stack != "Laravel" || !p.ReadOnlyLocked {
+				t.Fatalf("unexpected registered generated project metadata: %+v", p)
+			}
+		}
+	}
+	if !foundReg {
+		t.Fatalf("registered project ID %q not found in ListProjects", genRes.RegisteredProjectID)
+	}
+}
+
+func TestDesktopAppAuditLaravelSecurityPositiveAndNegative(t *testing.T) {
+	desktop, dataDir := newTestDesktopApp(t)
+
+	// Negative path validation cases
+	symTarget := filepath.Join(dataDir, "sym-audit-target")
+	realTarget := t.TempDir()
+	if err := os.Symlink(realTarget, symTarget); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"empty", ""},
+		{"traversal_slash", dataDir + "/../escape"},
+		{"traversal_backslash", `a\..\b`},
+		{"nul_byte", "/tmp/bad\x00target"},
+		{"nonexistent", filepath.Join(dataDir, "does-not-exist")},
+		{"symlink_root", symTarget},
+	} {
+		t.Run("audit_reject_"+tc.name, func(t *testing.T) {
+			if _, err := desktop.AuditLaravelSecurity(LaravelSecurityAuditRequest{TargetPath: tc.path}); err == nil {
+				t.Fatalf("expected AuditLaravelSecurity to reject %s (%q)", tc.name, tc.path)
+			}
+		})
+	}
+
+	// Generate clean blueprint app and audit it read-only
+	cleanDir := filepath.Join(dataDir, "audit-clean-laravel")
+	genRes, err := desktop.GenerateLaravelApp(LaravelGenerateRequest{
+		AppName:             "Audit Clean Vault",
+		VendorName:          "wallphp",
+		PackageSlug:         "audit-clean",
+		DomainEntity:        "LicenseOrder",
+		PHPConstraint:       "^8.3",
+		LaravelConstraint:   "^13.0",
+		ScaffoldMode:        "blueprint",
+		LayerProfile:        "enterprise",
+		IncludeAPI:          true,
+		IncludeAuthPolicies: true,
+		IncludeQueuesEvents: true,
+		IncludeAIDirectives: true,
+		IncludeNginxConfig:  true,
+		OutputDir:           cleanDir,
+		RegisterProject:     false,
+	})
+	if err != nil {
+		t.Fatalf("GenerateLaravelApp clean: %v", err)
+	}
+
+	cleanAudit, err := desktop.AuditLaravelSecurity(LaravelSecurityAuditRequest{TargetPath: cleanDir})
+	if err != nil {
+		t.Fatalf("AuditLaravelSecurity clean: %v", err)
+	}
+	if !cleanAudit.Passed || cleanAudit.ErrorCount != 0 || !cleanAudit.AIDirectivesPresent || cleanAudit.Score < 95 {
+		t.Fatalf("expected clean Laravel audit pass, got: %+v", cleanAudit)
+	}
+	if len(cleanAudit.RulesEvaluated) != 18 {
+		t.Fatalf("expected 18 rules evaluated (LSG-001..LSG-012 + AN-001..AN-006), got %d", len(cleanAudit.RulesEvaluated))
+	}
+	assertJSONHasExactKeysAndNoNullSlices(t, "LaravelSecurityAuditResponse", cleanAudit, []string{
+		"auditedAt", "targetPath", "passed", "score", "filesScanned",
+		"errorCount", "warningCount", "rulesEvaluated", "findings",
+		"aiDirectivesPresent", "honestLimitsNotice",
+	})
+
+	// Create intentionally insecure Laravel fixture and verify blocking findings
+	insecureDir := t.TempDir()
+	insecureFiles := map[string]string{
+		".env":                        "APP_DEBUG=true\nAPP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n",
+		"config/app.php":              "<?php\nreturn ['debug' => true];\n",
+		"app/Models/Order.php":        "<?php\nclass Order { protected $guarded = []; }\n",
+		"app/Repositories/Q.php":      "<?php\nclass Q { public function f($id) { return DB::raw(\"SELECT * FROM t WHERE id = $id\"); } }\n",
+		"resources/views/x.blade.php": "<div>{!! $userInput !!}</div>\n",
+	}
+	for rel, content := range insecureFiles {
+		full := filepath.Join(insecureDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	badAudit, err := desktop.AuditLaravelSecurity(LaravelSecurityAuditRequest{TargetPath: insecureDir})
+	if err != nil {
+		t.Fatalf("AuditLaravelSecurity insecure: %v", err)
+	}
+	if badAudit.Passed || badAudit.ErrorCount < 4 {
+		t.Fatalf("expected insecure Laravel fixture to fail closed with >=4 errors, got: %+v", badAudit)
+	}
+	seenRules := make(map[string]bool)
+	for _, f := range badAudit.Findings {
+		seenRules[f.RuleID] = true
+	}
+	for _, wantRule := range []string{"LSG-001", "LSG-002", "LSG-003", "LSG-004", "LSG-005"} {
+		if !seenRules[wantRule] {
+			t.Fatalf("expected rule %s in insecure audit findings, got: %+v", wantRule, badAudit.Findings)
+		}
+	}
+	if genRes.ProjectTreeSHA256 == "" {
+		t.Fatalf("unexpected empty tree hash")
+	}
+}
+
+func TestDesktopAppRunLiveLaravelProtectionDemo(t *testing.T) {
+	desktop, _ := newTestDesktopApp(t)
+
+	// 1. Negative validation cases
+	if _, err := desktop.RunLiveLaravelProtectionDemo(LiveLaravelDemoRequest{DomainEntity: "123bad"}); err == nil {
+		t.Fatalf("expected error on invalid domainEntity")
+	}
+	if _, err := desktop.RunLiveLaravelProtectionDemo(LiveLaravelDemoRequest{ScaffoldMode: "custom_mode"}); err == nil {
+		t.Fatalf("expected error on unsupported scaffoldMode")
+	}
+	if _, err := desktop.RunLiveLaravelProtectionDemo(LiveLaravelDemoRequest{LayerProfile: "ultra"}); err == nil {
+		t.Fatalf("expected error on unsupported layerProfile")
+	}
+
+	// 2. Positive default blueprint demo (RunHTTPTest nil -> defaults to true)
+	res, err := desktop.RunLiveLaravelProtectionDemo(LiveLaravelDemoRequest{})
+	if err != nil {
+		t.Fatalf("RunLiveLaravelProtectionDemo default: %v", err)
+	}
+	if res.ScaffoldMode != "blueprint" || !res.SourceUnchanged || !res.ZeroPlaintextPass || !res.ManifestVerified {
+		t.Fatalf("unexpected live laravel demo core flags: %+v", res)
+	}
+	if !res.SecurityAudit.Passed || res.SecurityAudit.ErrorCount != 0 {
+		t.Fatalf("expected clean security audit in live demo: %+v", res.SecurityAudit)
+	}
+	if len(res.ProtectedBusinessFiles) == 0 || len(res.PreservedLaravelEntrypoints) == 0 {
+		t.Fatalf("expected protected business files and preserved Laravel entrypoints: protected=%v preserved=%v",
+			res.ProtectedBusinessFiles, res.PreservedLaravelEntrypoints)
+	}
+	if res.HonestQualityNotice == "" || res.HonestProtectionBoundary == "" {
+		t.Fatalf("expected non-empty honest notices in live laravel demo response")
+	}
+
+	raw := assertJSONHasExactKeysAndNoNullSlices(t, "LiveLaravelDemoResponse", res, []string{
+		"validatedAt", "hostOs", "hostArch", "phpVersion", "laravelVersion", "scaffoldMode",
+		"vendorInstalled", "qualityLabel", "passed", "sourceUnchanged", "zeroPlaintextPass",
+		"manifestVerified", "securityAudit", "nativeGateSteps", "protectedBusinessFiles",
+		"preservedLaravelEntrypoints", "protectedCliSteps", "protectedHttpProbes",
+		"tamperChecks", "allTamperChecksPassed", "strictRuntimeRejectedXdebug",
+		"warnings", "honestQualityNotice", "honestProtectionBoundary",
+	})
+	if strings.Contains(string(raw), "WALLPHP_ENVELOPE_KEY=") || strings.Contains(string(raw), "BEGIN PRIVATE KEY") {
+		t.Fatalf("secret key material leaked into LiveLaravelDemoResponse JSON")
+	}
+	sqliteBytes, err := os.ReadFile(desktop.cfg.SQLitePath)
+	if err != nil {
+		t.Fatalf("read sqlite file: %v", err)
+	}
+	if strings.Contains(string(sqliteBytes), "WALLPHP_ENVELOPE_KEY") || strings.Contains(string(sqliteBytes), "BEGIN PRIVATE KEY") {
+		t.Fatalf("secret key material leaked into SQLite database")
+	}
+
+	if hostHasPHPWithCrypto(t) {
+		if !res.Passed || res.QualityLabel != "Deployment-validated" {
+			t.Fatalf("expected live laravel demo Passed=true and QualityLabel=Deployment-validated, got passed=%t quality=%q warnings=%v",
+				res.Passed, res.QualityLabel, res.Warnings)
+		}
+		if !res.AllTamperChecksPassed || len(res.TamperChecks) != 4 {
+			t.Fatalf("expected 4/4 tamper checks passed, got all=%t len=%d", res.AllTamperChecksPassed, len(res.TamperChecks))
+		}
+		if len(res.ProtectedHTTPProbes) != 3 {
+			t.Fatalf("expected 3 live HTTP probes when RunHTTPTest defaults true, got %d", len(res.ProtectedHTTPProbes))
+		}
+		for _, p := range res.ProtectedHTTPProbes {
+			if !p.Passed || p.StatusCode != 200 || !p.SecurityHeadersOK || !p.AIDirectiveHeaders {
+				t.Fatalf("HTTP probe %s %s did not fully pass: %+v", p.Method, p.Path, p)
+			}
+		}
+		if len(res.NativeGateSteps) == 0 || len(res.ProtectedCLISteps) == 0 {
+			t.Fatalf("expected non-empty nativeGateSteps and protectedCliSteps")
+		}
+	}
+
+	// 3. Explicit RunHTTPTest=false skips HTTP probes cleanly
+	noHTTP := false
+	resNoHTTP, err := desktop.RunLiveLaravelProtectionDemo(LiveLaravelDemoRequest{
+		AppName:      "No HTTP Vault",
+		DomainEntity: "SeatVoucher",
+		ScaffoldMode: "blueprint",
+		LayerProfile: "standard",
+		RunHTTPTest:  &noHTTP,
+	})
+	if err != nil {
+		t.Fatalf("RunLiveLaravelProtectionDemo no-http: %v", err)
+	}
+	if len(resNoHTTP.ProtectedHTTPProbes) != 0 {
+		t.Fatalf("expected 0 HTTP probes when RunHTTPTest=false, got %d", len(resNoHTTP.ProtectedHTTPProbes))
+	}
+	if hostHasPHPWithCrypto(t) && !resNoHTTP.Passed {
+		t.Fatalf("expected no-http live demo to pass, got warnings=%v", resNoHTTP.Warnings)
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fastunlocker2016/whalephp/internal/clock"
@@ -26,6 +27,7 @@ type ServiceConfig struct {
 // enforcement, suspension, revocation, verification, and audit logging.
 type Service struct {
 	store      Store
+	signerMu   sync.RWMutex
 	signer     *Signer
 	keyRing    *KeyRing
 	clk        clock.Clock
@@ -134,6 +136,7 @@ func (s *Service) IssueLicense(ctx context.Context, req IssueLicenseRequest) (Is
 		skills = []string{}
 	}
 
+	signer := s.currentSigner()
 	lic := License{
 		ID:                licID,
 		ExternalRefs:      append([]string(nil), req.ExternalRefs...),
@@ -148,7 +151,7 @@ func (s *Service) IssueLicense(ctx context.Context, req IssueLicenseRequest) (Is
 		IssuedAt:          now,
 		ExpiresAt:         expiresAt,
 		OfflineGraceHours: graceHours,
-		SigningKeyID:      s.signer.KeyID(),
+		SigningKeyID:      signer.KeyID(),
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
@@ -157,7 +160,7 @@ func (s *Service) IssueLicense(ctx context.Context, req IssueLicenseRequest) (Is
 		return IssuedLicense{}, err
 	}
 
-	signed, err := s.signLicense(lic, "")
+	signed, err := signLicenseWith(signer, lic, "")
 	if err != nil {
 		return IssuedLicense{}, err
 	}
@@ -459,6 +462,8 @@ func (s *Service) RotateSigner(newSigner *Signer) error {
 		return fmt.Errorf("%w: new signer is required", ErrInvalidKey)
 	}
 	now := s.clk.Now().UTC()
+	s.signerMu.Lock()
+	defer s.signerMu.Unlock()
 	oldKeyID := s.signer.KeyID()
 	if err := s.keyRing.AddPublicKey(newSigner.KeyID(), newSigner.PublicKey(), KeyStatusActive); err != nil {
 		return err
@@ -468,6 +473,12 @@ func (s *Service) RotateSigner(newSigner *Signer) error {
 	}
 	s.signer = newSigner
 	return nil
+}
+
+func (s *Service) currentSigner() *Signer {
+	s.signerMu.RLock()
+	defer s.signerMu.RUnlock()
+	return s.signer
 }
 
 func (s *Service) resolveLicense(ctx context.Context, rawKey, licenseID string) (License, error) {
@@ -492,9 +503,13 @@ func (s *Service) resolveDeviceHash(rawDeviceID, deviceIDHash string) (string, e
 }
 
 func (s *Service) signLicense(lic License, deviceIDHash string) (SignedEntitlement, error) {
+	return signLicenseWith(s.currentSigner(), lic, deviceIDHash)
+}
+
+func signLicenseWith(signer *Signer, lic License, deviceIDHash string) (SignedEntitlement, error) {
 	ent := Entitlement{
 		LicenseID:        lic.ID,
-		KeyID:            s.signer.KeyID(),
+		KeyID:            signer.KeyID(),
 		ProductCode:      lic.ProductCode,
 		PlanCode:         lic.PlanCode,
 		CustomerHash:     lic.CustomerHash,
@@ -506,7 +521,7 @@ func (s *Service) signLicense(lic License, deviceIDHash string) (SignedEntitleme
 		Status:           lic.Status,
 		OfflineGraceNote: DefaultOfflineGraceNote,
 	}
-	return s.signer.Sign(ent)
+	return signer.Sign(ent)
 }
 
 func generateLicenseKey() (string, error) {

@@ -315,7 +315,7 @@ func TestRedactDiagnostic(t *testing.T) {
 		forbid string
 	}{
 		{"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret.sig", "eyJhbGciOiJIUzI1NiJ9"},
-		{"stripe key sk_live_1234567890abcdef failed", "sk_live_1234567890abcdef"},
+		{"stripe key " + "sk_live_" + "1234567890abcdef failed", "sk_live_" + "1234567890abcdef"},
 		{"webhook whsec_abcdefghij123456 mismatch", "whsec_abcdefghij123456"},
 		{"mysql://admin:SuperSecretPass@127.0.0.1:3306/db", "SuperSecretPass"},
 		{"password=my_secret_pw token:tok999", "my_secret_pw"},

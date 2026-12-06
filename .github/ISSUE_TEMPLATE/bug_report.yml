@@ -1,0 +1,45 @@
+name: Bug Report
+description: Report a reproducible bug in WALLPHP Desktop, CLI, Owner API, or Native PHP Engine.
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        **Never paste private keys, `.env` secrets, customer PHP source, or production credentials here.**
+        For security vulnerabilities, use **Security -> Advisories -> Report a vulnerability** instead.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - Native Rust Encoder (wallphp-encoder / WPHP01)
+        - Native PHP Zend Loader (wallphp_loader.so)
+        - Desktop GUI (Wails + Svelte)
+        - Headless CLI (wallphp-cli)
+        - Laravel 13 Code Studio
+        - Owner API / Licensing / Billing
+        - Windows Auto-Installer / Bootstrapper
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: WALLPHP Version & Platform
+      description: Output of `wallphp-cli version` and OS/arch (e.g. Ubuntu 24.04 x86_64 or Windows 11 x64).
+      placeholder: "0.8.0 · Ubuntu 24.04 x86_64"
+    validations:
+      required: true
+  - type: input
+    id: php-abi
+    attributes:
+      label: PHP ABI (if PHP/Loader related)
+      description: Output of `php -v` and `php -i | grep "PHP API"` + SAPI (cli / fpm-fcgi / apache2handler).
+      placeholder: "PHP 8.3.6 NTS · Zend API 20230831 · fpm-fcgi"
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Reproduction Steps
+      description: Exact commands, redacted inputs, expected behavior, and observed output.
+    validations:
+      required: true

@@ -140,6 +140,7 @@ type Manager struct {
 	clk  clock.Clock
 	ids  clock.IDGenerator
 
+	transMu sync.Mutex
 	mu      sync.Mutex
 	active  map[string]*activeJob
 	seqNums map[string]int
@@ -228,17 +229,19 @@ func (m *Manager) Complete(ctx context.Context, jobID, sourceDigest, outputDiges
 		return Job{}, fmt.Errorf("%w: source digest must be 64 lowercase hex characters", ErrInvalidDigest)
 	}
 
-	m.mu.Lock()
-	if act, ok := m.active[jobID]; ok && act.cancelReq {
-		m.mu.Unlock()
-		return Job{}, ErrJobCancelled
-	}
-	m.mu.Unlock()
-
 	if strings.TrimSpace(message) == "" {
 		message = "Job completed with verified output digest"
 	}
 	return m.transition(ctx, jobID, StatusSucceeded, LevelInfo, message, func(j *Job, now time.Time) error {
+		m.mu.Lock()
+		cancelled := false
+		if act, ok := m.active[jobID]; ok && act.cancelReq {
+			cancelled = true
+		}
+		m.mu.Unlock()
+		if cancelled {
+			return ErrJobCancelled
+		}
 		ts := now
 		j.FinishedAt = &ts
 		j.SourceDigestSHA256 = sourceDigest
@@ -495,6 +498,26 @@ func (m *Manager) RunExisting(
 
 	succeeded, sErr := m.Complete(persistCtx, jobID, outcome.SourceDigestSHA256, outcome.OutputDigestSHA256, outcome.Summary)
 	if sErr != nil {
+		if errors.Is(sErr, ErrJobCancelled) {
+			m.mu.Lock()
+			reason := entry.cancelNote
+			m.mu.Unlock()
+			if reason == "" {
+				reason = "Job cancelled"
+			}
+			cancelled, cErr := m.transition(persistCtx, jobID, StatusCancelled, LevelWarn, reason, func(j *Job, now time.Time) error {
+				ts := now
+				j.FinishedAt = &ts
+				j.OutputDigestSHA256 = ""
+				j.ErrorCode = "CANCELLED"
+				j.ErrorSummary = RedactDiagnostic(reason)
+				return nil
+			})
+			if cErr != nil {
+				return job, cErr
+			}
+			return cancelled, ErrJobCancelled
+		}
 		return job, sErr
 	}
 	return succeeded, nil
@@ -508,6 +531,9 @@ func (m *Manager) transition(
 	message string,
 	mutate func(j *Job, now time.Time) error,
 ) (Job, error) {
+	m.transMu.Lock()
+	defer m.transMu.Unlock()
+
 	current, err := m.repo.GetJob(ctx, jobID)
 	if err != nil {
 		return Job{}, err

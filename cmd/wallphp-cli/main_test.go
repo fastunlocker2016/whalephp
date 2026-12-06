@@ -553,7 +553,7 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		t.Fatalf("GET /api/health status=%d body=%s", healthResp.StatusCode, string(healthBody))
 	}
 	var healthJSON map[string]any
-	if err := json.Unmarshal(healthBody, &healthJSON); err != nil || healthJSON["ok"] != true || healthJSON["mode"] != "live-rpc" {
+	if err := json.Unmarshal(healthBody, &healthJSON); err != nil || healthJSON["ok"] != true || healthJSON["mode"] != "live-rpc" || healthJSON["methods"] != float64(41) {
 		t.Fatalf("unexpected /api/health payload: %s", string(healthBody))
 	}
 
@@ -579,31 +579,36 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 
-	// 5. Exercise ALL 22 DesktopApp RPC methods!
-	// Zero-arg methods
-	for _, m := range []string{"GetOverview", "ListProjects", "ListJobs", "ListPluginsAndSkills", "GetBillingStatus", "GetPrivacyPolicy", "GetVendorPreflight"} {
-		resp, raw := callRPC(t, m, `{}`)
+	// 5. Exercise ALL 26 DesktopApp RPC methods and track 200 OK responses!
+	okMethods := make(map[string]bool, 26)
+	callOK := func(t *testing.T, method, body string) []byte {
+		t.Helper()
+		resp, raw := callRPC(t, method, body)
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("RPC %s failed: status=%d body=%s", m, resp.StatusCode, string(raw))
+			t.Fatalf("RPC %s failed: status=%d body=%s", method, resp.StatusCode, string(raw))
 		}
+		okMethods[method] = true
+		return raw
+	}
+
+	// Zero-arg methods (7 + RunLiveProtectionDemo below = 8)
+	for _, m := range []string{"GetOverview", "ListProjects", "ListJobs", "ListPluginsAndSkills", "GetBillingStatus", "GetPrivacyPolicy", "GetVendorPreflight"} {
+		callOK(t, m, `{}`)
 	}
 
 	// AddProject -> RenameProject (using "name" alias!) -> RunInspection -> CancelJob -> RemoveProject
 	srcDir, _ := createCLIProtectFixture(t)
 	addBody, _ := json.Marshal(app.AddProjectRequest{Name: "Preview Project", RootPath: srcDir})
-	resp, raw := callRPC(t, "AddProject", string(addBody))
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("AddProject RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
-	}
+	raw := callOK(t, "AddProject", string(addBody))
 	var proj app.ProjectRecord
 	if err := json.Unmarshal(raw, &proj); err != nil || proj.ID == "" {
 		t.Fatalf("decode AddProject: %v body=%s", err, string(raw))
 	}
 
 	renamePayload, _ := json.Marshal(map[string]string{"id": proj.ID, "name": "Renamed Via RPC"})
-	resp, raw = callRPC(t, "RenameProject", string(renamePayload))
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), "Renamed Via RPC") {
-		t.Fatalf("RenameProject RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
+	raw = callOK(t, "RenameProject", string(renamePayload))
+	if !strings.Contains(string(raw), "Renamed Via RPC") {
+		t.Fatalf("RenameProject RPC unexpected body=%s", string(raw))
 	}
 
 	inspPayload, _ := json.Marshal(app.RunInspectionRequest{
@@ -613,20 +618,14 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 			MaxFiles: 1000, MaxFileBytes: 1024 * 1024, MaxTotalBytes: 10 * 1024 * 1024, MaxDepth: 12, TimeoutSeconds: 15, FollowSymlinks: false,
 		},
 	})
-	resp, raw = callRPC(t, "RunInspection", string(inspPayload))
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("RunInspection RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
-	}
+	raw = callOK(t, "RunInspection", string(inspPayload))
 	var jobRec app.JobRecord
 	if err := json.Unmarshal(raw, &jobRec); err != nil || jobRec.ID == "" {
 		t.Fatalf("decode RunInspection: %v", err)
 	}
 
 	cancelPayload, _ := json.Marshal(map[string]string{"jobId": jobRec.ID})
-	resp, raw = callRPC(t, "CancelJob", string(cancelPayload))
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("CancelJob RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
-	}
+	callOK(t, "CancelJob", string(cancelPayload))
 
 	// GenerateAIDirectives
 	aiPayload, _ := json.Marshal(app.AIDirectiveProfile{
@@ -634,51 +633,50 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		OutputDir:        filepath.Join(dataDir, "rpc-ai"),
 		IncludeRobotsTxt: true,
 	})
-	resp, raw = callRPC(t, "GenerateAIDirectives", string(aiPayload))
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GenerateAIDirectives RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
-	}
+	callOK(t, "GenerateAIDirectives", string(aiPayload))
 
 	// RunAntiNullingAudit (also test rootPath alias fallback!)
 	anPayload, _ := json.Marshal(map[string]any{"rootPath": srcDir})
-	resp, raw = callRPC(t, "RunAntiNullingAudit", string(anPayload))
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"verdict":"PASS"`) {
-		t.Fatalf("RunAntiNullingAudit RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
+	raw = callOK(t, "RunAntiNullingAudit", string(anPayload))
+	if !strings.Contains(string(raw), `"verdict":"PASS"`) {
+		t.Fatalf("RunAntiNullingAudit RPC unexpected body=%s", string(raw))
 	}
 
 	// TogglePlugin (using pluginId alias!)
 	togPayload, _ := json.Marshal(map[string]any{"pluginId": "core.scanner.readonly", "enabled": false})
-	resp, raw = callRPC(t, "TogglePlugin", string(togPayload))
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"enabled":false`) {
-		t.Fatalf("TogglePlugin RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
+	raw = callOK(t, "TogglePlugin", string(togPayload))
+	if !strings.Contains(string(raw), `"enabled":false`) {
+		t.Fatalf("TogglePlugin RPC unexpected body=%s", string(raw))
 	}
 
 	// VerifyLicensePayload (malformed JSON returns valid=false result with HTTP 200)
 	verPayload, _ := json.Marshal(map[string]string{"payloadJson": "{bad"})
-	resp, raw = callRPC(t, "VerifyLicensePayload", string(verPayload))
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"valid":false`) {
-		t.Fatalf("VerifyLicensePayload RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
+	raw = callOK(t, "VerifyLicensePayload", string(verPayload))
+	if !strings.Contains(string(raw), `"valid":false`) {
+		t.Fatalf("VerifyLicensePayload RPC unexpected body=%s", string(raw))
 	}
 
 	// UpdateConsentPreferences
-	_, privRaw := callRPC(t, "GetPrivacyPolicy", `{}`)
+	privRaw := callOK(t, "GetPrivacyPolicy", `{}`)
 	var privResp app.PrivacyPolicyResponse
 	if err := json.Unmarshal(privRaw, &privResp); err != nil {
 		t.Fatalf("decode GetPrivacyPolicy: %v", err)
 	}
 	privResp.Preferences.OfflineMode = true
 	updBytes, _ := json.Marshal(privResp.Preferences)
-	resp, raw = callRPC(t, "UpdateConsentPreferences", string(updBytes))
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"offlineMode":true`) {
-		t.Fatalf("UpdateConsentPreferences RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
+	raw = callOK(t, "UpdateConsentPreferences", string(updBytes))
+	if !strings.Contains(string(raw), `"offlineMode":true`) {
+		t.Fatalf("UpdateConsentPreferences RPC unexpected body=%s", string(raw))
 	}
 
 	// InspectPHPRuntime (if php is installed)
+	hasPHPBin := false
 	if _, err := exec.LookPath("php"); err == nil {
+		hasPHPBin = true
 		phpPayload, _ := json.Marshal(map[string]string{"phpPath": "php"})
-		resp, raw = callRPC(t, "InspectPHPRuntime", string(phpPayload))
-		if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"webSapi"`) {
-			t.Fatalf("InspectPHPRuntime RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
+		raw = callOK(t, "InspectPHPRuntime", string(phpPayload))
+		if !strings.Contains(string(raw), `"webSapi"`) {
+			t.Fatalf("InspectPHPRuntime RPC unexpected body=%s", string(raw))
 		}
 	}
 
@@ -689,9 +687,9 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		Engine:     "sealed-envelope",
 		ProductID:  "rpc-product",
 	})
-	resp, raw = callRPC(t, "PlanProtection", string(planPayload))
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"protectedCount":2`) {
-		t.Fatalf("PlanProtection RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
+	raw = callOK(t, "PlanProtection", string(planPayload))
+	if !strings.Contains(string(raw), `"protectedCount":2`) {
+		t.Fatalf("PlanProtection RPC unexpected body=%s", string(raw))
 	}
 
 	rpcOutDir := filepath.Join(dataDir, "rpc-protected")
@@ -704,9 +702,9 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		AttachAIDirectives: true,
 		RunLiveTest:        false,
 	})
-	resp, raw = callRPC(t, "ExecuteProtection", string(execPayload))
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"manifestVerified":true`) {
-		t.Fatalf("ExecuteProtection RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
+	raw = callOK(t, "ExecuteProtection", string(execPayload))
+	if !strings.Contains(string(raw), `"manifestVerified":true`) {
+		t.Fatalf("ExecuteProtection RPC unexpected body=%s", string(raw))
 	}
 
 	valPayload, _ := json.Marshal(app.LivePHPValidationRequest{
@@ -716,24 +714,94 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		RunHTTPTest:   true,
 		ProductID:     "rpc-product",
 	})
-	resp, raw = callRPC(t, "RunLivePHPValidation", string(valPayload))
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("RunLivePHPValidation RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
-	}
+	raw = callOK(t, "RunLivePHPValidation", string(valPayload))
 	if cliHostHasPHPWithCrypto(t) && !strings.Contains(string(raw), `"allPassed":true`) {
 		t.Fatalf("expected RunLivePHPValidation RPC allPassed=true, got: %s", string(raw))
 	}
 
-	resp, raw = callRPC(t, "RunLiveProtectionDemo", `{}`)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"sourceUnchanged":true`) {
-		t.Fatalf("RunLiveProtectionDemo RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
+	raw = callOK(t, "RunLiveProtectionDemo", `{}`)
+	if !strings.Contains(string(raw), `"sourceUnchanged":true`) {
+		t.Fatalf("RunLiveProtectionDemo RPC unexpected body=%s", string(raw))
+	}
+
+	// Phase 4 RPC methods: PlanLaravelGeneration -> GenerateLaravelApp -> AuditLaravelSecurity -> RunLiveLaravelProtectionDemo
+	laravelPlanReq := app.LaravelGenerateRequest{
+		AppName:             "RPC Commerce Vault",
+		VendorName:          "wallphp",
+		PackageSlug:         "commerce-vault",
+		DomainEntity:        "LicenseOrder",
+		PHPConstraint:       "^8.3",
+		LaravelConstraint:   "^13.0",
+		ScaffoldMode:        "blueprint",
+		LayerProfile:        "enterprise",
+		IncludeAPI:          true,
+		IncludeAuthPolicies: true,
+		IncludeQueuesEvents: true,
+		IncludeAIDirectives: true,
+		IncludeNginxConfig:  true,
+		OutputDir:           "",
+		RegisterProject:     false,
+	}
+	laravelPlanPayload, _ := json.Marshal(laravelPlanReq)
+	raw = callOK(t, "PlanLaravelGeneration", string(laravelPlanPayload))
+	if !strings.Contains(string(raw), `"composerPackageName":"wallphp/commerce-vault"`) || !strings.Contains(string(raw), `"qualityLabel":"Planned"`) {
+		t.Fatalf("PlanLaravelGeneration RPC unexpected body=%s", string(raw))
+	}
+
+	laravelGenOut := filepath.Join(dataDir, "rpc-laravel-app")
+	laravelGenReq := laravelPlanReq
+	laravelGenReq.OutputDir = laravelGenOut
+	laravelGenReq.RegisterProject = true
+	laravelGenPayload, _ := json.Marshal(laravelGenReq)
+	raw = callOK(t, "GenerateLaravelApp", string(laravelGenPayload))
+	if !strings.Contains(string(raw), `"qualityLabel":"Scaffolded"`) || !strings.Contains(string(raw), `"aiDirectivesAttached":true`) || !strings.Contains(string(raw), `"registeredProjectId"`) {
+		t.Fatalf("GenerateLaravelApp RPC unexpected body=%s", string(raw))
+	}
+
+	laravelAuditPayload, _ := json.Marshal(app.LaravelSecurityAuditRequest{TargetPath: laravelGenOut})
+	raw = callOK(t, "AuditLaravelSecurity", string(laravelAuditPayload))
+	if !strings.Contains(string(raw), `"passed":true`) || !strings.Contains(string(raw), `"LSG-001"`) {
+		t.Fatalf("AuditLaravelSecurity RPC unexpected body=%s", string(raw))
+	}
+
+	// Negative RPC checks for Phase 4 methods (must reject unsafe inputs with HTTP 400)
+	if resp, _ := callRPC(t, "AuditLaravelSecurity", `{"targetPath":"/tmp/bad/../../escape"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on traversal AuditLaravelSecurity, got %d", resp.StatusCode)
+	}
+	if resp, _ := callRPC(t, "GenerateLaravelApp", `{"outputDir":""}`); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on empty outputDir GenerateLaravelApp, got %d", resp.StatusCode)
+	}
+
+	runHTTPTrue := true
+	laravelDemoPayload, _ := json.Marshal(app.LiveLaravelDemoRequest{
+		AppName:      "RPC Live Vault",
+		DomainEntity: "LicenseOrder",
+		ScaffoldMode: "blueprint",
+		LayerProfile: "enterprise",
+		RunHTTPTest:  &runHTTPTrue,
+	})
+	raw = callOK(t, "RunLiveLaravelProtectionDemo", string(laravelDemoPayload))
+	if !strings.Contains(string(raw), `"sourceUnchanged":true`) || !strings.Contains(string(raw), `"zeroPlaintextPass":true`) || !strings.Contains(string(raw), `"manifestVerified":true`) {
+		t.Fatalf("RunLiveLaravelProtectionDemo RPC unexpected body=%s", string(raw))
+	}
+	if cliHostHasPHPWithCrypto(t) && (!strings.Contains(string(raw), `"passed":true`) || !strings.Contains(string(raw), `"qualityLabel":"Deployment-validated"`)) {
+		t.Fatalf("expected RunLiveLaravelProtectionDemo RPC passed=true Deployment-validated, got: %s", string(raw))
 	}
 
 	// RemoveProject returns 200 OK with {}
 	remPayload, _ := json.Marshal(map[string]string{"id": proj.ID})
-	resp, raw = callRPC(t, "RemoveProject", string(remPayload))
-	if resp.StatusCode != http.StatusOK || strings.TrimSpace(string(raw)) != "{}" {
-		t.Fatalf("RemoveProject RPC failed: status=%d body=%s", resp.StatusCode, string(raw))
+	raw = callOK(t, "RemoveProject", string(remPayload))
+	if strings.TrimSpace(string(raw)) != "{}" {
+		t.Fatalf("RemoveProject RPC unexpected body=%s", string(raw))
+	}
+
+	// Confirm every single one of the 26 DesktopApp RPC methods succeeded with HTTP 200!
+	wantCount := 26
+	if !hasPHPBin {
+		wantCount = 25
+	}
+	if len(okMethods) != wantCount {
+		t.Fatalf("expected %d distinct RPC methods returning 200 OK, got %d: %v", wantCount, len(okMethods), okMethods)
 	}
 
 	// 6. Static SPA asset + SPA fallback + traversal defense
@@ -748,15 +816,15 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 		t.Fatalf("unexpected /assets/app.js response: status=%d body=%s", jsResp.StatusCode, string(jsBody))
 	}
 
-	spaResp, err := http.Get(ts.URL + "/protection")
+	spaResp, err := http.Get(ts.URL + "/code-studio")
 	if err != nil {
-		t.Fatalf("GET /protection: %v", err)
+		t.Fatalf("GET /code-studio: %v", err)
 	}
 	spaBody, _ := io.ReadAll(spaResp.Body)
 	_ = spaResp.Body.Close()
 	assertAIHeaders(t, spaResp)
 	if spaResp.StatusCode != http.StatusOK || !strings.Contains(string(spaBody), "WALLPHP SPA") {
-		t.Fatalf("expected SPA index.html fallback on /protection: status=%d body=%s", spaResp.StatusCode, string(spaBody))
+		t.Fatalf("expected SPA index.html fallback on /code-studio: status=%d body=%s", spaResp.StatusCode, string(spaBody))
 	}
 
 	// Symlink inside distDir pointing outside MUST NEVER be served!
@@ -775,5 +843,258 @@ func TestCLIServePreviewLoopbackAndRPCEndpoints(t *testing.T) {
 	_ = symResp.Body.Close()
 	if strings.Contains(string(symBody), "TOP_SECRET_OUTSIDE_DIST") {
 		t.Fatalf("symlink inside distDir leaked outside file content!")
+	}
+}
+
+func TestCLIGenerateAndAuditLaravelSubcommands(t *testing.T) {
+	workDir := t.TempDir()
+	genOut := filepath.Join(workDir, "cli-laravel-app")
+
+	// 1. generate-laravel --json
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"generate-laravel",
+		"--out", genOut,
+		"--name", "CLI Commerce Vault",
+		"--vendor", "acme",
+		"--slug", "vault-commerce",
+		"--entity", "InvoiceItem",
+		"--mode", "blueprint",
+		"--profile", "enterprise",
+		"--json",
+	}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("generate-laravel --json failed: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+
+	var genRes app.LaravelGenerateResponse
+	if err := json.Unmarshal(stdout.Bytes(), &genRes); err != nil {
+		t.Fatalf("decode generate-laravel json: %v\nraw=%s", err, stdout.String())
+	}
+	if genRes.ScaffoldModeUsed != "blueprint" || genRes.QualityLabel != "Scaffolded" || !genRes.AIDirectivesAttached || genRes.FilesWrittenCount < 25 {
+		t.Fatalf("unexpected generate-laravel response: %+v", genRes)
+	}
+	if genRes.Plan.ComposerPackageName != "acme/vault-commerce" || !genRes.SecurityAudit.Passed || genRes.SecurityAudit.ErrorCount != 0 {
+		t.Fatalf("unexpected package/audit in generate-laravel: %+v", genRes)
+	}
+	if _, err := os.Stat(filepath.Join(genOut, "app", "Services", "InvoiceItemPricingService.php")); err != nil {
+		t.Fatalf("expected generated InvoiceItemPricingService.php: %v", err)
+	}
+
+	// 2. generate-laravel human text mode
+	stdout.Reset()
+	stderr.Reset()
+	textOut := filepath.Join(workDir, "cli-laravel-text")
+	if code := run([]string{"generate-laravel", "--out", textOut}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("generate-laravel text failed: exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "WALLPHP Laravel 13 Generation Complete") {
+		t.Fatalf("unexpected generate-laravel text output:\n%s", stdout.String())
+	}
+
+	// 3. Negative generate-laravel cases (exit 1)
+	for _, badArgs := range [][]string{
+		{"generate-laravel"},
+		{"generate-laravel", "--out", workDir + "/../escape"},
+		{"generate-laravel", "--out", genOut}, // non-empty existing directory
+		{"generate-laravel", "--out", filepath.Join(workDir, "bad-ent"), "--entity", "bad_entity"},
+		{"generate-laravel", "--out", filepath.Join(workDir, "bad-mode"), "--mode", "unsupported"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(badArgs, &stdout, &stderr); code != exitError {
+			t.Fatalf("expected exit %d for %v, got %d", exitError, badArgs, code)
+		}
+	}
+
+	// 4. audit-laravel on clean generated app -> exit 0 (JSON & text)
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"audit-laravel", "--path", genOut, "--json"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("audit-laravel clean --json failed: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	var cleanAudit app.LaravelSecurityAuditResponse
+	if err := json.Unmarshal(stdout.Bytes(), &cleanAudit); err != nil {
+		t.Fatalf("decode audit-laravel json: %v\nraw=%s", err, stdout.String())
+	}
+	if !cleanAudit.Passed || cleanAudit.ErrorCount != 0 || !cleanAudit.AIDirectivesPresent {
+		t.Fatalf("unexpected clean audit result: %+v", cleanAudit)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"audit-laravel", "--path", genOut}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("audit-laravel clean text failed: exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "WALLPHP Laravel Security Guard Audit: PASS") {
+		t.Fatalf("unexpected clean audit text output:\n%s", stdout.String())
+	}
+
+	// 5. audit-laravel on tampered/insecure project -> exit 2 (exitViolation)
+	tamperedDir := filepath.Join(workDir, "tampered-laravel")
+	tamperedFiles := map[string]string{
+		".env":                 "APP_DEBUG=true\nAPP_KEY=base64:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\n",
+		"config/app.php":       "<?php\nreturn ['debug' => true];\n",
+		"app/Models/Order.php": "<?php\nclass Order { protected $guarded = []; }\n",
+	}
+	for rel, content := range tamperedFiles {
+		full := filepath.Join(tamperedDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"audit-laravel", "--path", tamperedDir, "--json"}, &stdout, &stderr)
+	if code != exitViolation {
+		t.Fatalf("expected audit-laravel on tampered project to exit %d (exitViolation), got %d (stdout=%s stderr=%s)",
+			exitViolation, code, stdout.String(), stderr.String())
+	}
+	var badAudit app.LaravelSecurityAuditResponse
+	if err := json.Unmarshal(stdout.Bytes(), &badAudit); err != nil {
+		t.Fatalf("decode tampered audit json: %v\nraw=%s", err, stdout.String())
+	}
+	if badAudit.Passed || badAudit.ErrorCount < 3 {
+		t.Fatalf("expected tampered audit to report >=3 blocking errors, got: %+v", badAudit)
+	}
+
+	// 6. Negative audit-laravel cases (exit 1)
+	for _, badArgs := range [][]string{
+		{"audit-laravel"},
+		{"audit-laravel", "--path", workDir + "/../escape"},
+		{"audit-laravel", "--path", filepath.Join(workDir, "does-not-exist")},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(badArgs, &stdout, &stderr); code != exitError {
+			t.Fatalf("expected exit %d for %v, got %d", exitError, badArgs, code)
+		}
+	}
+}
+
+func TestCLIDemoLiveLaravelSubcommand(t *testing.T) {
+	hasPHP := cliHostHasPHPWithCrypto(t)
+
+	// 1. JSON mode with blueprint + HTTP probes
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"demo-live-laravel",
+		"--mode", "blueprint",
+		"--profile", "enterprise",
+		"--entity", "LicenseOrder",
+		"--json",
+	}, &stdout, &stderr)
+	if hasPHP && code != exitOK {
+		t.Fatalf("demo-live-laravel --json failed: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+
+	var res app.LiveLaravelDemoResponse
+	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+		t.Fatalf("decode demo-live-laravel json: %v\nraw=%s", err, stdout.String())
+	}
+	if res.ScaffoldMode != "blueprint" || !res.SourceUnchanged || !res.ZeroPlaintextPass || !res.ManifestVerified || !res.SecurityAudit.Passed {
+		t.Fatalf("unexpected demo-live-laravel core fields: %+v", res)
+	}
+	if hasPHP {
+		if !res.Passed || res.QualityLabel != "Deployment-validated" || !res.AllTamperChecksPassed {
+			t.Fatalf("expected Deployment-validated pass with 4/4 tamper checks, got: passed=%t quality=%q tamper=%t warnings=%v",
+				res.Passed, res.QualityLabel, res.AllTamperChecksPassed, res.Warnings)
+		}
+		if len(res.TamperChecks) != 4 || len(res.ProtectedHTTPProbes) != 3 {
+			t.Fatalf("expected 4 tamper checks and 3 HTTP probes, got tamper=%d http=%d",
+				len(res.TamperChecks), len(res.ProtectedHTTPProbes))
+		}
+	}
+
+	// 2. Human text mode with --no-http
+	stdout.Reset()
+	stderr.Reset()
+	textCode := run([]string{"demo-live-laravel", "--mode", "blueprint", "--no-http"}, &stdout, &stderr)
+	if hasPHP && textCode != exitOK {
+		t.Fatalf("demo-live-laravel --no-http text failed: exit=%d stderr=%s", textCode, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "WALLPHP Live Protected Laravel 13 Demo:") {
+		t.Fatalf("unexpected demo-live-laravel text output:\n%s", stdout.String())
+	}
+
+	// 3. Negative input rejections (exit 1)
+	for _, badArgs := range [][]string{
+		{"demo-live-laravel", "--entity", "123bad"},
+		{"demo-live-laravel", "--mode", "invalid"},
+		{"demo-live-laravel", "--profile", "invalid"},
+		{"demo-live-laravel", "--php-bin", "php; id"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(badArgs, &stdout, &stderr); code != exitError {
+			t.Fatalf("expected exit %d for %v, got %d", exitError, badArgs, code)
+		}
+	}
+}
+
+func TestCLIGenerateMultiLangSubcommand(t *testing.T) {
+	workDir := t.TempDir()
+	dataDir := t.TempDir()
+
+	// 1. Generate Pure Modern PHP with native gates verified (--json)
+	phpOut := filepath.Join(workDir, "php-app")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"generate",
+		"--lang", "php",
+		"--name", "Acme Billing",
+		"--entity", "LicenseOrder",
+		"--out", phpOut,
+		"--data-dir", dataDir,
+		"--verify",
+		"--json",
+	}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("generate php failed: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	var phpRes app.MultiLangGenerateResponse
+	if err := json.Unmarshal(stdout.Bytes(), &phpRes); err != nil {
+		t.Fatalf("decode generate php json: %v\nraw=%s", err, stdout.String())
+	}
+	if phpRes.Language != "php" || phpRes.FilesWrittenCount < 8 || phpRes.Verification == nil || !phpRes.Verification.AllPassed {
+		t.Fatalf("unexpected generate php response: %+v", phpRes)
+	}
+
+	// 2. Generate Go service with native gofmt/vet/test/build gates (human output)
+	goOut := filepath.Join(workDir, "go-svc")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"generate",
+		"--lang", "go",
+		"--name", "Acme Gateway",
+		"--module", "github.com/acme/gateway",
+		"--entity", "LicenseOrder",
+		"--out", goOut,
+		"--data-dir", dataDir,
+		"--verify",
+	}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("generate go failed: exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Generated GO project") || !strings.Contains(stdout.String(), "allPassed=true") {
+		t.Fatalf("unexpected generate go output:\n%s", stdout.String())
+	}
+
+	// 3. Negative cases: unsupported language, traversal path, bad PascalCase entity
+	for _, badArgs := range [][]string{
+		{"generate", "--lang", "cobol", "--data-dir", dataDir, "--out", filepath.Join(workDir, "bad-lang")},
+		{"generate", "--lang", "php", "--data-dir", dataDir, "--out", workDir + "/../escape"},
+		{"generate", "--lang", "rust", "--data-dir", dataDir, "--entity", "bad_entity", "--out", filepath.Join(workDir, "bad-entity")},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(badArgs, &stdout, &stderr); code != exitError {
+			t.Fatalf("expected exit %d for %v, got %d", exitError, badArgs, code)
+		}
 	}
 }

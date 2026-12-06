@@ -20,6 +20,7 @@ import (
 	"github.com/fastunlocker2016/whalephp/internal/config"
 	"github.com/fastunlocker2016/whalephp/internal/licensing"
 	"github.com/fastunlocker2016/whalephp/internal/ownerapi"
+	"github.com/fastunlocker2016/whalephp/internal/version"
 )
 
 const defaultSigningKeyID = "wallphp_lic_ed25519_2026q4"
@@ -55,9 +56,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	buildInfo := version.Current()
 	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("WALLPHP Owner API listening",
+			slog.String("version", buildInfo.Version),
+			slog.String("commit", buildInfo.Commit),
 			slog.String("addr", rt.apiCfg.ListenAddr),
 			slog.String("signing_key_id", rt.keyID),
 			slog.Bool("dev_ephemeral_keys", rt.ephemeralMode),

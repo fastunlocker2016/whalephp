@@ -47,18 +47,39 @@ jobs:
       - name: Run Go tests with race detector
         run: go test -race -count=1 ./...
 
-      - name: Run security fuzz smoke tests (scanner, aipolicy, billing, archive)
+      - name: Run security fuzz smoke tests (scanner, aipolicy, billing, archive, codegen, bootstrap)
         run: |
           go test -fuzz=FuzzValidateRelativePath -fuzztime=5s ./internal/scanner
           go test -fuzz=FuzzScanForNullingIndicators -fuzztime=5s ./internal/aipolicy
           go test -fuzz=FuzzVerifyWebhookSignatures -fuzztime=5s ./internal/billing
           go test -fuzz=FuzzSafeArchiveExtract -fuzztime=5s ./internal/archive
+          go test -fuzz=FuzzAuditLaravelSecurity -fuzztime=5s ./internal/codegen
+          go test -fuzz=FuzzSafeExtractTarGz -fuzztime=5s ./internal/bootstrap
+          go test -fuzz=FuzzParseSHA256FromChecksumText -fuzztime=3s ./internal/bootstrap
 
       - name: Build hardened wallphp-cli and wallphp-api (Ubuntu)
         run: |
+          VER="$(tr -d '[:space:]' < VERSION)"
+          SHA="${GITHUB_SHA::7}"
+          BDATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          VFLAGS="-X github.com/fastunlocker2016/whalephp/internal/version.Version=${VER} -X github.com/fastunlocker2016/whalephp/internal/version.Commit=${SHA} -X github.com/fastunlocker2016/whalephp/internal/version.BuildDate=${BDATE}"
           mkdir -p bin
-          go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp-cli ./cmd/wallphp-cli
-          go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp-api ./cmd/wallphp-api
+          go build -trimpath -buildvcs=false -ldflags="-s -w ${VFLAGS}" -o bin/wallphp-cli ./cmd/wallphp-cli
+          go build -trimpath -buildvcs=false -ldflags="-s -w ${VFLAGS}" -o bin/wallphp-api ./cmd/wallphp-api
+          ./bin/wallphp-cli version --json
+          (cd bin && sha256sum wallphp-cli wallphp-api > SHA256SUMS.txt)
+          cat bin/SHA256SUMS.txt
+
+      - name: Upload Ubuntu CLI & API binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-cli-api-ubuntu-amd64
+          path: |
+            bin/wallphp-cli
+            bin/wallphp-api
+            bin/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
 
   go-windows:
     name: Go Test & Build (Windows)
@@ -71,6 +92,14 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      - name: Set up PHP 8.4 with Laravel 13 & WALLPHP-ENV-V1 extensions (Windows)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: openssl, sodium, pdo_sqlite, mbstring, fileinfo, curl, dom, xml
+          tools: composer:v2
+          coverage: none
 
       - name: Prepare placeholder frontend dist for embed
         shell: pwsh
@@ -87,9 +116,31 @@ jobs:
       - name: Build hardened wallphp-cli and wallphp-api (Windows)
         shell: pwsh
         run: |
+          $ver = (Get-Content -Raw VERSION).Trim()
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          $bdate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $vflags = "-X github.com/fastunlocker2016/whalephp/internal/version.Version=$ver -X github.com/fastunlocker2016/whalephp/internal/version.Commit=$sha -X github.com/fastunlocker2016/whalephp/internal/version.BuildDate=$bdate"
           New-Item -ItemType Directory -Force -Path bin | Out-Null
-          go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp-cli.exe ./cmd/wallphp-cli
-          go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp-api.exe ./cmd/wallphp-api
+          go build -trimpath -buildvcs=false "-ldflags=-s -w $vflags" -o bin/wallphp-cli.exe ./cmd/wallphp-cli
+          go build -trimpath -buildvcs=false "-ldflags=-s -w $vflags" -o bin/wallphp-api.exe ./cmd/wallphp-api
+          .\bin\wallphp-cli.exe version --json
+          $lines = @("bin/wallphp-cli.exe", "bin/wallphp-api.exe") | ForEach-Object {
+            $h = (Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $(Split-Path -Leaf $_)"
+          }
+          Set-Content -Path bin/SHA256SUMS.txt -Value ($lines -join "`n") -Encoding UTF8
+          Get-Content bin/SHA256SUMS.txt
+
+      - name: Upload Windows CLI & API executables (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-cli-api-windows-amd64
+          path: |
+            bin/wallphp-cli.exe
+            bin/wallphp-api.exe
+            bin/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
 
   frontend:
     name: Frontend Typecheck, Tests & Production Build
@@ -153,12 +204,32 @@ jobs:
 
       - name: Vet and build hardened Wails desktop binary (Ubuntu)
         run: |
-          go vet -tags webkit2_41 ./cmd/wallphp
+          VER="$(tr -d '[:space:]' < VERSION)"
+          SHA="${GITHUB_SHA::7}"
+          BDATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          VFLAGS="-X github.com/fastunlocker2016/whalephp/internal/version.Version=${VER} -X github.com/fastunlocker2016/whalephp/internal/version.Commit=${SHA} -X github.com/fastunlocker2016/whalephp/internal/version.BuildDate=${BDATE}"
+          go vet -tags desktop,production,webkit2_41 ./cmd/wallphp
           mkdir -p bin
-          go build -trimpath -buildvcs=false -ldflags="-s -w" -tags webkit2_41 -o bin/wallphp ./cmd/wallphp
+          go build -tags desktop,production,webkit2_41 -trimpath -buildvcs=false -ldflags="-s -w ${VFLAGS}" -o bin/wallphp ./cmd/wallphp
+          if grep -aFq "Wails applications will not build without the correct build tags" bin/wallphp; then
+            echo "ERROR: bin/wallphp linked against Wails stub instead of production runtime!" >&2
+            exit 1
+          fi
+          (cd bin && sha256sum wallphp > SHA256SUMS.txt)
+          cat bin/SHA256SUMS.txt
+
+      - name: Upload Ubuntu Desktop GUI binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-desktop-ubuntu-amd64
+          path: |
+            bin/wallphp
+            bin/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
 
   desktop-windows:
-    name: Wails Desktop Build (Windows)
+    name: Wails Desktop & Auto-Installer Build (Windows)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -182,12 +253,256 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: Vet and build hardened Wails desktop binary (Windows)
+      - name: Vet and build hardened Wails production desktop, CLI & API binaries (Windows)
         shell: pwsh
         run: |
-          go vet ./cmd/wallphp
+          $ver = (Get-Content -Raw VERSION).Trim()
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          $bdate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $vflags = "-X github.com/fastunlocker2016/whalephp/internal/version.Version=$ver -X github.com/fastunlocker2016/whalephp/internal/version.Commit=$sha -X github.com/fastunlocker2016/whalephp/internal/version.BuildDate=$bdate"
+          go vet -tags desktop,production ./cmd/wallphp
           New-Item -ItemType Directory -Force -Path bin | Out-Null
-          go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/wallphp.exe ./cmd/wallphp
+          go build -tags desktop,production -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui $vflags" -o bin/wallphp.exe ./cmd/wallphp
+          if (Select-String -Path bin/wallphp.exe -SimpleMatch "Wails applications will not build without the correct build tags" -Quiet) {
+            throw "ERROR: bin/wallphp.exe linked against Wails stub instead of desktop,production runtime!"
+          }
+          go build -trimpath -buildvcs=false "-ldflags=-s -w $vflags" -o bin/wallphp-cli.exe ./cmd/wallphp-cli
+          go build -trimpath -buildvcs=false "-ldflags=-s -w $vflags" -o bin/wallphp-api.exe ./cmd/wallphp-api
+          $lines = @("bin/wallphp.exe", "bin/wallphp-cli.exe", "bin/wallphp-api.exe") | ForEach-Object {
+            $h = (Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $(Split-Path -Leaf $_)"
+          }
+          Set-Content -Path bin/SHA256SUMS.txt -Value ($lines -join "`n") -Encoding UTF8
+          Get-Content bin/SHA256SUMS.txt
+
+      - name: Build Rust WPHP03 Native Encoder for Windows Auto-Installer
+        shell: pwsh
+        run: |
+          $candidates = @(
+            @{ Lib = "C:\Program Files\OpenSSL\lib\VC\x64\MD";       Bin = "C:\Program Files\OpenSSL\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL-Win64\lib\VC\x64\MD"; Bin = "C:\Program Files\OpenSSL-Win64\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL\lib";                 Bin = "C:\Program Files\OpenSSL\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL-Win64\lib";           Bin = "C:\Program Files\OpenSSL-Win64\bin" },
+            @{ Lib = "C:\vcpkg\installed\x64-windows\lib";           Bin = "C:\vcpkg\installed\x64-windows\bin" }
+          )
+          $found = $null
+          foreach ($c in $candidates) {
+            if (Test-Path (Join-Path $c.Lib "libcrypto.lib")) { $found = $c; break }
+          }
+          if (-not $found) {
+            choco install openssl -y --no-progress
+            foreach ($c in $candidates) {
+              if (Test-Path (Join-Path $c.Lib "libcrypto.lib")) { $found = $c; break }
+            }
+          }
+          if ($found) {
+            $env:OPENSSL_LIB_DIR = $found.Lib
+            cargo build --manifest-path native/wallphp-crypto-rs/Cargo.toml --release --bin wallphp-encoder
+            New-Item -ItemType Directory -Force -Path bin/native | Out-Null
+            Copy-Item -Force native/wallphp-crypto-rs/target/release/wallphp-encoder.exe bin/native/wallphp-encoder.exe
+            if (Test-Path $found.Bin) {
+              Get-ChildItem -Path $found.Bin -Filter "libcrypto-*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+                Copy-Item -Force $_.FullName (Join-Path "bin/native" $_.Name)
+              }
+            }
+            Get-ChildItem bin/native
+          }
+
+      - name: Build Windows Auto-Installer (WALLPHP-Setup-Windows-amd64.exe via NSIS)
+        shell: pwsh
+        run: |
+          $ver = (Get-Content -Raw VERSION).Trim()
+          $makensis = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          if (-not $makensis -and (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            $makensisPath = "C:\Program Files (x86)\NSIS\makensis.exe"
+          } elseif ($makensis) {
+            $makensisPath = $makensis.Source
+          } else {
+            choco install nsis -y --no-progress
+            $makensisPath = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          & $makensisPath /V3 "/DAPP_VERSION=$ver" packaging/windows/wallphp-installer.nsi
+          if ($LASTEXITCODE -ne 0) {
+            throw "makensis failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Test-Path "bin/WALLPHP-Setup-Windows-amd64.exe")) {
+            throw "Expected installer bin/WALLPHP-Setup-Windows-amd64.exe was not produced"
+          }
+          $ih = (Get-FileHash -Path bin/WALLPHP-Setup-Windows-amd64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path bin/INSTALLER-SHA256SUMS.txt -Value "$ih  WALLPHP-Setup-Windows-amd64.exe" -Encoding UTF8
+          Get-Content bin/INSTALLER-SHA256SUMS.txt
+
+      - name: Upload Windows Auto-Installer (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-windows-installer-amd64
+          path: |
+            bin/WALLPHP-Setup-Windows-amd64.exe
+            bin/INSTALLER-SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload Windows Desktop GUI executable (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-desktop-windows-amd64
+          path: |
+            bin/wallphp.exe
+            bin/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
+
+  native-php-loader-matrix:
+    name: Native Rust Core + PHP ${{ matrix.php-version }} Zend Loader & Live Server
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ["8.1", "8.2", "8.3", "8.4", "8.5"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up PHP ${{ matrix.php-version }} (NTS, coverage disabled for strict runtime)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+
+      - name: Install OpenSSL and PHP ${{ matrix.php-version }} Zend development headers
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libssl-dev pkg-config build-essential software-properties-common
+          VER="${{ matrix.php-version }}"
+          PHP_CFG=""
+          for cand in "php-config${VER}" "php-config"; do
+            if p="$(command -v "$cand" 2>/dev/null)" && "$p" --version 2>/dev/null | grep -q "^${VER}\."; then
+              PHP_CFG="$p"
+              break
+            fi
+          done
+          if [ -z "$PHP_CFG" ]; then
+            sudo add-apt-repository -y ppa:ondrej/php
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "php${VER}-dev"
+            PHP_CFG="$(command -v "php-config${VER}" || command -v php-config)"
+          fi
+          php -v
+          echo "PHP_CFG=$PHP_CFG" >> "$GITHUB_ENV"
+          "$PHP_CFG" --version
+          "$PHP_CFG" --phpapi
+
+      - name: Verify Rust toolchain, formatting, clippy and unit tests
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --manifest-path native/wallphp-crypto-rs/Cargo.toml -- --check
+          cargo clippy --manifest-path native/wallphp-crypto-rs/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path native/wallphp-crypto-rs/Cargo.toml
+
+      - name: Build wallphp-encoder and whalephp_php${{ matrix.php-version }}.so
+        run: |
+          make -C native/wallphp-zend-ext PHP_CONFIG="$PHP_CFG" all
+          ls -lh bin/native/
+
+      - name: Run live encrypted WPHP03 PHP ${{ matrix.php-version }} HTTP server & 7-vector fail-closed security suite
+        run: |
+          mkdir -p frontend/dist
+          printf '<!doctype html>\n<title>WhalePHP CI placeholder</title>\n' > frontend/dist/index.html
+          go run ./cmd/wallphp-cli native-status
+          go run ./cmd/wallphp-cli demo-live-native
+          go test -v -race -count=1 ./internal/nativeengine/...
+
+      - name: Generate SHA-256 checksums for PHP ${{ matrix.php-version }} native artifacts
+        run: |
+          (cd bin/native && sha256sum "whalephp_php${{ matrix.php-version }}.so" wallphp-encoder > SHA256SUMS.txt)
+          cat bin/native/SHA256SUMS.txt
+
+      - name: Upload PHP ${{ matrix.php-version }} native loader & encoder artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: whalephp-native-loader-ubuntu-php${{ matrix.php-version }}-amd64
+          path: |
+            bin/native/whalephp_php${{ matrix.php-version }}.so
+            bin/native/wallphp-encoder
+            bin/native/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
+
+  rust-native-windows:
+    name: Native Rust Crypto Core & Encoder (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate or install OpenSSL 3 development libraries (Windows x64)
+        shell: pwsh
+        run: |
+          $candidates = @(
+            @{ Lib = "C:\Program Files\OpenSSL\lib\VC\x64\MD";       Bin = "C:\Program Files\OpenSSL\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL-Win64\lib\VC\x64\MD"; Bin = "C:\Program Files\OpenSSL-Win64\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL\lib";                 Bin = "C:\Program Files\OpenSSL\bin" },
+            @{ Lib = "C:\Program Files\OpenSSL-Win64\lib";           Bin = "C:\Program Files\OpenSSL-Win64\bin" },
+            @{ Lib = "C:\vcpkg\installed\x64-windows\lib";           Bin = "C:\vcpkg\installed\x64-windows\bin" }
+          )
+          $found = $null
+          foreach ($c in $candidates) {
+            if (Test-Path (Join-Path $c.Lib "libcrypto.lib")) {
+              $found = $c
+              break
+            }
+          }
+          if (-not $found) {
+            choco install openssl -y --no-progress
+            foreach ($c in $candidates) {
+              if (Test-Path (Join-Path $c.Lib "libcrypto.lib")) {
+                $found = $c
+                break
+              }
+            }
+          }
+          if (-not $found) {
+            throw "Could not locate libcrypto.lib on Windows runner"
+          }
+          Write-Host "Using OpenSSL lib dir: $($found.Lib)"
+          "OPENSSL_LIB_DIR=$($found.Lib)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if (Test-Path $found.Bin) {
+            $found.Bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Verify Rust formatting, clippy, unit tests and build wallphp-encoder.exe
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --manifest-path native/wallphp-crypto-rs/Cargo.toml -- --check
+          cargo clippy --manifest-path native/wallphp-crypto-rs/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path native/wallphp-crypto-rs/Cargo.toml
+          cargo build --manifest-path native/wallphp-crypto-rs/Cargo.toml --release --bin wallphp-encoder
+          New-Item -ItemType Directory -Force -Path bin/native | Out-Null
+          Copy-Item -Force native/wallphp-crypto-rs/target/release/wallphp-encoder.exe bin/native/wallphp-encoder.exe
+          .\bin\native\wallphp-encoder.exe --help
+          $h = (Get-FileHash -Path bin/native/wallphp-encoder.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path bin/native/SHA256SUMS.txt -Value "$h  wallphp-encoder.exe" -Encoding UTF8
+          Get-Content bin/native/SHA256SUMS.txt
+
+      - name: Upload Windows Rust Native Encoder (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallphp-encoder-windows-amd64
+          path: |
+            bin/native/wallphp-encoder.exe
+            bin/native/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
+
 
   hygiene-security:
     name: Repository Hygiene, Manifests & Security Policy Audit
@@ -198,7 +513,7 @@ jobs:
 
       - name: Verify zero committed native binaries, private keys, or vendor loaders
         run: |
-          forbidden="$(git ls-files | grep -E '\.(so|dll|dylib|exe|pem|key|p12|pfx|db|sqlite|sqlite3)$|(^|/)(phpcube|ioncube)[^/]*\.(so|dll|dylib|exe|bin|tar\.gz|tgz|zip|phar)$|(^|/)ioncube_(loader|encoder)[^/]*$' || true)"
+          forbidden="$(git ls-files | grep -E '\.(so|dll|dylib|exe|a|lib|pem|key|p12|pfx|db|sqlite|sqlite3)$|(^|/)(phpcube|ioncube)[^/]*\.(so|dll|dylib|exe|bin|tar\.gz|tgz|zip|phar)$|(^|/)ioncube_(loader|encoder)[^/]*$' || true)"
           if [ -n "$forbidden" ]; then
             echo "Forbidden binary/key/vendor files tracked in git:"
             echo "$forbidden"
@@ -212,9 +527,9 @@ jobs:
       - name: Validate JSON manifests and policy artifacts
         run: |
           shopt -s nullglob
-          files=(wails.json .agents/environment.json skills/*/skill.manifest.json policies/ai-directives/well-known/*.json)
-          if [ "${#files[@]}" -lt 8 ]; then
-            echo "Expected at least 8 JSON manifests/policy files, found ${#files[@]}"
+          files=(package.json frontend/package.json wails.json native/wallphp-zend-ext/composer.json .agents/environment.json skills/*/skill.manifest.json policies/ai-directives/well-known/*.json)
+          if [ "${#files[@]}" -lt 10 ]; then
+            echo "Expected at least 10 JSON manifests/policy files, found ${#files[@]}"
             exit 1
           fi
           for f in "${files[@]}"; do
@@ -222,6 +537,6 @@ jobs:
             echo "JSON OK: $f"
           done
 
-      - name: Validate YAML workflow syntax
+      - name: Validate YAML workflow and governance template syntax
         run: |
-          ruby -ryaml -e 'Dir.glob(".github/workflows/*.yml").each { |p| YAML.load_file(p); puts "YAML OK: #{p}" }'
+          ruby -ryaml -e 'Dir.glob(".github/**/*.yml").sort.each { |p| YAML.load_file(p); puts "YAML OK: #{p}" }'

@@ -12,9 +12,9 @@ Read these files before modifying architecture:
 - `AGENTS.md` and `.agents/rules/architecture.md`
 - `docs/01-architecture/SYSTEM-ARCHITECTURE.md`
 - `docs/01-architecture/SKILL-AND-PLUGIN-SYSTEM.md`
-- `docs/02-INFRASTRUCTURE/INFRASTRUCTURE.md` and `DATABASE.md`
-- `docs/07-implementation/ENGINEERING-PLAN.md`
-- `docs/11-decisions/ADR-0001-platform-boundaries.md` and `ADR-0002-payments-plugins-ai-policy.md`
+- `docs/01-architecture/INFRASTRUCTURE.md` and `DATABASE.md`
+- `docs/06-roadmap/ENGINEERING-PLAN.md`
+- `docs/07-decisions/ADR-0001-platform-boundaries.md` and `ADR-0002-payments-plugins-ai-policy.md`
 
 ## Core Architecture Invariants
 
@@ -42,11 +42,11 @@ Read these files before modifying architecture:
    - **Tier 2 (Phase 3+):** Pure-Go `wazero` WebAssembly sandbox (zero CGO, cross-platform, memory-safe, zero default FS/network access) only when approved by ADR and security review.
 
 5. **UX & Design System Discipline:**
-   - Follow `docs/01-DESIGN/UI-UX.md` and `docs/01-DESIGN/DESIGN-SYSTEM.md` across all 8 views (`Overview`, `Projects`, `Inspection & Dry-Run`, `AI Policy & Anti-Nulling`, `Skills & Plugins`, `Runtime & Engines`, `Billing & Licensing`, `Privacy & Settings`).
+   - Follow `docs/01-architecture/UI-UX.md` and `docs/01-architecture/DESIGN-SYSTEM.md` across all 8 views (`Overview`, `Projects`, `Inspection & Dry-Run`, `AI Policy & Anti-Nulling`, `Skills & Plugins`, `Runtime & Engines`, `Billing & Licensing`, `Privacy & Settings`).
    - Reject forbidden UI clichés (purple-on-dark gradients, neon glows, pulsing badges, gradient headlines, grid/mesh backgrounds, over-nested cards).
 
 ## Pre-Change Checklist
 1. Verify dependency direction: `frontend` -> Wails bindings -> `internal/app` -> domain interfaces -> adapters.
-2. Confirm no new language (C/C++/Rust/C#), database, runtime, or service boundary is introduced without writing an ADR in `docs/11-decisions/`.
+2. Confirm no new language (C/C++/Rust/C#), database, runtime, or service boundary is introduced without writing an ADR in `docs/07-decisions/`.
 3. Verify SQLite migrations are versioned, parameterized, transactional, and tested against temporary databases.
-4. Update affected architecture docs and `docs/08-roadmap/ROADMAP.md` whenever boundaries change.
+4. Update affected architecture docs and `docs/06-roadmap/ROADMAP.md` whenever boundaries change.

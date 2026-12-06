@@ -562,6 +562,30 @@ func TestScanForNullingIndicators(t *testing.T) {
 			content:  []byte("<?php\n$status = opcache_get_status(true);\n"),
 			wantRule: "AN-006",
 		},
+		{
+			name:     "AN-007 leaked PEM private key header",
+			path:     "config/signing.pem",
+			content:  []byte("-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\n"),
+			wantRule: "AN-007",
+		},
+		{
+			name:     "AN-007 leaked WALLPHP_NATIVE_KEY hex secret",
+			path:     ".env.production",
+			content:  []byte("WALLPHP_NATIVE_KEY=" + strings.Repeat("ab", 32) + "\n"),
+			wantRule: "AN-007",
+		},
+		{
+			name:     "AN-007 leaked GitHub PAT token",
+			path:     "deploy/ci.sh",
+			content:  []byte("TOKEN=" + "ghp_" + strings.Repeat("A1b2C3", 6) + "\n"),
+			wantRule: "AN-007",
+		},
+		{
+			name:     "AN-007 leaked Stripe live secret key",
+			path:     "config/billing.php",
+			content:  []byte("<?php return ['key' => '" + "sk_live_" + strings.Repeat("9z8y", 6) + "'];\n"),
+			wantRule: "AN-007",
+		},
 	}
 
 	for _, tc := range tests {
@@ -573,6 +597,9 @@ func TestScanForNullingIndicators(t *testing.T) {
 					found = true
 					if f.Line < 1 {
 						t.Errorf("expected positive line number, got %d", f.Line)
+					}
+					if tc.wantRule == "AN-007" && strings.Contains(f.Summary, strings.Repeat("ab", 32)) {
+						t.Errorf("AN-007 summary must never echo raw secret value: %q", f.Summary)
 					}
 				}
 			}
@@ -590,6 +617,7 @@ func FuzzScanForNullingIndicators(f *testing.F) {
 	f.Add("app/Hook.php", []byte("<?php uopz_set_return('fn', true);"))
 	f.Add("public/app.js.map", []byte(`{"version":3}`))
 	f.Add("public/info.php", []byte("<?php phpinfo();"))
+	f.Add("config/leak.env", []byte("WALLPHP_NATIVE_KEY="+strings.Repeat("cd", 32)))
 	f.Add("public/img.png", []byte{0x89, 'P', 'N', 'G', 0x00})
 	f.Add("", []byte{})
 
