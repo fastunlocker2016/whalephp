@@ -34,6 +34,7 @@ This is the canonical product, architecture, UX, security, privacy, billing, ski
 
 - [Code generation (Laravel 13, Pure Modern PHP, Go, Rust)](02-code-generation/CODE-GENERATION.md)
 - [Protection pipeline (`WPHP02` Binary Bytecode, `WPHP01`, `WALLPHP-ENV-V1`)](03-protection/PROTECTION-PIPELINE.md)
+- [Live Before & After Encryption Demo (`WPHPBC02` / `WPHP02` / Phase 10 `WPHP03`)](03-protection/ENCRYPTION-DEMO-BEFORE-AFTER.md)
 - [Platform compatibility matrix](04-platforms/COMPATIBILITY-MATRIX.md)
 - [Engine compatibility evidence registry](07-REFERENCES/ENGINE-COMPATIBILITY.md)
 - [Testing strategy](06-testing/TEST-STRATEGY.md)
@@ -41,6 +42,7 @@ This is the canonical product, architecture, UX, security, privacy, billing, ski
 ## Security, Privacy & AI Policy
 
 - [Threat model](05-security/THREAT-MODEL.md)
+- [Anti-AI Decoding, Anti-Reverse-Engineering & Catastrophe-Prevention Regulations (`REG-01`–`REG-12`)](05-security/ANTI-AI-AND-ANTI-RE-REGULATIONS.md)
 - [Security engineering requirements](06-SECURITY/SECURITY.md)
 - [AI protection and anti-nulling specification (`AN-001`–`AN-007`)](05-security/AI-PROTECTION-AND-ANTI-NULLING.md)
 - [Formal privacy policy (GDPR & 2026 CCPA/CPRA)](05-security/PRIVACY-POLICY.md)
@@ -73,6 +75,7 @@ This is the canonical product, architecture, UX, security, privacy, billing, ski
 - [ADR-0002: Payments, plugins, tooling, and AI policy](11-decisions/ADR-0002-payments-plugins-ai-policy.md)
 - [ADR-0003: First-party native PHP encryption engine & Rust core](11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)
 - [ADR-0004: Native binary PHP bytecode (`WPHP02`) & multi-language Code Studio](11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)
+- [ADR-0005: Phase 10 Anti-AI bytecode hardening (`WPHP03`), key revocation & Tier-0 split execution](11-decisions/ADR-0005-anti-ai-bytecode-hardening-and-catastrophe-isolation.md)
 
 ## Antigravity Rules, Environment & Workspace Skills
 

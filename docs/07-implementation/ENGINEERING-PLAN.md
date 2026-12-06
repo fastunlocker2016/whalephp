@@ -88,9 +88,9 @@ flowchart LR
   P3 --> P4["Phase 4-5: Laravel 13 Studio, Bootstrapper & NSIS (Done)"]
   P4 --> P6["Phase 6-7: Native WPHP01 Engine & 1-Click Auto-Encrypt (Done)"]
   P6 --> P8["Phase 8: Anti-Leak, Key Rotation, VCS & CI Sec (Done)"]
-  P8 --> P9["Phase 9 (v0.9.0): WPHP02 Binary Bytecode & 4-Lang Code Studio"]
-  P9 --> P10["Phase 10: Windows Native DLL, ARM64 & KMS Owner API"]
-  P10 --> P11["Phase 11: External Audit & Optional wazero Wasm"]
+  P8 --> P9["Phase 9 (v0.9.0): WPHP02 Bytecode & 4-Lang Code Studio (Done)"]
+  P9 --> P10["Phase 10 (v0.10.0): WPHP03 Anti-AI AST, CKL Revocation, Tier-0 RPC & Win/ARM64 DLL"]
+  P10 --> P11["Phase 11: External Audit, PQC ML-DSA Hybrid & Optional wazero Wasm"]
 ```
 
 - **Phase 0–1 (Completed — PRs #3 & #4):** Specifications, ADRs (`ADR-0001`, `ADR-0002`), Go/Wails v2/Svelte 5 desktop core, pure-Go SQLite, safe scanner, CLI, Owner API, static AI opt-out & anti-nulling engine.
@@ -98,12 +98,15 @@ flowchart LR
 - **Phase 4–5 (Completed — PR #6):** Laravel 13 Code Studio + `LSG-001`–`LSG-012`, SHA-256 verified compiler/runtime bootstrapper (`PHP`, `Composer`, `Go`, `Rust`, `Node`, `Git`), Wails desktop tag guards, Windows NSIS Auto-Installer.
 - **Phase 6–7 (Completed — PR #6, `ADR-0003`):** 100% first-party Rust cryptographic core (`native/wallphp-crypto-rs`) + narrow C Zend extension (`wallphp_loader.so`, verified on PHP 8.1–8.5 Linux x86_64 NTS), multi-file/folder/ZIP 1-click Auto-Encrypt & `0600` key vault.
 - **Phase 8 (Completed — PR #6, `v0.8.0`):** Safe PHP comment/docblock stripper (`--strip-comments`), zero-downtime multi-key rotation (`wallphp_native_peek_key_id` + `wallphp.key_file`), OS kernel core-dump disable (`PR_SET_DUMPABLE=0`, `RLIMIT_CORE=0`), `AN-007` secret-leak detector, SemVer `VERSION`, `.githooks/pre-commit`, `security-scan.yml` & `release.yml`.
-- **Phase 9 (Active — PR #6, `v0.9.0`, `ADR-0004`):**
-  1. Complete documentation/plan audit fixing all 11 repository contradictions & wire-format specs.
-  2. True automated **Native Binary PHP Bytecode Engine (`WPHP02` / `WPHPBC02`)** where zero PHP source exists on disk OR in RAM during execution, verified live across **PHP 8.1, 8.2, 8.3, 8.4, and 8.5** + OPcache + 6/6 fail-closed security vectors.
+- **Phase 9 (Completed — PR #6, `v0.9.0`, `ADR-0004`, 15/15 CI PASS):**
+  1. Complete documentation/plan audit fixing all 11 repository contradictions & wire-format specs, plus live before/after encryption demo (`docs/03-protection/ENCRYPTION-DEMO-BEFORE-AFTER.md`) and 12-Article Anti-AI & Anti-RE Regulations (`docs/05-security/ANTI-AI-AND-ANTI-RE-REGULATIONS.md`).
+  2. True automated **Native Binary PHP Bytecode Engine (`WPHP02` / `WPHPBC02`)** where zero PHP source exists on disk OR in RAM during execution, verified live across **PHP 8.1, 8.2, 8.3, 8.4 (6-child `ZEND_AST_PARAM`), and 8.5 (`zend_ast_fcc`)** + OPcache + 6/6 fail-closed security vectors.
   3. Unified **4-Language Code Studio (`Laravel 13`, `Pure Modern PHP 8.3–8.5`, `Go 1.24–1.26`, `Rust 2021`)** with live native compiler/test verification (`php -l`/tests, `gofmt`/`go vet`/`go test -race`, `cargo fmt`/`clippy -D warnings`/`cargo test`) and 1-click `WPHP02` bytecode handoff for PHP & Laravel outputs.
-- **Phase 10 (Next):** Windows PHP SDK VC16/VC17 `php_wallphp.dll` CI matrix, Linux ARM64 (`aarch64`) & Alpine/musl `wallphp_loader.so` builds, production Owner API KMS/HSM deployment, and Authenticode/Ed25519 signed update releases.
-- **Phase 11 (Planned):** Independent third-party cryptographic & C Zend security audit, continuous `cargo-fuzz`, and optional Tier-2 pure-Go `wazero` Wasm plugins (subject to security ADR).
+- **Phase 10 (Next — `v0.10.0`, `ADR-0005`):**
+  1. **`WPHP03` / `WPHPBC03` Anti-AI Bytecode Hardening:** Deterministic scope-safe AST local/private symbol alpha-renaming (`$_w0`, `_C0`), opaque `SHA-256(rel_path)` AAD header binding (`FLAG_OPAQUE_PATH_HASH`), and authenticated non-PII forensic `tenant_fingerprint` watermarking (`FLAG_TENANT_WATERMARK`).
+  2. **Compromised Key List (`wallphp.revoked_keys`) & Tier-0 Split-Execution SDK:** Sub-15-minute symmetric `key_id` revocation in `wallphp_loader`, `Tier0ComputeClient` mTLS+Ed25519 remote execution contract for irreplaceable crown-jewel algorithms, and `wallphp-cli audit-regulations` (`REG-01`–`REG-12`).
+  3. **Multi-Platform Loaders & Signed Releases:** Windows PHP SDK VC16/VC17 `php_wallphp.dll` CI matrix, Linux ARM64 (`aarch64`) & Alpine/musl `wallphp_loader.so`, production Owner API KMS/HSM deployment, and Authenticode/Ed25519 signed update manifests.
+- **Phase 11 (Planned):** Independent third-party cryptographic & C Zend security audit, NIST FIPS 204 ML-DSA + Ed25519 hybrid PQC signatures, continuous `cargo-fuzz`, and optional Tier-2 pure-Go `wazero` Wasm plugins (subject to security ADR).
 
 ---
 

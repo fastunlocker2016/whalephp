@@ -259,11 +259,13 @@ Go executables are not PHP Zend extensions. WALLPHP's own `wallphp_loader` uses 
 ### Pipelines, Compatibility & Testing
 - [Code generation](docs/02-code-generation/CODE-GENERATION.md)
 - [Protection pipeline](docs/03-protection/PROTECTION-PIPELINE.md)
+- [Live Before & After Encryption Demo (`WPHPBC02` / `WPHP02` / Phase 10 `WPHP03`)](docs/03-protection/ENCRYPTION-DEMO-BEFORE-AFTER.md)
 - [Compatibility matrix](docs/04-platforms/COMPATIBILITY-MATRIX.md)
 - [Test strategy](docs/06-testing/TEST-STRATEGY.md)
 
 ### Security, Privacy & AI Policy
 - [Threat model](docs/05-security/THREAT-MODEL.md)
+- [Anti-AI Decoding, Anti-Reverse-Engineering & Catastrophe-Prevention Regulations (`REG-01`–`REG-12`)](docs/05-security/ANTI-AI-AND-ANTI-RE-REGULATIONS.md)
 - [AI protection and anti-nulling specification](docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md)
 - [Privacy summary](PRIVACY.md)
 - [Formal privacy policy (GDPR & 2026 CCPA/CPRA)](docs/05-security/PRIVACY-POLICY.md)
@@ -280,6 +282,7 @@ Go executables are not PHP Zend extensions. WALLPHP's own `wallphp_loader` uses 
 - [ADR-0002: Payments, plugins, tooling, and AI policy](docs/11-decisions/ADR-0002-payments-plugins-ai-policy.md)
 - [ADR-0003: First-party native PHP encryption engine & Rust core](docs/11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)
 - [ADR-0004: Automated native binary PHP bytecode (`WPHP02`/`WPHPBC02`) & 4-language Code Studio](docs/11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)
+- [ADR-0005: Phase 10 Anti-AI bytecode hardening (`WPHP03`), key revocation & Tier-0 split execution](docs/11-decisions/ADR-0005-anti-ai-bytecode-hardening-and-catastrophe-isolation.md)
 - [Antigravity instructions](AGENTS.md) and [cloud environment setup](.agents/environment.json)
 - [Windows auto-installer script](scripts/install-wallphp-windows.ps1), [NSIS installer spec](packaging/windows/wallphp-installer.nsi), [Windows setup & build script](scripts/windows-setup-and-run.ps1), and [Unix setup & build script](scripts/unix-setup-and-run.sh)
 

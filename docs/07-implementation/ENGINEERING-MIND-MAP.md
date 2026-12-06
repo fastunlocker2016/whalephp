@@ -133,9 +133,49 @@ flowchart LR
 
 ---
 
-## 4. Domain Summary Reference
+## 4. Anti-AI Reverse-Engineering, Key-Hierarchy & Catastrophe-Isolation Mind Map (`REG-01`–`REG-12`)
+
+```mermaid
+flowchart LR
+  SEC["WALLPHP Anti-AI & Catastrophe-Proof Security Architecture"]
+
+  SEC --> C1["Tier-0 Crown-Jewel Isolation (REG-04)"]
+  SEC --> C2["NIST SP 800-57 Key Hierarchy (REG-01 · REG-05 · REG-11)"]
+  SEC --> C3["Binary Bytecode & Anti-AI Semantic Stripping (REG-02 · REG-03)"]
+  SEC --> C4["Runtime Kernel & Anti-Introspection (REG-06)"]
+  SEC --> C5["Machine-Readable AI Opt-Out & Legal Deterrence (REG-08 · REG-10)"]
+  SEC --> C6["Supply Chain, Watermarking & Honesty (REG-07 · REG-09 · REG-12)"]
+
+  C1 --> C1A["Never ship irreplaceable IP to untrusted customer hosts"]
+  C1 --> C1B["Server-side mTLS + Ed25519 Owner/Cloud Compute RPC"]
+
+  C2 --> C2A["L0 Offline Air-Gapped Root Anchor -> L1 Release HSM Signer"]
+  C2 --> C2B["L2 Per-Tenant Master KDK (0600 Vault · 0 Global Keys)"]
+  C2 --> C2C["L3 HKDF-SHA256 Per-File DEK -> L4 96-bit CSPRNG Nonce"]
+  C2 --> C2D["<15 min Emergency Revocation (wallphp.revoked_keys CKL)"]
+
+  C3 --> C3A["v0.9.0 WPHP02/WPHPBC02: 0 PHP Source, 0 Comments, 0 Docblocks"]
+  C3 --> C3B["Phase 10 WPHP03/WPHPBC03: AST Local/Private Alpha-Renaming ($_w0)"]
+  C3 --> C3C["Phase 10 Opaque SHA-256 relPath AAD (0 Disk Filename Leakage)"]
+
+  C4 --> C4A["PR_SET_DUMPABLE=0 · RLIMIT_CORE=0 · OPENSSL_cleanse RAM Wipe"]
+  C4 --> C4B["Blocks xdebug · vld · uopz · runkit7 · pcov · spx · xhprof · phpdbg · TracerPid"]
+  C4 --> C4C["wallphp.hide_error_paths=1 -> [protected-script]"]
+
+  C5 --> C5A["IETF AIPREF draft-08/-05: Content-Usage: train-ai=n, ai-use=n"]
+  C5 --> C5B["RFC 9309 robots.txt + ai.txt + ai.json + tdmrep.json + 6 IDE Ignores"]
+  C5 --> C5C["EU DSM Art. 4(3) + EU AI Act Art. 53(1)(c) + EULA Anti-AI Clauses"]
+
+  C6 --> C6A["Ed25519 manifest.sig + AN-001..AN-007 + pre-commit + security-scan.yml"]
+  C6 --> C6B["Phase 10 Forensic Non-PII Tenant Watermark in Signed AAD"]
+  C6 --> C6C["Strict Honesty: Zero 100% Unbreakable or Root-Proof Claims"]
+```
+
+---
+
+## 5. Domain Summary Reference
 
 - **1. Code Studio (`internal/codegen`, `ADR-0004`):** Unified 4-language generator (`Laravel 13`, `Pure Modern PHP 8.3–8.5`, `Go 1.24–1.26`, `Rust 2021` zero-crate air-gapped default), Laravel Security Guard (`LSG-001`–`LSG-012` + `AN-001`–`AN-007`), real native compiler/test verification (`php -l`/tests, `gofmt`/`go vet`/`go test -race`, `cargo fmt`/`clippy -D warnings`/`cargo test`), and 1-click **`WPHP02` bytecode handoff** for PHP & Laravel projects.
-- **2. First-Party Native Bytecode Protection (`native/wallphp-crypto-rs`, `native/wallphp-zend-ext`, `ADR-0003`, `ADR-0004`):** Automated precompiled binary **`WPHPBC02`** Zend AST-bytecode sealed in authenticated **`WPHP02`** frames (`FLAG_BYTECODE_PAYLOAD = 1 << 4`), plus `WPHP01` comment-stripped mode and `WALLPHP-ENV-V1` shared-host fallback. Zero PHPcube or ionCube licenses required.
-- **3. Runtime Hardening & Anti-Leak (`v0.8.0`–`v0.9.0`):** `PR_SET_DUMPABLE=0` + `RLIMIT_CORE=0`, zero-downtime `wallphp.key_file` rotation (`wallphp_native_peek_key_id`), `wallphp.hide_error_paths=1`, 10 blocked introspection extensions + `phpdbg` + `TracerPid`, `OPENSSL_cleanse` RAM wiping, `AN-001`–`AN-007`, `.githooks/pre-commit`, and `security-scan.yml`.
+- **2. First-Party Native Bytecode Protection (`native/wallphp-crypto-rs`, `native/wallphp-zend-ext`, `ADR-0003`, `ADR-0004`, `ADR-0005`):** Automated precompiled binary **`WPHPBC02`** Zend AST-bytecode sealed in authenticated **`WPHP02`** frames (`FLAG_BYTECODE_PAYLOAD = 1 << 4`), plus `WPHP01` comment-stripped mode, `WALLPHP-ENV-V1` shared-host fallback, and Phase 10 **`WPHP03`/`WPHPBC03`** anti-AI semantic stripping + opaque SHA-256 `relPath` binding + `wallphp.revoked_keys` CKL. Zero PHPcube or ionCube licenses required.
+- **3. Anti-AI Regulations & Catastrophe Isolation (`docs/05-security/ANTI-AI-AND-ANTI-RE-REGULATIONS.md`):** 12 binding rules (`REG-01`–`REG-12`), 4-tier Crown-Jewel isolation (`Tier 0` server-side split execution), NIST SP 800-57 blast-radius key hierarchy, live before/after proof (`docs/03-protection/ENCRYPTION-DEMO-BEFORE-AFTER.md`), and EU AI Act Art. 53(1)(c) / IETF AIPREF alignment.
 - **4. Verification & Fuzzing:** 7 Go fuzz targets (`FuzzValidateRelativePath`, `FuzzSafeArchiveExtract`, `FuzzVerifyWebhookSignatures`, `FuzzScanForNullingIndicators`, `FuzzAuditLaravelSecurity`, envelope/protection fuzzers), Rust `clippy -D warnings`, multi-version Linux PHP `8.1`–`8.5` live server CI matrix, native Windows x64 Desktop + NSIS Installer + Rust encoder CI, and Svelte 5 Vitest + headless browser WCAG 2.1 AA QA.
