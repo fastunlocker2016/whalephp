@@ -45,6 +45,12 @@ enum {
     WALLPHP_ZV_STRING = 6
 };
 
+#if PHP_VERSION_ID >= 80400
+#define WALLPHP_BC_MAX_ARITY 6u
+#else
+#define WALLPHP_BC_MAX_ARITY 5u
+#endif
+
 static int wallphp_ast_is_decl_node(const zend_ast *ast) {
     return zend_ast_is_special((zend_ast *)ast) && ast->kind >= ZEND_AST_FUNC_DECL;
 }
@@ -264,11 +270,11 @@ static int serialize_node(wallphp_bc_writer *w, const zend_ast *ast, uint32_t de
         return 0;
     }
 
-    /* Normal zend_ast with 0..5 children */
+    /* Normal zend_ast with 0..WALLPHP_BC_MAX_ARITY children (5 on PHP 8.1-8.3, 6 on PHP 8.4+) */
     {
         uint32_t num_children = zend_ast_get_num_children((zend_ast *)ast);
         uint32_t i;
-        if (num_children > 5u) {
+        if (num_children > WALLPHP_BC_MAX_ARITY) {
             char msg[96];
             snprintf(msg, sizeof(msg), "unsupported AST child arity %u for WPHPBC02", (unsigned)num_children);
             wallphp_bc_set_err(w->err_buf, w->err_buf_len, msg);
@@ -570,9 +576,11 @@ static int deserialize_node(wallphp_bc_reader *r, zend_ast **out_ast, uint32_t d
             uint16_t attr = 0;
             uint32_t lineno = 0;
             uint8_t num_children = 0;
-            zend_ast *c[5] = {NULL, NULL, NULL, NULL, NULL};
+            zend_ast *c[WALLPHP_BC_MAX_ARITY];
             uint32_t i;
             zend_ast *node = NULL;
+
+            memset(c, 0, sizeof(c));
 
             if (!reader_get_u16(r, &kind) ||
                 !reader_get_u16(r, &attr) ||
@@ -582,7 +590,7 @@ static int deserialize_node(wallphp_bc_reader *r, zend_ast **out_ast, uint32_t d
             }
             if (((kind >> ZEND_AST_SPECIAL_SHIFT) & 1u) ||
                 ((kind >> ZEND_AST_IS_LIST_SHIFT) & 1u) ||
-                num_children > 5u ||
+                (uint32_t)num_children > WALLPHP_BC_MAX_ARITY ||
                 ((uint32_t)kind >> ZEND_AST_NUM_CHILDREN_SHIFT) != (uint32_t)num_children) {
                 wallphp_bc_set_err(r->err_buf, r->err_buf_len, "invalid WPHPBC02 node kind or arity");
                 return 0;
@@ -626,6 +634,11 @@ static int deserialize_node(wallphp_bc_reader *r, zend_ast **out_ast, uint32_t d
                 case 5:
                     node = zend_ast_create_ex((zend_ast_kind)kind, (zend_ast_attr)attr, c[0], c[1], c[2], c[3], c[4]);
                     break;
+#if PHP_VERSION_ID >= 80400
+                case 6:
+                    node = zend_ast_create_ex((zend_ast_kind)kind, (unsigned)attr, c[0], c[1], c[2], c[3], c[4], c[5]);
+                    break;
+#endif
                 default:
                     return 0;
             }
