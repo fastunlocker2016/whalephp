@@ -47,20 +47,24 @@ func IsValidInputMode(m InputMode) bool {
 type EngineID string
 
 const (
+	EngineWhalePHPNative EngineID = "whalephp-native"
 	EngineWALLPHPNative  EngineID = "wallphp-native"
 	EngineSealedEnvelope EngineID = "sealed-envelope"
-	EnginePHPcube        EngineID = "phpcube"
-	EngineIonCube        EngineID = "ioncube"
 )
 
-// NativeEngineHonestyNotice documents the honest security and ABI boundaries of WALLPHP's
-// first-party Rust + C Zend extension loader (wallphp_loader.so / php_wallphp.dll).
-const NativeEngineHonestyNotice = "WALLPHP Native Engine (WPHP01) is 100% first-party proprietary technology (Rust cryptographic core + native PHP Zend extension wallphp_loader) with AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 path binding, license expiry, domain lock, anti-debugger guards, and in-RAM Zend compilation (zero userland eval(), zero third-party licenses). Each target PHP minor version requires its ABI-matched wallphp_loader binary; native loading raises reverse-engineering cost significantly but cannot mathematically stop a privileged root host administrator inspecting process RAM."
+// NativeEngineHonestyNotice documents the honest security and ABI boundaries of WhalePHP's
+// first-party Rust + C Zend extension loader (whalephp.so / php_whalephp.dll).
+const NativeEngineHonestyNotice = "WhalePHP Native Engine (WPHP03) is 100% first-party proprietary technology (Rust OpenSSL 3 cryptographic core + native PHP Zend extension whalephp) delivering ASCII-armored /* WHALEPHP:B64:... WHALEPHP:END */ WPHPBC03 semantic-stripped binary AST-bytecode with HKDF-SHA256 per-file keys, AES-256-GCM, Ed25519 verify-before-decrypt, opaque SHA-256 path binding, domain/expiry locks, whalephp.revoked_keys CKL revocation, anti-debugger guards, and in-RAM Zend compilation (zero source on disk, zero docblocks, zero local variable names, zero userland eval()). Each target PHP minor version requires its exact ABI-matched whalephp loader binary; native loading substantially raises reverse-engineering and AI-reconstruction cost, but cannot mathematically stop a privileged root host administrator inspecting live process RAM."
 
-// IsValidEngine reports whether e is a recognized protection engine identifier.
+// IsNativeEngine reports whether e selects WhalePHP's first-party native Zend bytecode engine.
+func IsNativeEngine(e EngineID) bool {
+	return e == EngineWhalePHPNative || e == EngineWALLPHPNative
+}
+
+// IsValidEngine reports whether e is a recognized first-party WhalePHP protection engine.
 func IsValidEngine(e EngineID) bool {
 	switch e {
-	case EngineWALLPHPNative, EngineSealedEnvelope, EnginePHPcube, EngineIonCube:
+	case EngineWhalePHPNative, EngineWALLPHPNative, EngineSealedEnvelope:
 		return true
 	default:
 		return false
@@ -68,7 +72,7 @@ func IsValidEngine(e EngineID) bool {
 }
 
 // Disposition classifies how each file is handled in the protection pipeline
-// matching docs/03-protection/PROTECTION-PIPELINE.md.
+// matching docs/02-encryption/PROTECTION-PIPELINE.md.
 type Disposition string
 
 const (
@@ -468,13 +472,11 @@ func BuildDryRunPlan(ctx context.Context, srcRoot string, req DryRunRequest) (Dr
 		PolicyName:  policy.Name,
 		Counts:      emptyDispositionCounts(),
 	}
-	switch engine {
-	case EngineWALLPHPNative:
+	switch {
+	case IsNativeEngine(engine):
 		plan.HonestSecurityNotice = NativeEngineHonestyNotice
-	case EngineSealedEnvelope:
-		plan.HonestSecurityNotice = SealedEnvelopeHonestyNotice
 	default:
-		plan.HonestSecurityNotice = "Optional third-party vendor adapter requires an official customer-licensed encoder binary and exact ABI-matching runtime loader; WALLPHP never promises 100% security or 100% compatibility."
+		plan.HonestSecurityNotice = SealedEnvelopeHonestyNotice
 	}
 
 	var (

@@ -14,7 +14,7 @@ body:
     id: proposal
     attributes:
       label: Proposed Design
-      description: Describe affected packages/boundaries. Note if an ADR under `docs/11-decisions/` is required.
+      description: Describe affected packages/boundaries. Note if an ADR under `docs/07-decisions/` is required.
     validations:
       required: true
   - type: textarea

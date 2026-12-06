@@ -43,10 +43,10 @@
   ];
 
   const LANGUAGES: ReadonlyArray<{ id: CodeStudioLanguage; title: string; subtitle: string; badge: string }> = [
-    { id: 'php', title: 'Pure Modern PHP', subtitle: 'PHP 8.3–8.5 · strict_types · PSR-4', badge: 'WPHP02 Bytecode' },
+    { id: 'php', title: 'Pure Modern PHP', subtitle: 'PHP 8.3–8.5 · strict_types · PSR-4', badge: 'WPHP03 Bytecode' },
     { id: 'go', title: 'Go Service', subtitle: 'Go 1.24–1.26 · net/http · slog · -race', badge: 'Native Binary' },
     { id: 'rust', title: 'Rust Service', subtitle: 'Rust 2021 · forbid(unsafe_code) · 0 crates', badge: 'Clippy -D warnings' },
-    { id: 'laravel', title: 'Laravel 13', subtitle: 'Laravel ^13.0 · 14-Layer · LSG-001..012', badge: 'WPHP02 Bytecode' }
+    { id: 'laravel', title: 'Laravel 13', subtitle: 'Laravel ^13.0 · 14-Layer · LSG-001..012', badge: 'WPHP03 Bytecode' }
   ];
 
   let activeTab = $state<CodeStudioTab>('generator');
@@ -406,7 +406,7 @@
     <div class="view-header-text">
       <h1 class="view-title">Code Studio</h1>
       <p class="view-subtitle">
-        Multi-language source studio (Laravel 13 · Pure Modern PHP 8.3–8.5 · Go · Rust), Security Guard (LSG-001–LSG-012), native compiler gates, and 1-click WPHP02 bytecode protection.
+        Multi-language source studio (Laravel 13 · Pure Modern PHP 8.3–8.5 · Go · Rust), Security Guard (LSG-001–LSG-012), native compiler gates, and 1-click WPHP03 armored bytecode protection.
       </p>
     </div>
     <div class="view-actions">
@@ -1571,7 +1571,7 @@
             {#if mlLanguage === 'php' || mlLanguage === 'laravel'}
               <label class="checkbox-row">
                 <input type="checkbox" bind:checked={mlAutoProtect} />
-                <span>Auto-Protect Output with WALLPHP Native Bytecode (WPHP02) &amp; Verified ZIP</span>
+                <span>Auto-Protect Output with WhalePHP Native Bytecode (WPHP03) &amp; Verified ZIP</span>
               </label>
             {/if}
             <label class="checkbox-row">

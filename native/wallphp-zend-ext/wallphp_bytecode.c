@@ -1,16 +1,16 @@
 /*
- * WALLPHP First-Party Binary Zend AST-Bytecode Codec (WPHPBC02)
+ * WhalePHP First-Party Binary Zend AST-Bytecode Codec (WPHPBC03 / WPHPBC02)
  *
  * Serializes PHP's parsed Zend AST (CG(ast)) into a strict, little-endian binary
  * representation bound to ZEND_MODULE_API_NO with zero PHP source text, zero comments,
- * and zero docblocks (all zend_ast_decl.doc_comment pointers are dropped to NULL).
+ * zero docblocks (all zend_ast_decl.doc_comment pointers are dropped to NULL), and
+ * (in WPHPBC03 semantic-stripped mode) deterministic, scope-safe alpha-renaming of
+ * local variable identifiers ($unitPriceCents -> $_w0) with zero AST mutation.
  *
- * At runtime, wallphp_loader deserializes WPHPBC02 directly into CG(ast_arena) inside
- * zend_ast_process, letting PHP's native zend_compile_top_stmt() + pass_two() generate
- * a 100% native zend_op_array* compatible with PHP 8.1-8.5, OPcache, declare(strict_types=1),
- * attributes, enums, traits, closures, and Laravel 13.
- *
- * See docs/11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md.
+ * At runtime, whalephp deserializes WPHPBC03/WPHPBC02 directly into CG(ast_arena)
+ * inside zend_ast_process, letting PHP's native zend_compile_top_stmt() + pass_two()
+ * generate a 100% native zend_op_array* compatible with PHP 8.1-8.5, OPcache,
+ * declare(strict_types=1), attributes, enums, traits, closures, and Laravel 13.
  */
 
 #ifdef HAVE_CONFIG_H
@@ -21,6 +21,7 @@
 #include "Zend/zend_ast.h"
 #include "Zend/zend_compile.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -51,6 +52,8 @@ enum {
 #define WALLPHP_BC_MAX_ARITY 5u
 #endif
 
+#define WALLPHP_SCOPE_MAX_VARS 128u
+
 static int wallphp_ast_is_decl_node(const zend_ast *ast) {
     return zend_ast_is_special((zend_ast *)ast) && ast->kind >= ZEND_AST_FUNC_DECL;
 }
@@ -62,6 +65,298 @@ static void wallphp_bc_set_err(char *err_buf, size_t err_buf_len, const char *ms
     snprintf(err_buf, err_buf_len, "%s", msg ? msg : "bytecode codec error");
 }
 
+/* ---------- Deterministic Scope-Safe Local Variable Alpha-Renamer (WPHPBC03) ---------- */
+
+typedef struct {
+    const char *orig_val;
+    size_t orig_len;
+    char renamed[20];
+    size_t renamed_len;
+    int pinned;
+} wallphp_var_slot;
+
+typedef struct {
+    wallphp_var_slot vars[WALLPHP_SCOPE_MAX_VARS];
+    size_t count;
+    int unsafe;
+} wallphp_var_scope;
+
+static int wallphp_is_reserved_php_var(const char *s, size_t len) {
+    static const char *reserved[] = {
+        "this",
+        "GLOBALS",
+        "_SERVER",
+        "_GET",
+        "_POST",
+        "_FILES",
+        "_COOKIE",
+        "_SESSION",
+        "_REQUEST",
+        "_ENV",
+        "http_response_header",
+        "argc",
+        "argv",
+        NULL
+    };
+    int i;
+    for (i = 0; reserved[i] != NULL; i++) {
+        size_t rlen = strlen(reserved[i]);
+        if (len == rlen && memcmp(s, reserved[i], len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int wallphp_is_dynamic_scope_func(const char *name, size_t len) {
+    static const char *banned[] = {
+        "compact",
+        "extract",
+        "get_defined_vars",
+        "parse_str",
+        NULL
+    };
+    const char *base = name;
+    size_t blen = len;
+    int i;
+
+    /* Strip leading namespace separator if called as \compact(...) */
+    if (blen > 0 && base[0] == '\\') {
+        base++;
+        blen--;
+    }
+
+    for (i = 0; banned[i] != NULL; i++) {
+        size_t klen = strlen(banned[i]);
+        size_t j;
+        if (blen != klen) continue;
+        for (j = 0; j < klen; j++) {
+            if (tolower((unsigned char)base[j]) != banned[i][j]) {
+                break;
+            }
+        }
+        if (j == klen) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int scope_find_var(const wallphp_var_scope *sc, const char *s, size_t len) {
+    size_t i;
+    for (i = 0; i < sc->count; i++) {
+        if (sc->vars[i].orig_len == len && memcmp(sc->vars[i].orig_val, s, len) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void scope_record_var(wallphp_var_scope *sc, const zend_string *zs, int pinned) {
+    int idx;
+    if (!zs || ZSTR_LEN(zs) == 0) return;
+    idx = scope_find_var(sc, ZSTR_VAL(zs), ZSTR_LEN(zs));
+    if (idx >= 0) {
+        if (pinned) {
+            sc->vars[idx].pinned = 1;
+        }
+        return;
+    }
+    if (sc->count >= WALLPHP_SCOPE_MAX_VARS) {
+        sc->unsafe = 1;
+        return;
+    }
+    sc->vars[sc->count].orig_val = ZSTR_VAL(zs);
+    sc->vars[sc->count].orig_len = ZSTR_LEN(zs);
+    sc->vars[sc->count].renamed[0] = '\0';
+    sc->vars[sc->count].renamed_len = 0;
+    sc->vars[sc->count].pinned = pinned || wallphp_is_reserved_php_var(ZSTR_VAL(zs), ZSTR_LEN(zs));
+    sc->count++;
+}
+
+static const zend_string *ast_zval_string(const zend_ast *ast) {
+    const zend_ast_zval *zv;
+    if (!ast || ast->kind != ZEND_AST_ZVAL) {
+        return NULL;
+    }
+    zv = (const zend_ast_zval *)ast;
+    if (Z_TYPE(zv->val) != IS_STRING) {
+        return NULL;
+    }
+    return Z_STR(zv->val);
+}
+
+static void scope_pin_closure_uses(wallphp_var_scope *sc, const zend_ast *uses_ast) {
+    const zend_ast_list *list;
+    uint32_t i;
+    if (!uses_ast || !zend_ast_is_list((zend_ast *)uses_ast)) return;
+    list = (const zend_ast_list *)uses_ast;
+    for (i = 0; i < list->children; i++) {
+        const zend_ast *u = list->child[i];
+        if (!u) continue;
+        if (u->kind == ZEND_AST_VAR) {
+            const zend_string *name = ast_zval_string(u->child[0]);
+            if (name) scope_record_var(sc, name, 1);
+        } else if (u->kind == ZEND_AST_ZVAL) {
+            const zend_string *name = ast_zval_string(u);
+            if (name) scope_record_var(sc, name, 1);
+        }
+    }
+}
+
+static void scope_pin_params(wallphp_var_scope *sc, const zend_ast *params_ast) {
+    const zend_ast_list *list;
+    uint32_t i;
+    if (!params_ast || !zend_ast_is_list((zend_ast *)params_ast)) return;
+    list = (const zend_ast_list *)params_ast;
+    for (i = 0; i < list->children; i++) {
+        const zend_ast *p = list->child[i];
+        if (p && p->kind == ZEND_AST_PARAM) {
+            const zend_string *name = ast_zval_string(p->child[1]);
+            if (name) scope_record_var(sc, name, 1);
+        }
+    }
+}
+
+static void scope_scan_body(wallphp_var_scope *sc, const zend_ast *ast, uint32_t depth) {
+    if (!ast || sc->unsafe || depth > WALLPHP_BC_MAX_DEPTH) {
+        if (depth > WALLPHP_BC_MAX_DEPTH) sc->unsafe = 1;
+        return;
+    }
+
+    if (ast->kind == ZEND_AST_ZVAL || ast->kind == ZEND_AST_CONSTANT) {
+        return;
+    }
+
+    if (wallphp_ast_is_decl_node(ast)) {
+        const zend_ast_decl *decl = (const zend_ast_decl *)ast;
+        if (decl->kind == ZEND_AST_ARROW_FUNC) {
+            /* Arrow functions implicitly capture outer variables by value: bail out for outer scope */
+            sc->unsafe = 1;
+            return;
+        }
+        if (decl->kind == ZEND_AST_CLOSURE) {
+            /* Pin any outer variables captured via `use (...)`, do not descend into closure's own body */
+            scope_pin_closure_uses(sc, decl->child[1]);
+            return;
+        }
+        /* Nested functions, methods, classes establish independent symbol tables */
+        return;
+    }
+
+    if (ast->kind == ZEND_AST_GLOBAL || ast->kind == ZEND_AST_INCLUDE_OR_EVAL) {
+        sc->unsafe = 1;
+        return;
+    }
+
+    if (ast->kind == ZEND_AST_STATIC) {
+        /* Pin static local variables so ReflectionFunction::getStaticVariables() stays accurate */
+        const zend_ast *var_node = ast->child[0];
+        if (var_node && var_node->kind == ZEND_AST_VAR) {
+            const zend_string *name = ast_zval_string(var_node->child[0]);
+            if (name) {
+                scope_record_var(sc, name, 1);
+            } else {
+                sc->unsafe = 1;
+                return;
+            }
+        }
+        scope_scan_body(sc, ast->child[1], depth + 1);
+        return;
+    }
+
+    if (ast->kind == ZEND_AST_VAR) {
+        const zend_string *name = ast_zval_string(ast->child[0]);
+        if (!name) {
+            /* Dynamic variable ($$x / ${expr}): bail out safely for this scope */
+            sc->unsafe = 1;
+            return;
+        }
+        scope_record_var(sc, name, 0);
+        return;
+    }
+
+    if (ast->kind == ZEND_AST_CALL) {
+        const zend_ast *callee = ast->child[0];
+        if (callee && callee->kind == ZEND_AST_ZVAL) {
+            const zend_string *fname = ast_zval_string(callee);
+            if (fname && wallphp_is_dynamic_scope_func(ZSTR_VAL(fname), ZSTR_LEN(fname))) {
+                sc->unsafe = 1;
+                return;
+            }
+        }
+    }
+
+    if (zend_ast_is_list((zend_ast *)ast)) {
+        const zend_ast_list *list = (const zend_ast_list *)ast;
+        uint32_t i;
+        for (i = 0; i < list->children && !sc->unsafe; i++) {
+            scope_scan_body(sc, list->child[i], depth + 1);
+        }
+        return;
+    }
+
+    if (!zend_ast_is_special((zend_ast *)ast)) {
+        uint32_t n = zend_ast_get_num_children((zend_ast *)ast);
+        uint32_t i;
+        for (i = 0; i < n && !sc->unsafe; i++) {
+            scope_scan_body(sc, ast->child[i], depth + 1);
+        }
+    }
+}
+
+static int scope_build_for_decl(wallphp_var_scope *sc, const zend_ast_decl *decl) {
+    size_t i;
+    unsigned next_id = 0;
+    int any_renamed = 0;
+
+    memset(sc, 0, sizeof(*sc));
+    if (decl->kind != ZEND_AST_FUNC_DECL &&
+        decl->kind != ZEND_AST_METHOD &&
+        decl->kind != ZEND_AST_CLOSURE) {
+        return 0;
+    }
+    if (!decl->child[2]) {
+        return 0;
+    }
+
+    scope_pin_params(sc, decl->child[0]);
+    if (decl->kind == ZEND_AST_CLOSURE) {
+        scope_pin_closure_uses(sc, decl->child[1]);
+    }
+    scope_scan_body(sc, decl->child[2], 0u);
+    if (sc->unsafe) {
+        return 0;
+    }
+
+    for (i = 0; i < sc->count; i++) {
+        if (sc->vars[i].pinned) {
+            continue;
+        }
+        for (;;) {
+            char cand[20];
+            size_t clen = (size_t)snprintf(cand, sizeof(cand), "_w%u", next_id++);
+            if (scope_find_var(sc, cand, clen) < 0) {
+                memcpy(sc->vars[i].renamed, cand, clen + 1);
+                sc->vars[i].renamed_len = clen;
+                any_renamed = 1;
+                break;
+            }
+        }
+    }
+    return any_renamed;
+}
+
+static const wallphp_var_slot *scope_lookup_rename(const wallphp_var_scope *sc, const zend_string *zs) {
+    int idx;
+    if (!sc || !zs) return NULL;
+    idx = scope_find_var(sc, ZSTR_VAL(zs), ZSTR_LEN(zs));
+    if (idx < 0 || sc->vars[idx].pinned || sc->vars[idx].renamed_len == 0) {
+        return NULL;
+    }
+    return &sc->vars[idx];
+}
+
 /* ---------- Writer ---------- */
 
 typedef struct {
@@ -69,6 +364,8 @@ typedef struct {
     size_t len;
     size_t cap;
     uint32_t nodes;
+    int strip_semantics;
+    const wallphp_var_scope *active_scope;
     char *err_buf;
     size_t err_buf_len;
 } wallphp_bc_writer;
@@ -79,7 +376,7 @@ static int writer_reserve(wallphp_bc_writer *w, size_t add) {
     uint8_t *next;
 
     if (add > WALLPHP_BC_MAX_BYTES || w->len > WALLPHP_BC_MAX_BYTES - add) {
-        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC02 bytecode exceeds maximum size cap");
+        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC bytecode exceeds maximum size cap");
         return 0;
     }
     need = w->len + add;
@@ -95,12 +392,12 @@ static int writer_reserve(wallphp_bc_writer *w, size_t add) {
         new_cap *= 2u;
     }
     if (new_cap < need) {
-        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC02 allocation cap reached");
+        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC allocation cap reached");
         return 0;
     }
     next = (uint8_t *)erealloc(w->data, new_cap);
     if (!next) {
-        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "out of memory serializing WPHPBC02");
+        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "out of memory serializing WPHPBC");
         return 0;
     }
     w->data = next;
@@ -145,26 +442,50 @@ static int writer_put_u64(wallphp_bc_writer *w, uint64_t v) {
     return writer_put_bytes(w, b, 8);
 }
 
-static int writer_put_zstr(wallphp_bc_writer *w, const zend_string *s) {
-    size_t slen = ZSTR_LEN(s);
+static int writer_put_raw_str(wallphp_bc_writer *w, const char *s, size_t slen) {
     if (slen > WALLPHP_BC_MAX_STRING) {
-        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC02 string literal exceeds maximum cap");
+        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC string literal exceeds maximum cap");
         return 0;
     }
     if (!writer_put_u32(w, (uint32_t)slen)) return 0;
-    return writer_put_bytes(w, ZSTR_VAL(s), slen);
+    return writer_put_bytes(w, s, slen);
+}
+
+static int writer_put_zstr(wallphp_bc_writer *w, const zend_string *s) {
+    return writer_put_raw_str(w, ZSTR_VAL(s), ZSTR_LEN(s));
+}
+
+static int serialize_node(wallphp_bc_writer *w, const zend_ast *ast, uint32_t depth);
+
+static int serialize_renamed_var_zval(
+    wallphp_bc_writer *w,
+    const zend_ast *name_ast,
+    const wallphp_var_slot *slot
+) {
+    const zend_ast_zval *zv_node = (const zend_ast_zval *)name_ast;
+    uint32_t lineno = Z_LINENO(zv_node->val);
+
+    if (++w->nodes > WALLPHP_BC_MAX_NODES) {
+        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC AST node count limit exceeded");
+        return 0;
+    }
+    if (!writer_put_u8(w, WALLPHP_TAG_ZVAL)) return 0;
+    if (!writer_put_u16(w, (uint16_t)name_ast->attr)) return 0;
+    if (!writer_put_u32(w, lineno)) return 0;
+    if (!writer_put_u8(w, WALLPHP_ZV_STRING)) return 0;
+    return writer_put_raw_str(w, slot->renamed, slot->renamed_len);
 }
 
 static int serialize_node(wallphp_bc_writer *w, const zend_ast *ast, uint32_t depth) {
     if (depth > WALLPHP_BC_MAX_DEPTH) {
-        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC02 AST nesting depth limit exceeded");
+        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC AST nesting depth limit exceeded");
         return 0;
     }
     if (!ast) {
         return writer_put_u8(w, WALLPHP_TAG_NULL);
     }
     if (++w->nodes > WALLPHP_BC_MAX_NODES) {
-        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC02 AST node count limit exceeded");
+        wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC AST node count limit exceeded");
         return 0;
     }
 
@@ -204,7 +525,7 @@ static int serialize_node(wallphp_bc_writer *w, const zend_ast *ast, uint32_t de
                 return writer_put_zstr(w, Z_STR_P(zv));
             default: {
                 char msg[96];
-                snprintf(msg, sizeof(msg), "unsupported AST zval type %u for WPHPBC02", (unsigned)zt);
+                snprintf(msg, sizeof(msg), "unsupported AST zval type %u for WPHPBC", (unsigned)zt);
                 wallphp_bc_set_err(w->err_buf, w->err_buf_len, msg);
                 return 0;
             }
@@ -227,7 +548,7 @@ static int serialize_node(wallphp_bc_writer *w, const zend_ast *ast, uint32_t de
         const zend_ast_list *list = (const zend_ast_list *)ast;
         uint32_t i;
         if (list->children > WALLPHP_BC_MAX_LIST) {
-            wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC02 AST list length limit exceeded");
+            wallphp_bc_set_err(w->err_buf, w->err_buf_len, "WPHPBC AST list length limit exceeded");
             return 0;
         }
         if (!writer_put_u8(w, WALLPHP_TAG_LIST)) return 0;
@@ -243,7 +564,11 @@ static int serialize_node(wallphp_bc_writer *w, const zend_ast *ast, uint32_t de
 
     if (wallphp_ast_is_decl_node(ast)) {
         const zend_ast_decl *decl = (const zend_ast_decl *)ast;
+        const wallphp_var_scope *saved_scope = w->active_scope;
+        wallphp_var_scope *child_scope = NULL;
         size_t i;
+        int ok = 1;
+
         if (!writer_put_u8(w, WALLPHP_TAG_DECL)) return 0;
         if (!writer_put_u16(w, (uint16_t)decl->kind)) return 0;
         if (!writer_put_u16(w, (uint16_t)decl->attr)) return 0;
@@ -257,15 +582,42 @@ static int serialize_node(wallphp_bc_writer *w, const zend_ast *ast, uint32_t de
         } else {
             if (!writer_put_u8(w, 0)) return 0;
         }
-        for (i = 0; i < 5u; i++) {
-            if (!serialize_node(w, decl->child[i], depth + 1)) return 0;
+
+        if (w->strip_semantics &&
+            (decl->kind == ZEND_AST_FUNC_DECL ||
+             decl->kind == ZEND_AST_METHOD ||
+             decl->kind == ZEND_AST_CLOSURE)) {
+            child_scope = (wallphp_var_scope *)emalloc(sizeof(wallphp_var_scope));
+            if (child_scope && !scope_build_for_decl(child_scope, decl)) {
+                efree(child_scope);
+                child_scope = NULL;
+            }
         }
-        return 1;
+
+        for (i = 0; i < 5u; i++) {
+            if (i == 2u) {
+                /* Statements body uses the declaration's own scope (or NULL for classes/arrow funcs) */
+                w->active_scope = child_scope;
+            } else {
+                /* Params, closure uses, return type, and attributes never inherit body local renames */
+                w->active_scope = NULL;
+            }
+            if (!serialize_node(w, decl->child[i], depth + 1)) {
+                ok = 0;
+                break;
+            }
+        }
+
+        w->active_scope = saved_scope;
+        if (child_scope) {
+            efree(child_scope);
+        }
+        return ok;
     }
 
     if (zend_ast_is_special((zend_ast *)ast)) {
         char msg[96];
-        snprintf(msg, sizeof(msg), "unsupported special AST kind %u for WPHPBC02", (unsigned)ast->kind);
+        snprintf(msg, sizeof(msg), "unsupported special AST kind %u for WPHPBC", (unsigned)ast->kind);
         wallphp_bc_set_err(w->err_buf, w->err_buf_len, msg);
         return 0;
     }
@@ -276,7 +628,7 @@ static int serialize_node(wallphp_bc_writer *w, const zend_ast *ast, uint32_t de
         uint32_t i;
         if (num_children > WALLPHP_BC_MAX_ARITY) {
             char msg[96];
-            snprintf(msg, sizeof(msg), "unsupported AST child arity %u for WPHPBC02", (unsigned)num_children);
+            snprintf(msg, sizeof(msg), "unsupported AST child arity %u for WPHPBC", (unsigned)num_children);
             wallphp_bc_set_err(w->err_buf, w->err_buf_len, msg);
             return 0;
         }
@@ -285,6 +637,16 @@ static int serialize_node(wallphp_bc_writer *w, const zend_ast *ast, uint32_t de
         if (!writer_put_u16(w, (uint16_t)ast->attr)) return 0;
         if (!writer_put_u32(w, ast->lineno)) return 0;
         if (!writer_put_u8(w, (uint8_t)num_children)) return 0;
+
+        /* Apply scope-safe WPHPBC03 local variable alpha-renaming on simple $var references */
+        if (ast->kind == ZEND_AST_VAR && num_children == 1u && w->active_scope != NULL) {
+            const zend_string *var_name = ast_zval_string(ast->child[0]);
+            const wallphp_var_slot *slot = scope_lookup_rename(w->active_scope, var_name);
+            if (slot != NULL) {
+                return serialize_renamed_var_zval(w, ast->child[0], slot);
+            }
+        }
+
         for (i = 0; i < num_children; i++) {
             if (!serialize_node(w, ast->child[i], depth + 1)) return 0;
         }
@@ -294,28 +656,33 @@ static int serialize_node(wallphp_bc_writer *w, const zend_ast *ast, uint32_t de
 
 int wallphp_bc_serialize_ast(
     const zend_ast *root,
+    int strip_semantics,
     uint8_t **out_buf,
     size_t *out_len,
     char *err_buf,
     size_t err_buf_len
 ) {
     wallphp_bc_writer w;
+    const char *magic = strip_semantics ? WALLPHP_BC_MAGIC_V3 : WALLPHP_BC_MAGIC;
+    uint32_t hdr_flags = strip_semantics ? WALLPHP_BC_FLAG_SEMANTIC_STRIPPED : 0u;
+
     memset(&w, 0, sizeof(w));
+    w.strip_semantics = strip_semantics ? 1 : 0;
     w.err_buf = err_buf;
     w.err_buf_len = err_buf_len;
 
     if (out_buf) *out_buf = NULL;
     if (out_len) *out_len = 0;
     if (!out_buf || !out_len) {
-        wallphp_bc_set_err(err_buf, err_buf_len, "invalid output pointers for WPHPBC02 serializer");
+        wallphp_bc_set_err(err_buf, err_buf_len, "invalid output pointers for WPHPBC serializer");
         return 0;
     }
 
     /* 20-byte header: magic[8], zend_module_api_no[4], php_version_id[4], flags[4] */
-    if (!writer_put_bytes(&w, WALLPHP_BC_MAGIC, WALLPHP_BC_MAGIC_LEN) ||
+    if (!writer_put_bytes(&w, magic, WALLPHP_BC_MAGIC_LEN) ||
         !writer_put_u32(&w, (uint32_t)ZEND_MODULE_API_NO) ||
         !writer_put_u32(&w, (uint32_t)PHP_VERSION_ID) ||
-        !writer_put_u32(&w, 0u)) {
+        !writer_put_u32(&w, hdr_flags)) {
         if (w.data) efree(w.data);
         return 0;
     }
@@ -343,7 +710,7 @@ typedef struct {
 
 static int reader_need(wallphp_bc_reader *r, size_t n) {
     if (n > r->len || r->pos > r->len - n) {
-        wallphp_bc_set_err(r->err_buf, r->err_buf_len, "truncated WPHPBC02 bytecode stream");
+        wallphp_bc_set_err(r->err_buf, r->err_buf_len, "truncated WPHPBC bytecode stream");
         return 0;
     }
     return 1;
@@ -389,7 +756,7 @@ static zend_string *reader_get_zstr(wallphp_bc_reader *r) {
     zend_string *s;
     if (!reader_get_u32(r, &slen)) return NULL;
     if (slen > WALLPHP_BC_MAX_STRING) {
-        wallphp_bc_set_err(r->err_buf, r->err_buf_len, "WPHPBC02 string length exceeds safety cap");
+        wallphp_bc_set_err(r->err_buf, r->err_buf_len, "WPHPBC string length exceeds safety cap");
         return NULL;
     }
     if (!reader_need(r, (size_t)slen)) return NULL;
@@ -403,7 +770,7 @@ static int deserialize_node(wallphp_bc_reader *r, zend_ast **out_ast, uint32_t d
     *out_ast = NULL;
 
     if (depth > WALLPHP_BC_MAX_DEPTH) {
-        wallphp_bc_set_err(r->err_buf, r->err_buf_len, "WPHPBC02 AST nesting depth exceeded");
+        wallphp_bc_set_err(r->err_buf, r->err_buf_len, "WPHPBC AST nesting depth exceeded");
         return 0;
     }
     if (!reader_get_u8(r, &tag)) return 0;
@@ -412,7 +779,7 @@ static int deserialize_node(wallphp_bc_reader *r, zend_ast **out_ast, uint32_t d
         return 1;
     }
     if (++r->nodes > WALLPHP_BC_MAX_NODES) {
-        wallphp_bc_set_err(r->err_buf, r->err_buf_len, "WPHPBC02 AST node count limit exceeded");
+        wallphp_bc_set_err(r->err_buf, r->err_buf_len, "WPHPBC AST node count limit exceeded");
         return 0;
     }
 
@@ -462,7 +829,7 @@ static int deserialize_node(wallphp_bc_reader *r, zend_ast **out_ast, uint32_t d
                     break;
                 }
                 default:
-                    wallphp_bc_set_err(r->err_buf, r->err_buf_len, "invalid WPHPBC02 zval tag");
+                    wallphp_bc_set_err(r->err_buf, r->err_buf_len, "invalid WPHPBC zval tag");
                     return 0;
             }
             node = zend_ast_create_zval_with_lineno(&zv, lineno);
@@ -501,7 +868,7 @@ static int deserialize_node(wallphp_bc_reader *r, zend_ast **out_ast, uint32_t d
                 return 0;
             }
             if (!((kind >> ZEND_AST_IS_LIST_SHIFT) & 1u) || count > WALLPHP_BC_MAX_LIST) {
-                wallphp_bc_set_err(r->err_buf, r->err_buf_len, "invalid WPHPBC02 list kind or length");
+                wallphp_bc_set_err(r->err_buf, r->err_buf_len, "invalid WPHPBC list kind or length");
                 return 0;
             }
             list = zend_ast_create_list_0((zend_ast_kind)kind);
@@ -540,7 +907,7 @@ static int deserialize_node(wallphp_bc_reader *r, zend_ast **out_ast, uint32_t d
                 return 0;
             }
             if (!((kind >> ZEND_AST_SPECIAL_SHIFT) & 1u) || kind < ZEND_AST_FUNC_DECL) {
-                wallphp_bc_set_err(r->err_buf, r->err_buf_len, "invalid WPHPBC02 decl kind");
+                wallphp_bc_set_err(r->err_buf, r->err_buf_len, "invalid WPHPBC decl kind");
                 return 0;
             }
             if (has_name) {
@@ -592,7 +959,7 @@ static int deserialize_node(wallphp_bc_reader *r, zend_ast **out_ast, uint32_t d
                 ((kind >> ZEND_AST_IS_LIST_SHIFT) & 1u) ||
                 (uint32_t)num_children > WALLPHP_BC_MAX_ARITY ||
                 ((uint32_t)kind >> ZEND_AST_NUM_CHILDREN_SHIFT) != (uint32_t)num_children) {
-                wallphp_bc_set_err(r->err_buf, r->err_buf_len, "invalid WPHPBC02 node kind or arity");
+                wallphp_bc_set_err(r->err_buf, r->err_buf_len, "invalid WPHPBC node kind or arity");
                 return 0;
             }
             for (i = 0; i < (uint32_t)num_children; i++) {
@@ -648,7 +1015,7 @@ static int deserialize_node(wallphp_bc_reader *r, zend_ast **out_ast, uint32_t d
         }
 
         default:
-            wallphp_bc_set_err(r->err_buf, r->err_buf_len, "unknown WPHPBC02 AST node tag");
+            wallphp_bc_set_err(r->err_buf, r->err_buf_len, "unknown WPHPBC AST node tag");
             return 0;
     }
 }
@@ -664,13 +1031,17 @@ zend_ast *wallphp_bc_deserialize_ast(
     uint32_t bc_php_ver = 0;
     uint32_t bc_flags = 0;
     zend_ast *root = NULL;
+    int is_v2 = 0;
+    int is_v3 = 0;
 
     if (!buf || len < WALLPHP_BC_HEADER_LEN || len > WALLPHP_BC_MAX_BYTES) {
-        wallphp_bc_set_err(err_buf, err_buf_len, "invalid WPHPBC02 bytecode buffer size");
+        wallphp_bc_set_err(err_buf, err_buf_len, "invalid WPHPBC bytecode buffer size");
         return NULL;
     }
-    if (memcmp(buf, WALLPHP_BC_MAGIC, WALLPHP_BC_MAGIC_LEN) != 0) {
-        wallphp_bc_set_err(err_buf, err_buf_len, "missing WPHPBC02 bytecode magic header");
+    is_v2 = (memcmp(buf, WALLPHP_BC_MAGIC, WALLPHP_BC_MAGIC_LEN) == 0);
+    is_v3 = (memcmp(buf, WALLPHP_BC_MAGIC_V3, WALLPHP_BC_MAGIC_LEN) == 0);
+    if (!is_v2 && !is_v3) {
+        wallphp_bc_set_err(err_buf, err_buf_len, "missing WPHPBC02/WPHPBC03 bytecode magic header");
         return NULL;
     }
 
@@ -692,7 +1063,7 @@ zend_ast *wallphp_bc_deserialize_ast(
             snprintf(
                 err_buf,
                 err_buf_len,
-                "WPHPBC02 bytecode ABI mismatch: compiled for Zend API %u (PHP %u), running Zend API %u (PHP %s)",
+                "WPHPBC bytecode ABI mismatch: compiled for Zend API %u (PHP %u), running Zend API %u (PHP %s)",
                 (unsigned)bc_api,
                 (unsigned)bc_php_ver,
                 (unsigned)ZEND_MODULE_API_NO,
@@ -701,8 +1072,8 @@ zend_ast *wallphp_bc_deserialize_ast(
         }
         return NULL;
     }
-    if (bc_flags != 0u) {
-        wallphp_bc_set_err(err_buf, err_buf_len, "unsupported WPHPBC02 header flags");
+    if ((is_v2 && bc_flags != 0u) || (is_v3 && (bc_flags & ~WALLPHP_BC_FLAG_SEMANTIC_STRIPPED) != 0u)) {
+        wallphp_bc_set_err(err_buf, err_buf_len, "unsupported WPHPBC header flags");
         return NULL;
     }
 
@@ -711,7 +1082,7 @@ zend_ast *wallphp_bc_deserialize_ast(
     }
     if (r.pos != r.len) {
         if (root) zend_ast_destroy(root);
-        wallphp_bc_set_err(err_buf, err_buf_len, "WPHPBC02 bytecode stream has unexpected trailing bytes");
+        wallphp_bc_set_err(err_buf, err_buf_len, "WPHPBC bytecode stream has unexpected trailing bytes");
         return NULL;
     }
     if (!root) {

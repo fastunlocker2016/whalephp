@@ -10,7 +10,7 @@ type PolicySection struct {
 }
 
 // PolicyDocument holds the formal WALLPHP Privacy Policy metadata and full sections
-// aligned with docs/05-security/PRIVACY-POLICY.md (GDPR Art. 6, 13, 15-22, 32-34 & 2026 CCPA/CPRA).
+// aligned with docs/03-security/PRIVACY-POLICY.md (GDPR Art. 6, 13, 15-22, 32-34 & 2026 CCPA/CPRA).
 type PolicyDocument struct {
 	Version                 string          `json:"version"`
 	EffectiveDate           string          `json:"effective_date"`

@@ -192,14 +192,14 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
       localFirstOnly: this.consent.localFirstOnly,
       aiEgressBlocked: this.consent.blockAIEgress,
       offlineMode: this.consent.offlineMode,
-      appVersion: '0.9.0',
+      appVersion: '1.0.0',
       projectCount: this.projects.length,
       activeJobCount,
       lastInspectionAt: latestJob?.finishedAt ?? latestJob?.startedAt ?? null,
       lastInspectionStatus: latestJob?.state ?? 'Unknown',
       phpCliVersion: `${this.phpRuntime.cli.phpVersion} (${this.phpRuntime.cli.threadSafety})`,
       webSapiStatus: this.phpRuntime.webSapi.status,
-      vendorStatusSummary: 'WALLPHP Native Engine (WPHP02 Bytecode): Verified · Zero Third-Party Licenses',
+      vendorStatusSummary: 'WhalePHP Native Engine (whalephp · WPHP03 Armored Bytecode): Verified · Zero Third-Party Licenses',
       licenseStatus: this.billing.licenseStatus,
       warnings: createInitialWarnings(),
       recentProjects: this.projects.slice(0, 5).map((p) => ({ ...p })),
@@ -620,12 +620,7 @@ export class PreviewDesktopBridge implements DesktopAppBridge {
       throw new Error('Shell metacharacters in PHP binary path are rejected.');
     }
     if (encoderBinaryPath && /[;&|`$<>]/.test(encoderBinaryPath)) {
-      throw new Error('Shell metacharacters in vendor encoder binary path are rejected.');
-    }
-    if ((req.engine === 'phpcube' || req.engine === 'ioncube') && !encoderBinaryPath) {
-      throw new Error(
-        `Licensed ${req.engine === 'phpcube' ? 'PHPcube V2' : 'ionCube Encoder 15'} CLI binary path is required. WALLPHP never bypasses vendor licenses or fabricates vendor-encoded output.`
-      );
+      throw new Error('Shell metacharacters in encoder binary path are rejected.');
     }
 
     return createProtectionExecuteResult(req);

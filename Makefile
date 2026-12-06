@@ -1,6 +1,6 @@
 .PHONY: fmt vet test race fuzz test-rust build-native build-cli build-api build-desktop-linux build-desktop-windows frontend-test frontend-build install-hooks check-all
 
-VERSION    ?= $(shell tr -d '[:space:]' < VERSION 2>/dev/null || echo 0.8.0)
+VERSION    ?= $(shell tr -d '[:space:]' < VERSION 2>/dev/null || echo 1.0.0)
 GIT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 VERSION_LDFLAGS := -X github.com/fastunlocker2016/whalephp/internal/version.Version=$(VERSION) -X github.com/fastunlocker2016/whalephp/internal/version.Commit=$(GIT_COMMIT) -X github.com/fastunlocker2016/whalephp/internal/version.BuildDate=$(BUILD_DATE)

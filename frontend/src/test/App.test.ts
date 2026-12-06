@@ -210,8 +210,8 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(screen.getAllByText(/Unknown \/ not inspected/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText('20230831').length).toBeGreaterThanOrEqual(2);
 
-    // First-party WALLPHP Native Engine + Rust compiler present; zero third-party PHPcube/ionCube license cards
-    expect(screen.getByRole('heading', { name: /WALLPHP First-Party Native Engine/i })).toBeInTheDocument();
+    // First-party WhalePHP Native Engine + Rust compiler present; zero third-party PHPcube/ionCube license cards
+    expect(screen.getByRole('heading', { name: /WhalePHP v1\.0\.0 First-Party Native Engine/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Multi-Version PHP Support Matrix/i })).toBeInTheDocument();
     expect(screen.getByText(/Rust Compiler \(rustc \+ cargo\)/i)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'PHPcube V2' })).not.toBeInTheDocument();
@@ -269,26 +269,27 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
 
     // Single <h1> and mandatory honest security boundary notice
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Protection Studio$/);
-    expect(screen.getByText(/100% First-Party WALLPHP Protection Architecture/i)).toBeInTheDocument();
-    expect(screen.getByText(/zero userland eval\(\), zero third-party licenses/i)).toBeInTheDocument();
+    expect(screen.getByText(/100% First-Party WhalePHP v1\.0\.0 Protection Architecture/i)).toBeInTheDocument();
+    expect(screen.getByText(/0 source, 0 docblocks, 0 local var names, 0 disk filenames, 0 eval\(\)/i)).toBeInTheDocument();
 
-    // First-party engine radio cards (only 2 cards: WALLPHP Native Engine + WALLPHP Portable Envelope)
+    // First-party engine radio cards (only 2 cards: WhalePHP Native Engine + WhalePHP Portable Envelope)
     expect(screen.getAllByRole('radio')).toHaveLength(2);
-    const nativeCard = screen.getByRole('radio', { name: /WALLPHP Native Engine/i });
-    const portableCard = screen.getByRole('radio', { name: /WALLPHP Portable Envelope/i });
+    const nativeCard = screen.getByRole('radio', { name: /WhalePHP Native Engine/i });
+    const portableCard = screen.getByRole('radio', { name: /WhalePHP Portable Envelope/i });
     expect(nativeCard).toHaveAttribute('aria-checked', 'true');
     expect(within(nativeCard).getByText('Verified')).toBeInTheDocument();
     expect(within(portableCard).getByText('Verified')).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /^PHPcube/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /^ionCube/i })).not.toBeInTheDocument();
 
-    // 0. Run Live Native Server Demo (wallphp_loader + HTTP 200 + 6/6 fail-closed vectors)
+    // 0. Run Live Native Server Demo (whalephp + WPHP03 + HTTP 200 + 7/7 fail-closed vectors)
     const nativeDemoBtn = document.getElementById('btn-run-live-native-demo') as HTMLButtonElement;
     expect(nativeDemoBtn).toBeTruthy();
     await user.click(nativeDemoBtn);
-    await screen.findByText(/Live WALLPHP Native Server Demo/i);
+    await screen.findByText(/Live WhalePHP Native Server Demo/i);
     expect(screen.getByText('unauthorized_domain_http_500')).toBeInTheDocument();
     expect(screen.getByText('expired_license_reject')).toBeInTheDocument();
+    expect(screen.getByText('revoked_key_ckl_reject')).toBeInTheDocument();
     expect(screen.getByText('None (0)')).toBeInTheDocument();
 
     // 1. Preview Dry-Run Plan flow
@@ -645,9 +646,9 @@ describe('WALLPHP Desktop UI — All 10 Views, Accessibility & Workflows', () =>
     expect(screen.getByText('cargo_clippy')).toBeInTheDocument();
     expect(screen.getByText('Quality: Security-reviewed')).toBeInTheDocument();
 
-    // Switch back to Pure Modern PHP and run Generate & Verify with 1-click WPHP02 bytecode auto-protect
+    // Switch back to Pure Modern PHP and run Generate & Verify with 1-click WPHP03 bytecode auto-protect
     await user.click(phpRadio);
-    expect(screen.getByText(/Auto-Protect Output with WALLPHP Native Bytecode \(WPHP02\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Auto-Protect Output with WhalePHP Native Bytecode \(WPHP03\)/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Generate & Verify PHP Project/i }));
     await screen.findByText(/Generated PHP Output & Native Gate Report/i);
     expect(screen.getByText(/1-Click Automated Bytecode Protection Complete/i)).toBeInTheDocument();

@@ -103,13 +103,13 @@ func TestPreviewServerBootstrapRPCEndpoints(t *testing.T) {
 		t.Fatalf("unexpected health response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 1b. /api/rpc/GetNativeEngineStatus returns valid WPHP02/WPHP01 JSON.
+	// 1b. /api/rpc/GetNativeEngineStatus returns valid WPHP03/WPHP02/WPHP01 JSON.
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:4173/api/rpc/GetNativeEngineStatus", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", "http://127.0.0.1:4173")
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"format":"WPHP02`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"format":"WPHP03`) {
 		t.Fatalf("unexpected GetNativeEngineStatus RPC: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 

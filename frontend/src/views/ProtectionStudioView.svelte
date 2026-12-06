@@ -46,15 +46,15 @@
   const ENGINE_OPTIONS: EngineOption[] = [
     {
       id: 'wallphp-native',
-      name: 'WALLPHP Native Engine (wallphp_loader · WPHP02 Bytecode)',
+      name: 'WhalePHP Native Engine (whalephp · WPHP03 Armored Bytecode)',
       badge: 'Verified',
-      spec: '100% First-Party Rust + C Zend Extension · WPHPBC02 Binary Bytecode · AES-256-GCM + Ed25519 · Zero eval()',
+      spec: '100% First-Party Rust OpenSSL 3 + C Zend Extension (whalephp) · /* WHALEPHP:B64:... WHALEPHP:END */ · WPHPBC03 · CKL Revocation · Zero eval()',
       description:
-        'Our own independent, proprietary PHP binary bytecode compiler & native Zend loader (zero PHPcube or ionCube licenses). Precompiles PHP into WPHPBC02 binary AST-bytecode and injects it directly into the Zend compiler in RAM with domain locks, expiry enforcement, anti-debugger guards, and immediate memory zeroing.'
+        'Our own 100% first-party PHP bytecode compiler & native Zend loader (whalephp.so / php_whalephp.dll). Precompiles PHP into semantic-stripped WPHPBC03 binary AST-bytecode (0 source, 0 docblocks, 0 local variable names, 0 disk filenames), armors it in 7-bit ASCII Base64 with Ed25519 + AES-256-GCM + HKDF-SHA256, and executes in RAM with domain locks, expiry, CKL revocation, and immediate memory cleansing.'
     },
     {
       id: 'sealed-envelope',
-      name: 'WALLPHP Portable Envelope (Shared-Host Fallback)',
+      name: 'WhalePHP Portable Envelope (Shared-Host Fallback)',
       badge: 'Verified',
       spec: '100% First-Party Zero-Extension · WALLPHP-ENV-V1 · AES-256-GCM + Ed25519',
       description:
@@ -615,7 +615,7 @@ echo json_encode([
     runningNativeDemo = true;
     error = null;
     statusNotice =
-      'Encrypting PHP app with WALLPHP Native Engine (Rust) and launching live PHP HTTP server with wallphp_loader...';
+      'Encrypting PHP app with WhalePHP Native Engine (Rust WPHP03) and launching live PHP HTTP server with whalephp...';
     try {
       const result = await bridge.RunLiveNativeProtectionDemo();
       nativeDemoResult = result;
@@ -740,7 +740,7 @@ echo json_encode([
   <!-- Mandatory Honest Security Boundary Banner -->
   <Banner
     variant="info"
-    title="100% First-Party WALLPHP Protection Architecture & Honest Security Boundary"
+    title="100% First-Party WhalePHP v1.0.0 Protection Architecture & Honest Security Boundary"
     message={activeHonestyNotice}
   />
 
@@ -760,7 +760,7 @@ echo json_encode([
           Automated Multi-File PHP Import &amp; 1-Click Encryption
         </h2>
         <p class="text-caption text-secondary" style="margin: 2px 0 0;">
-          Import 1 or multiple PHP files, an entire project folder, or a ZIP archive. WALLPHP handles import staging, isolated output, verified ZIP export, 0600 key vault storage, and live PHP testing automatically.
+          Import 1 or multiple PHP files, an entire project folder, or a ZIP archive. WhalePHP handles import staging, isolated WPHP03 output, verified ZIP export, 0600 key vault storage, and live PHP testing automatically.
         </p>
       </div>
       <StatusBadge
@@ -817,7 +817,7 @@ echo json_encode([
           : 'Drag & drop one or multiple .php files (or a .zip archive) here'}
       </div>
       <p class="text-caption text-secondary" style="margin: 0; max-width: 560px;">
-        Originals are never modified. Files are staged automatically, encrypted with WALLPHP's first-party engine, packaged into a SHA-256 verified ZIP, and verified live on PHP.
+        Originals are never modified. Files are staged automatically, encrypted with WhalePHP's first-party WPHP03 engine, packaged into a SHA-256 verified ZIP, and verified live on PHP.
       </p>
       <div class="drop-zone-actions">
         <button
@@ -870,12 +870,12 @@ echo json_encode([
         <label for="auto-engine-select" class="field-label">Automatic Protection Engine</label>
         <select id="auto-engine-select" class="select" bind:value={autoEngine}>
           <option value="auto">Auto — Best Available (Recommended)</option>
-          <option value="wallphp-native">WALLPHP Native Engine (WPHP02 Bytecode · Rust + Zend Loader · Zero eval)</option>
-          <option value="sealed-envelope">WALLPHP Portable Envelope (WALLPHP-ENV-V1 · Zero-Extension)</option>
+          <option value="wallphp-native">WhalePHP Native Engine (WPHP03 Armored Bytecode · Rust + whalephp · Zero eval)</option>
+          <option value="sealed-envelope">WhalePHP Portable Envelope (WALLPHP-ENV-V1 · Zero-Extension Fallback)</option>
         </select>
         <span class="field-hint">
           {workspaceInfo?.recommendedEngineReason ||
-            'Auto picks WALLPHP Native Engine when wallphp_loader is ready, or Portable Envelope for immediate Windows/Linux PHP execution.'}
+            'Auto picks WhalePHP Native Engine (WPHP03) when whalephp is ready, or Portable Envelope for immediate Windows/Linux PHP execution.'}
         </span>
       </div>
 
@@ -1167,7 +1167,7 @@ echo json_encode([
     <section class="panel" aria-labelledby="native-demo-heading">
       <div class="section-header">
         <div>
-          <h2 id="native-demo-heading" class="section-title">Live WALLPHP Native Server Demo (wallphp_loader · {nativeDemoResult.format || 'WPHP02'})</h2>
+          <h2 id="native-demo-heading" class="section-title">Live WhalePHP Native Server Demo (whalephp · {nativeDemoResult.format || 'WPHP03'})</h2>
           <div class="mono text-caption text-muted">
             {nativeDemoResult.encoderVersion} · PHP {nativeDemoResult.phpVersion} (Zend API {nativeDemoResult.zendModuleApiNo})
           </div>
@@ -1184,33 +1184,33 @@ echo json_encode([
         <div class="kpi-card">
           <div class="kpi-label">Live HTTP Server (php -S)</div>
           <div class="kpi-value tabular">HTTP {nativeDemoResult.httpStatus}</div>
-          <div class="text-caption text-secondary">{nativeDemoResult.httpDurationMs}ms · wallphp_loader active</div>
+          <div class="text-caption text-secondary">{nativeDemoResult.httpDurationMs}ms · whalephp active</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Userland eval() Used</div>
           <div class="kpi-value">{nativeDemoResult.usesUserlandEval ? 'Yes' : 'None (0)'}</div>
-          <div class="text-caption text-secondary">In-RAM WPHPBC02 zend_ast_process</div>
+          <div class="text-caption text-secondary">In-RAM WPHPBC03 zend_ast_process</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Source &amp; Plaintext Check</div>
           <div class="kpi-value">{nativeDemoResult.sourceUnchanged && nativeDemoResult.zeroPlaintextOnDisk ? 'PASS' : 'FAIL'}</div>
-          <div class="text-caption text-secondary">Zero plaintext on disk · OPcache {nativeDemoResult.opcacheCompatible ? 'OK' : 'N/A'}</div>
+          <div class="text-caption text-secondary">0 source · 0 local vars · 0 filenames · OPcache {nativeDemoResult.opcacheCompatible ? 'OK' : 'N/A'}</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Fail-Closed Attack Matrix</div>
           <div class="kpi-value tabular">{nativeDemoResult.securityChecksPassed}/{nativeDemoResult.securityChecksTotal}</div>
-          <div class="text-caption text-secondary">No-loader, tamper, key, path, expiry, domain</div>
+          <div class="text-caption text-secondary">No-loader, tamper, key, path, expiry, domain, CKL</div>
         </div>
       </div>
 
       <div class="split-grid" style="margin-bottom: 12px;">
         <div>
           <div class="field-label" style="margin-bottom: 4px;">Live HTTP Server Response (Encrypted Multi-File PHP)</div>
-          <pre class="code-block mono" style="max-height: 150px; overflow: auto;">{nativeDemoResult.httpOutput}</pre>
+          <pre class="code-block mono" style="max-height: 180px; overflow: auto;">{nativeDemoResult.httpOutput}</pre>
         </div>
         <div>
-          <div class="field-label" style="margin-bottom: 4px;">Encrypted Disk Artifact Header (__halt_compiler + {nativeDemoResult.format || 'WPHP02'})</div>
-          <pre class="code-block mono" style="max-height: 150px; overflow: auto;">{nativeDemoResult.protectedPreviewHeader}</pre>
+          <div class="field-label" style="margin-bottom: 4px;">Encrypted Disk Artifact Preview (/* WHALEPHP:B64:... */ · {nativeDemoResult.format || 'WPHP03'})</div>
+          <pre class="code-block mono" style="max-height: 180px; overflow: auto;">{nativeDemoResult.protectedPreviewHeader}</pre>
         </div>
       </div>
 
@@ -1242,9 +1242,9 @@ echo json_encode([
   <!-- Section 1: Protection Engine Selector -->
   <section aria-labelledby="engine-selector-heading">
     <div class="section-header">
-      <h2 id="engine-selector-heading" class="section-title">1. First-Party WALLPHP Protection Engine</h2>
+      <h2 id="engine-selector-heading" class="section-title">1. First-Party WhalePHP Protection Engine</h2>
       <span class="text-caption text-muted">
-        100% proprietary WALLPHP technology · Zero PHPcube or ionCube licenses needed
+        100% proprietary WhalePHP v1.0.0 technology · Zero third-party vendor licenses needed
       </span>
     </div>
     <div class="engine-grid" role="radiogroup" aria-labelledby="engine-selector-heading">
@@ -1312,7 +1312,7 @@ echo json_encode([
               placeholder="localhost,127.0.0.1,*.example.com"
             />
             <span class="field-hint">
-              Comma-separated exact hosts or <span class="mono">*.domain.com</span> wildcards enforced inside <span class="mono">wallphp_loader</span>. Leave blank for any domain.
+              Comma-separated exact hosts or <span class="mono">*.domain.com</span> wildcards enforced inside <span class="mono">whalephp</span>. Leave blank for any domain.
             </span>
           </div>
 
@@ -1326,7 +1326,7 @@ echo json_encode([
               placeholder="0 (perpetual)"
             />
             <span class="field-hint">
-              Signed inside the WPHP01 Ed25519 header; expired artifacts fail closed natively before compilation.
+              Signed inside the WPHP03 Ed25519 header; expired artifacts fail closed natively before compilation.
             </span>
           </div>
         {/if}

@@ -913,12 +913,12 @@ func TestSecurityNegativeCasesAndCrossPlatformPaths(t *testing.T) {
 		t.Errorf("expected ErrNullingIndicatorFound on tainted readable PHP file, got %v", err)
 	}
 
-	// 9. Unregistered vendor engine fails closed.
+	// 9. Unregistered native engine fails closed.
 	if _, err := pipe.Execute(context.Background(), BuildRequest{
 		ProductID: "demo", KeyID: "k1", SourcePath: srcRoot, OutputDir: filepath.Join(t.TempDir(), "out"),
-		Engine: EnginePHPcube, SigningPrivateKey: privKey,
+		Engine: EngineWhalePHPNative, SigningPrivateKey: privKey,
 	}); !errors.Is(err, ErrEngineUnavailable) {
-		t.Errorf("expected ErrEngineUnavailable for unregistered phpcube adapter, got %v", err)
+		t.Errorf("expected ErrEngineUnavailable for unregistered native adapter, got %v", err)
 	}
 
 	// 10. Symlink pointing outside source root is skipped (not followed) and absent from output.
@@ -1081,7 +1081,7 @@ func TestPipelineZIPAndVendorInterfaces(t *testing.T) {
 	outZIP := filepath.Join(t.TempDir(), "protected.zip")
 	pipe := NewPipeline(
 		WithArchiveHandler(mockArchiveHandler{}),
-		WithVendorEncoder(mockVendorEncoder{engine: EnginePHPcube}),
+		WithVendorEncoder(mockVendorEncoder{engine: EngineWhalePHPNative}),
 	)
 
 	zipRes, err := pipe.Execute(context.Background(), BuildRequest{
@@ -1103,15 +1103,15 @@ func TestPipelineZIPAndVendorInterfaces(t *testing.T) {
 		t.Fatalf("unexpected ZIP pipeline result: unchanged=%v valid=%v zipSHA=%q", zipRes.SourceUnchanged, zipRes.IntegrityReport.Valid, zipRes.OutputZIPSHA256)
 	}
 
-	// Test injected VendorEncoder delegation (phpcube).
+	// Test injected native encoder delegation (whalephp-native).
 	vendorOut := filepath.Join(t.TempDir(), "vendor-out")
 	vendorRes, err := pipe.Execute(context.Background(), BuildRequest{
-		ProductID:         "wallphp-vendor-demo",
-		KeyID:             "kid-vendor",
+		ProductID:         "whalephp-native-demo",
+		KeyID:             "kid-native",
 		InputMode:         InputModeDirectory,
 		SourcePath:        srcRoot,
 		OutputDir:         vendorOut,
-		Engine:            EnginePHPcube,
+		Engine:            EngineWhalePHPNative,
 		Policy:            DefaultLaravelPolicy(),
 		SigningPrivateKey: privKey,
 	})

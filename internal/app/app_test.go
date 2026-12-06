@@ -22,7 +22,6 @@ import (
 	"github.com/fastunlocker2016/whalephp/internal/licensing"
 	"github.com/fastunlocker2016/whalephp/internal/privacy"
 	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
-	"github.com/fastunlocker2016/whalephp/internal/vendoradapter"
 )
 
 type stubPHPRunner struct{}
@@ -465,12 +464,12 @@ func TestDesktopAppAll18MethodsEndToEnd(t *testing.T) {
 		t.Fatalf("GetVendorPreflight: %+v err=%v", vp, err)
 	}
 	for _, v := range vp.Vendors {
-		if v.OverallStatus == string(vendoradapter.StatusVerified) {
-			t.Fatalf("vendor %s must NEVER fabricate Verified status in Phase 1 preflight", v.ID)
+		if v.OverallStatus == string(runtimephp.StatusVerified) {
+			t.Fatalf("engine %s must NEVER fabricate Verified status in read-only preflight", v.ID)
 		}
 		for _, c := range v.Capabilities {
-			if c.Status == string(vendoradapter.StatusVerified) {
-				t.Fatalf("vendor %s capability %s must NEVER fabricate Verified", v.ID, c.Target)
+			if c.Status == string(runtimephp.StatusVerified) {
+				t.Fatalf("engine %s capability %s must NEVER fabricate Verified", v.ID, c.Target)
 			}
 		}
 	}
@@ -1071,53 +1070,8 @@ func TestDesktopAppRunLiveProtectionDemo(t *testing.T) {
 	}
 }
 
-type stubVendorEncoder struct {
-	name   string
-	called bool
-}
-
-func (s *stubVendorEncoder) Name() string { return s.name }
-
-func (s *stubVendorEncoder) DetectInstallation(_ context.Context) (vendoradapter.InstallationInfo, error) {
-	return vendoradapter.InstallationInfo{Vendor: s.name, Status: vendoradapter.StatusVendorStated}, nil
-}
-
-func (s *stubVendorEncoder) GetCapabilities() vendoradapter.Capabilities {
-	return vendoradapter.Capabilities{Vendor: s.name, Product: s.name}
-}
-
-func (s *stubVendorEncoder) Preflight(_ context.Context, target vendoradapter.TargetEnvironment) (vendoradapter.PreflightReport, error) {
-	return vendoradapter.PreflightReport{Vendor: s.name, ReadOnly: true, OverallStatus: vendoradapter.StatusVendorStated, Target: target}, nil
-}
-
-func (s *stubVendorEncoder) BuildArguments(_ vendoradapter.EncodeRequest) (string, []string, string, error) {
-	return s.name, []string{}, s.name, nil
-}
-
-func (s *stubVendorEncoder) Encode(_ context.Context, req vendoradapter.EncodeRequest) (vendoradapter.EncodeResult, error) {
-	s.called = true
-	for _, rel := range req.ProtectedRelPaths {
-		dst := filepath.Join(req.OutputDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return vendoradapter.EncodeResult{}, err
-		}
-		if err := os.WriteFile(dst, []byte("<?php // vendor-encoded stub\n"), 0o644); err != nil {
-			return vendoradapter.EncodeResult{}, err
-		}
-	}
-	return vendoradapter.EncodeResult{
-		Engine:         s.name,
-		CommandSummary: s.name + " --version 2.0",
-		OutputDir:      req.OutputDir,
-		ProtectedCount: len(req.ProtectedRelPaths),
-		Status:         vendoradapter.StatusVendorStated,
-	}, nil
-}
-
-func TestDesktopAppSingleFileAndVendorBridge(t *testing.T) {
-	stubCube := &stubVendorEncoder{name: "phpcube"}
-	stubIon := &stubVendorEncoder{name: "ioncube"}
-	desktop, dataDir := newTestDesktopApp(t, WithVendorAdapters(stubCube, stubIon))
+func TestDesktopAppSingleFileAndFirstPartyEngines(t *testing.T) {
+	desktop, dataDir := newTestDesktopApp(t)
 
 	// 1. single_file mode PlanProtection + ExecuteProtection
 	singleSrcDir := t.TempDir()
@@ -1156,25 +1110,16 @@ func TestDesktopAppSingleFileAndVendorBridge(t *testing.T) {
 		t.Fatalf("secret key material leaked into local SQLite database")
 	}
 
-	// 2. Vendor adapter bridge wiring via stubVendorEncoder (phpcube)
+	// 2. Third-party vendor engine names fail closed (WhalePHP v1.0.0 is 100% first-party)
 	srcDir, origHashes := createRunnableLaravelFixture(t)
-	vendorOut := filepath.Join(dataDir, "vendor-bridge-out")
-	vendorRes, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
-		SourcePath:  srcDir,
-		OutputDir:   vendorOut,
-		InputMode:   "directory",
-		Engine:      "phpcube",
-		ProductID:   "vendor-test",
-		RunLiveTest: true,
-	})
-	if err != nil {
-		t.Fatalf("ExecuteProtection vendor bridge: %v", err)
-	}
-	if !stubCube.called || !vendorRes.SourceUnchanged || !vendorRes.ManifestVerified || vendorRes.ProtectedCount != 2 {
-		t.Fatalf("unexpected vendor bridge result: called=%t res=%+v", stubCube.called, vendorRes)
-	}
-	if vendorRes.LiveValidation == nil || vendorRes.LiveValidation.Executed || vendorRes.LiveValidation.AllPassed || vendorRes.LiveValidation.SkippedReason == "" {
-		t.Fatalf("expected honest skipped live validation for vendor engine, got: %+v", vendorRes.LiveValidation)
+	if _, err := desktop.ExecuteProtection(ProtectionExecuteRequest{
+		SourcePath: srcDir,
+		OutputDir:  filepath.Join(dataDir, "unsupported-vendor-out"),
+		InputMode:  "directory",
+		Engine:     "phpcube",
+		ProductID:  "first-party-only",
+	}); err == nil {
+		t.Fatalf("expected removed third-party engine 'phpcube' to fail closed")
 	}
 	assertFilesUnchanged(t, srcDir, origHashes)
 }

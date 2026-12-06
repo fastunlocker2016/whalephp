@@ -63,7 +63,7 @@ type VendorEncodeResult struct {
 	Warnings       []string `json:"warnings,omitempty"`
 }
 
-// VendorEncoder abstracts official licensed PHPcube or ionCube execution adapters.
+// VendorEncoder abstracts a first-party native bytecode encoder adapter.
 type VendorEncoder interface {
 	Engine() EngineID
 	Encode(ctx context.Context, req VendorEncodeRequest) (VendorEncodeResult, error)
@@ -99,11 +99,15 @@ func WithArchiveHandler(h ArchiveHandler) PipelineOption {
 	}
 }
 
-// WithVendorEncoder registers an official licensed vendor encoder adapter.
+// WithVendorEncoder registers a native encoder adapter for WhalePHP's protection pipeline.
 func WithVendorEncoder(v VendorEncoder) PipelineOption {
 	return func(p *Pipeline) {
 		if v != nil && IsValidEngine(v.Engine()) {
 			p.vendors[v.Engine()] = v
+			if IsNativeEngine(v.Engine()) {
+				p.vendors[EngineWhalePHPNative] = v
+				p.vendors[EngineWALLPHPNative] = v
+			}
 		}
 	}
 }
@@ -433,7 +437,7 @@ func (p *Pipeline) Execute(ctx context.Context, req BuildRequest) (BuildResult, 
 			}
 		}
 
-	case EngineWALLPHPNative, EnginePHPcube, EngineIonCube:
+	case EngineWhalePHPNative, EngineWALLPHPNative:
 		vendor := p.vendors[engine]
 		opts := make(map[string]string, len(req.VendorOptions)+4)
 		for k, v := range req.VendorOptions {
@@ -445,13 +449,11 @@ func (p *Pipeline) Execute(ctx context.Context, req BuildRequest) (BuildResult, 
 		if opts["key_id"] == "" {
 			opts["key_id"] = keyID
 		}
-		if engine == EngineWALLPHPNative {
-			if len(req.EnvelopeKey) == EnvelopeKeySize && opts["master_key_hex"] == "" {
-				opts["master_key_hex"] = hex.EncodeToString(req.EnvelopeKey)
-			}
-			if len(req.SigningPrivateKey) == ed25519.PrivateKeySize && opts["signing_seed_hex"] == "" {
-				opts["signing_seed_hex"] = hex.EncodeToString(req.SigningPrivateKey.Seed())
-			}
+		if len(req.EnvelopeKey) == EnvelopeKeySize && opts["master_key_hex"] == "" {
+			opts["master_key_hex"] = hex.EncodeToString(req.EnvelopeKey)
+		}
+		if len(req.SigningPrivateKey) == ed25519.PrivateKeySize && opts["signing_seed_hex"] == "" {
+			opts["signing_seed_hex"] = hex.EncodeToString(req.SigningPrivateKey.Seed())
 		}
 		vRes, err := vendor.Encode(ctx, VendorEncodeRequest{
 			Engine:       engine,

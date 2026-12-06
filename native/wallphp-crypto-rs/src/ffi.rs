@@ -16,7 +16,8 @@ pub const WALLPHP_ERR_VERIFY_OR_DECRYPT: c_int = -2;
 pub const WALLPHP_ERR_ALLOC: c_int = -3;
 pub const WALLPHP_ERR_INTERNAL: c_int = -4;
 
-static VERSION_CSTR: &[u8] = b"WALLPHP-Native-Core/0.9.0 (WPHP02-Bytecode/WPHP01; Rust+OpenSSL3)\0";
+static VERSION_CSTR: &[u8] =
+    b"WhalePHP-Native-Core/1.0.0 (WPHP03-Armored/WPHP02/WPHP01; Rust+OpenSSL3)\0";
 
 fn write_err(err_buf: *mut c_char, err_buf_len: usize, msg: &str) {
     if err_buf.is_null() || err_buf_len == 0 {

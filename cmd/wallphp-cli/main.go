@@ -83,6 +83,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdAIDirectives(rest, stdout, stderr)
 	case "anti-null":
 		return cmdAntiNull(rest, stdout, stderr)
+	case "audit-regulations":
+		return cmdAuditRegulations(rest, stdout, stderr)
 	case "plugins":
 		return cmdPlugins(rest, stdout, stderr)
 	case "skills":
@@ -104,19 +106,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "WALLPHP Headless CLI (100% First-Party WPHP02 Binary Bytecode, 4-Language Code Studio & Offline Verification)")
+	fmt.Fprintln(w, "WhalePHP v1.0.0 Headless CLI (100% First-Party WPHP03 Armored Binary Bytecode & Offline Verification)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  wallphp-cli <command> [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
 	fmt.Fprintln(w, "  inspect            Run bounded read-only scan and write SHA-256 verified JSON/Markdown reports")
-	fmt.Fprintln(w, "  protect            Run isolated protection build (wallphp-native WPHP02/WPHP01 or sealed-envelope) with ZIP & live test")
-	fmt.Fprintln(w, "  auto-encrypt       1-click automated multi-file/folder/ZIP import, WPHP02 bytecode encryption, live test & ZIP export")
-	fmt.Fprintln(w, "  native-status      Inspect WALLPHP first-party Rust encoder & native PHP Zend extension (wallphp_loader)")
-	fmt.Fprintln(w, "  demo-live-native   Compile & encrypt PHP app to WPHP02 binary bytecode, run live HTTP server & 6-vector checks")
+	fmt.Fprintln(w, "  protect            Run isolated protection build (whalephp-native WPHP03 or sealed-envelope) with ZIP & live test")
+	fmt.Fprintln(w, "  auto-encrypt       1-click automated multi-file/folder/ZIP import, WPHP03 armored bytecode encryption & ZIP export")
+	fmt.Fprintln(w, "  native-status      Inspect WhalePHP first-party Rust encoder & native PHP Zend extension (whalephp)")
+	fmt.Fprintln(w, "  demo-live-native   Compile & encrypt PHP app to WPHP03 armored bytecode, run live HTTP server & 7-vector checks")
 	fmt.Fprintln(w, "  demo-live-php      Run portable zero-extension PHP encryption, HTTP 200 & 4-vector anti-tamper demo")
-	fmt.Fprintln(w, "  generate           Generate & natively verify a Laravel 13, Pure Modern PHP, Go, or Rust project (+ optional WPHP02 protect)")
+	fmt.Fprintln(w, "  audit-regulations  Verify a protected release directory against REG-01..REG-12 Anti-AI & Anti-RE controls")
+	fmt.Fprintln(w, "  generate           Generate & natively verify a Laravel 13, Pure Modern PHP, Go, or Rust project (+ optional WPHP03 protect)")
 	fmt.Fprintln(w, "  generate-laravel   Scaffold a hardened modular Laravel 13 project into an isolated output directory")
 	fmt.Fprintln(w, "  audit-laravel      Run read-only Laravel Security Guard (LSG-001..LSG-012 + AN-001..AN-007) audit")
 	fmt.Fprintln(w, "  demo-live-laravel  Run end-to-end Laravel 13 generation, protection, live CLI/Artisan/HTTP & 4/4 tamper demo")
@@ -126,10 +129,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  ai-directives      Generate and write multi-standard static AI opt-out directive bundle")
 	fmt.Fprintln(w, "  anti-null          Run static anti-nulling scanner (AN-001..AN-007) & optional Ed25519 manifest check")
 	fmt.Fprintln(w, "  plugins            List built-in verified plugins and deny-by-default capability scopes")
-	fmt.Fprintln(w, "  skills             Validate and list Workspace Agent Skills and WALLPHP Skill Packs")
+	fmt.Fprintln(w, "  skills             Validate and list Workspace Agent Skills and WhalePHP Skill Packs")
 	fmt.Fprintln(w, "  privacy            Display formal GDPR & 2026 CCPA/CPRA privacy summary and local-first defaults")
-	fmt.Fprintln(w, "  verify-license     Verify an Ed25519-signed WALLPHP entitlement JSON payload offline")
-	fmt.Fprintln(w, "  version            Print WALLPHP CLI version and runtime info")
+	fmt.Fprintln(w, "  verify-license     Verify an Ed25519-signed WhalePHP entitlement JSON payload offline")
+	fmt.Fprintln(w, "  version            Print WhalePHP CLI version and runtime info")
 }
 
 func cmdInspect(args []string, stdout, stderr io.Writer) int {

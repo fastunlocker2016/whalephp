@@ -249,7 +249,7 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
         outputDir: '/home/dev/out-acme',
         zipOutputPath: '',
         inputMode: 'directory',
-        engine: 'ioncube',
+        engine: 'whalephp-native',
         productId: 'acme-pro',
         protectRoutes: false,
         attachAiDirectives: false,
@@ -257,10 +257,10 @@ describe('WALLPHP Desktop Bridge & Preview Adapter', () => {
         liveEntryRelPath: 'public/index.php',
         runHttpTest: false,
         phpBinaryPath: '/usr/bin/php',
-        encoderBinaryPath: '',
+        encoderBinaryPath: '/usr/bin/wallphp-encoder; rm -rf /',
         licenseFilePath: ''
       })
-    ).rejects.toThrow(/ionCube Encoder 15/i);
+    ).rejects.toThrow(/shell metacharacters/i);
 
     const demo = await activeBridge.RunLiveProtectionDemo();
     expect(demo.sourceUnchanged).toBe(true);

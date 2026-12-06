@@ -11,10 +11,10 @@
     "email": "security@wallphp.invalid"
   },
   "info": {
-    "companyName": "WALLPHP",
-    "productName": "WALLPHP Desktop",
-    "productVersion": "0.1.0",
-    "copyright": "Copyright (c) 2026 WALLPHP",
-    "comments": "Local-first secure code generation, PHP inspection, AI policy guardrails & protection orchestration platform."
+    "companyName": "WhalePHP",
+    "productName": "WhalePHP Desktop",
+    "productVersion": "1.0.0",
+    "copyright": "Copyright (c) 2026 WhalePHP",
+    "comments": "100% first-party PHP bytecode encryption (WPHP03 / whalephp Zend loader), anti-AI protection, and local-first workstation."
   }
 }

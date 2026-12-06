@@ -50,7 +50,7 @@ fn parse_32_byte_hex(label: &str, raw: &str) -> Result<[u8; 32], String> {
 }
 
 fn read_secret_from_env_or_file(
-    env_var: &str,
+    env_vars: &[&str],
     file_path: Option<&str>,
     label: &str,
 ) -> Result<[u8; 32], String> {
@@ -61,20 +61,38 @@ fn read_secret_from_env_or_file(
         unsafe { cleanse(raw.as_bytes_mut()) };
         return res;
     }
-    if let Ok(mut raw) = env::var(env_var) {
-        let res = parse_32_byte_hex(label, &raw);
-        unsafe { cleanse(raw.as_bytes_mut()) };
-        return res;
+    for env_var in env_vars {
+        if let Ok(mut raw) = env::var(env_var) {
+            let res = parse_32_byte_hex(label, &raw);
+            unsafe { cleanse(raw.as_bytes_mut()) };
+            return res;
+        }
     }
     Err(format!(
         "missing {}: set {} env variable or pass file path",
-        label, env_var
+        label,
+        env_vars.join(" / ")
     ))
+}
+
+fn format_label_from_flags(flags: u32) -> &'static str {
+    if (flags
+        & (wallphp_crypto::format::FLAG_ARMORED_B64
+            | wallphp_crypto::format::FLAG_OPAQUE_PATH_HASH
+            | wallphp_crypto::format::FLAG_SEMANTIC_STRIPPED))
+        != 0
+    {
+        "WPHP03"
+    } else if (flags & wallphp_crypto::format::FLAG_BYTECODE_PAYLOAD) != 0 {
+        "WPHP02"
+    } else {
+        "WPHP01"
+    }
 }
 
 fn usage() {
     eprintln!(
-        "WALLPHP First-Party Native PHP Encoder (WPHP01)\n\
+        "WhalePHP First-Party Native PHP Encoder (v1.0.0 — WPHP03-Armored / WPHP02 / WPHP01)\n\
          Usage:\n\
            wallphp-encoder version\n\
            wallphp-encoder keygen [--key-id <id>]\n\
@@ -82,15 +100,21 @@ fn usage() {
            wallphp-encoder inspect --in <protected.php> [--public-key-hex <hex>]\n\
            wallphp-encoder verify  --in <protected.php> --actual-path <path> [--host <host>] [--php-version-id <id>]\n\
          \n\
+         WPHP03 Security Options:\n\
+           --bytecode             Seal precompiled WPHPBC02/WPHPBC03 binary AST bytecode\n\
+           --armored              Emit 7-bit ASCII armored /* WHALEPHP:B64:... WHALEPHP:END */ container\n\
+           --opaque-path-hash     Bind sha256:<hex> instead of plaintext rel_path (zero disk filename leak)\n\
+           --semantic-stripped    Mark WPHPBC03 AST local-variable semantic stripping active\n\
+         \n\
          Secrets (never passed via argv by default):\n\
-           WALLPHP_ENCODER_MASTER_KEY    64-char hex (32-byte AES-256 master key)\n\
-           WALLPHP_ENCODER_SIGNING_SEED  64-char hex (32-byte Ed25519 private signing seed)\n\
-           WALLPHP_ENCODER_PUBLIC_KEY    64-char hex (32-byte Ed25519 public key)"
+           WHALEPHP_ENCODER_MASTER_KEY / WALLPHP_ENCODER_MASTER_KEY       64-char hex (32-byte AES-256 master key)\n\
+           WHALEPHP_ENCODER_SIGNING_SEED / WALLPHP_ENCODER_SIGNING_SEED   64-char hex (32-byte Ed25519 private signing seed)\n\
+           WHALEPHP_ENCODER_PUBLIC_KEY / WALLPHP_ENCODER_PUBLIC_KEY       64-char hex (32-byte Ed25519 public key)"
     );
 }
 
 fn cmd_keygen(args: &[String]) -> Result<(), String> {
-    let mut key_id = "wallphp-native-v1".to_string();
+    let mut key_id = "whalephp-native-v1".to_string();
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--key-id" && i + 1 < args.len() {
@@ -121,16 +145,19 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
     let mut in_path = String::new();
     let mut out_path = String::new();
     let mut rel_path = String::new();
-    let mut product_id = "wallphp-app".to_string();
-    let mut key_id = "wallphp-native-v1".to_string();
+    let mut product_id = "whalephp-app".to_string();
+    let mut key_id = "whalephp-native-v1".to_string();
     let mut allowed_domain = String::new();
-    let mut min_php: u32 = 70400;
+    let mut min_php: u32 = 80100;
     let mut max_php: u32 = 89999;
     let mut expires_at: i64 = 0;
     let mut strict_runtime = true;
     let mut include_guard = true;
     let mut strip_comments = false;
     let mut payload_is_bytecode = false;
+    let mut opaque_path_hash = false;
+    let mut semantic_stripped = false;
+    let mut armored_b64 = false;
     let mut master_key_file: Option<String> = None;
     let mut seed_file: Option<String> = None;
 
@@ -205,6 +232,22 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
                 strip_comments = false;
                 i += 1;
             }
+            "--armored" => {
+                armored_b64 = true;
+                i += 1;
+            }
+            "--no-armored" => {
+                armored_b64 = false;
+                i += 1;
+            }
+            "--opaque-path-hash" => {
+                opaque_path_hash = true;
+                i += 1;
+            }
+            "--semantic-stripped" => {
+                semantic_stripped = true;
+                i += 1;
+            }
             "--master-key-file" => {
                 master_key_file = Some(next()?.clone());
                 i += 2;
@@ -229,12 +272,15 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
     }
 
     let mut master_key = read_secret_from_env_or_file(
-        "WALLPHP_ENCODER_MASTER_KEY",
+        &["WHALEPHP_ENCODER_MASTER_KEY", "WALLPHP_ENCODER_MASTER_KEY"],
         master_key_file.as_deref(),
         "master key",
     )?;
     let mut seed = read_secret_from_env_or_file(
-        "WALLPHP_ENCODER_SIGNING_SEED",
+        &[
+            "WHALEPHP_ENCODER_SIGNING_SEED",
+            "WALLPHP_ENCODER_SIGNING_SEED",
+        ],
         seed_file.as_deref(),
         "signing seed",
     )?;
@@ -256,6 +302,9 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
         include_php_guard_stub: include_guard,
         strip_comments,
         payload_is_bytecode,
+        opaque_path_hash,
+        semantic_stripped,
+        armored_b64,
     };
 
     let sealed_res = seal_php_source(&plaintext, &master_key, &seed, &opts);
@@ -273,15 +322,20 @@ fn cmd_encrypt(args: &[String]) -> Result<(), String> {
     fs::write(&out_path, &sealed)
         .map_err(|e| format!("unable to write output {}: {}", out_path, e))?;
 
-    let fmt_label = if payload_is_bytecode {
+    let fmt_label = if armored_b64 || opaque_path_hash || semantic_stripped {
+        "WPHP03"
+    } else if payload_is_bytecode {
         "WPHP02"
     } else {
         "WPHP01"
     };
     println!(
-        "{{\"status\":\"ok\",\"format\":\"{}\",\"bytecodePayload\":{},\"outputPath\":\"{}\",\"bytes\":{},\"productId\":\"{}\",\"relPath\":\"{}\",\"keyId\":\"{}\",\"publicKeyHex\":\"{}\",\"allowedDomain\":\"{}\",\"expiresAtUnix\":{},\"strictRuntime\":{},\"commentsStripped\":{}}}",
+        "{{\"status\":\"ok\",\"format\":\"{}\",\"bytecodePayload\":{},\"armoredB64\":{},\"opaquePathHash\":{},\"semanticStripped\":{},\"outputPath\":\"{}\",\"bytes\":{},\"productId\":\"{}\",\"relPath\":\"{}\",\"keyId\":\"{}\",\"publicKeyHex\":\"{}\",\"allowedDomain\":\"{}\",\"expiresAtUnix\":{},\"strictRuntime\":{},\"commentsStripped\":{}}}",
         fmt_label,
         payload_is_bytecode,
+        armored_b64,
+        opaque_path_hash,
+        semantic_stripped,
         json_escape(&out_path),
         sealed.len(),
         json_escape(&product_id),
@@ -319,18 +373,25 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
     let bytes = fs::read(&in_path).map_err(|e| format!("unable to read {}: {}", in_path, e))?;
     let pk = match pub_hex {
         Some(h) => Some(parse_32_byte_hex("public key", &h)?),
-        None => env::var("WALLPHP_ENCODER_PUBLIC_KEY")
+        None => env::var("WHALEPHP_ENCODER_PUBLIC_KEY")
+            .or_else(|_| env::var("WALLPHP_ENCODER_PUBLIC_KEY"))
             .ok()
             .map(|h| parse_32_byte_hex("public key", &h))
             .transpose()?,
     };
     let meta = inspect_frame(&bytes, pk.as_ref())?;
     let is_bc = (meta.flags & wallphp_crypto::format::FLAG_BYTECODE_PAYLOAD) != 0;
-    let fmt_label = if is_bc { "WPHP02" } else { "WPHP01" };
+    let is_armored = (meta.flags & wallphp_crypto::format::FLAG_ARMORED_B64) != 0;
+    let is_opaque = (meta.flags & wallphp_crypto::format::FLAG_OPAQUE_PATH_HASH) != 0;
+    let is_semantic = (meta.flags & wallphp_crypto::format::FLAG_SEMANTIC_STRIPPED) != 0;
+    let fmt_label = format_label_from_flags(meta.flags);
     println!(
-        "{{\"format\":\"{}\",\"bytecodePayload\":{},\"version\":{},\"flags\":{},\"minPhpVersionId\":{},\"maxPhpVersionId\":{},\"issuedAtUnix\":{},\"expiresAtUnix\":{},\"keyId\":\"{}\",\"productId\":\"{}\",\"relPath\":\"{}\",\"allowedDomain\":\"{}\",\"ciphertextLen\":{},\"hasPhpGuardStub\":{},\"signatureVerified\":{}}}",
+        "{{\"format\":\"{}\",\"bytecodePayload\":{},\"armoredB64\":{},\"opaquePathHash\":{},\"semanticStripped\":{},\"version\":{},\"flags\":{},\"minPhpVersionId\":{},\"maxPhpVersionId\":{},\"issuedAtUnix\":{},\"expiresAtUnix\":{},\"keyId\":\"{}\",\"productId\":\"{}\",\"relPath\":\"{}\",\"allowedDomain\":\"{}\",\"ciphertextLen\":{},\"hasPhpGuardStub\":{},\"signatureVerified\":{}}}",
         fmt_label,
         is_bc,
+        is_armored,
+        is_opaque,
+        is_semantic,
         meta.format_version,
         meta.flags,
         meta.min_php_version_id,
@@ -381,9 +442,16 @@ fn cmd_verify(args: &[String]) -> Result<(), String> {
         return Err("--in is required".to_string());
     }
     let bytes = fs::read(&in_path).map_err(|e| format!("unable to read {}: {}", in_path, e))?;
-    let mut master_key =
-        read_secret_from_env_or_file("WALLPHP_ENCODER_MASTER_KEY", None, "master key")?;
-    let pub_key = read_secret_from_env_or_file("WALLPHP_ENCODER_PUBLIC_KEY", None, "public key")?;
+    let mut master_key = read_secret_from_env_or_file(
+        &["WHALEPHP_ENCODER_MASTER_KEY", "WALLPHP_ENCODER_MASTER_KEY"],
+        None,
+        "master key",
+    )?;
+    let pub_key = read_secret_from_env_or_file(
+        &["WHALEPHP_ENCODER_PUBLIC_KEY", "WALLPHP_ENCODER_PUBLIC_KEY"],
+        None,
+        "public key",
+    )?;
     let ctx = OpenContext {
         php_version_id: php_ver,
         now_unix: now_unix_secs(),
@@ -394,7 +462,7 @@ fn cmd_verify(args: &[String]) -> Result<(), String> {
     cleanse(&mut master_key);
     let opened = res?;
     let is_bc = (opened.metadata.flags & wallphp_crypto::format::FLAG_BYTECODE_PAYLOAD) != 0;
-    let fmt_label = if is_bc { "WPHP02" } else { "WPHP01" };
+    let fmt_label = format_label_from_flags(opened.metadata.flags);
     println!(
         "{{\"verified\":true,\"format\":\"{}\",\"bytecodePayload\":{},\"productId\":\"{}\",\"relPath\":\"{}\",\"plaintextBytes\":{}}}",
         fmt_label,
@@ -414,7 +482,7 @@ fn main() {
     }
     let res = match args[0].as_str() {
         "version" => {
-            println!("wallphp-encoder 0.9.0 (WPHP02-Bytecode/WPHP01; Rust+OpenSSL3)");
+            println!("wallphp-encoder 1.0.0 (WPHP03-Armored/WPHP02/WPHP01; Rust+OpenSSL3)");
             Ok(())
         }
         "keygen" => cmd_keygen(&args[1..]),

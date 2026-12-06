@@ -51,7 +51,7 @@ jobs:
           }
           patterns = [
               ("PEM private key", re.compile(r"-----BEGIN " + r"(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY-----\r?\n[A-Za-z0-9+/=]{24,}")),
-              ("WALLPHP 64-hex secret", re.compile(r"\bWALLPHP_(?:NATIVE_KEY|ENVELOPE_KEY|ENCODER_MASTER_KEY|ENCODER_SIGNING_SEED)\s*[:=]\s*['\"]?[0-9a-fA-F]{64}")),
+              ("WALLPHP/WHALEPHP 64-hex secret", re.compile(r"\b(?:WALLPHP|WHALEPHP)_(?:MASTER_KEY|NATIVE_KEY|ENVELOPE_KEY|ENCODER_MASTER_KEY|ENCODER_SIGNING_SEED)\s*[:=]\s*['\"]?[0-9a-fA-F]{64}")),
               ("GitHub PAT", re.compile(r"\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b")),
               ("AWS Access Key ID", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
               ("Stripe live secret", re.compile(r"\bsk_live_[A-Za-z0-9]{16,}\b")),
@@ -84,55 +84,77 @@ jobs:
           print(f"OK: Scanned {len([f for f in files if f])} tracked files; zero leaked secrets found.")
           PY
 
-      - name: Verify authoritative VERSION synchronization across Go, Rust, C Zend loader & NSIS
+      - name: Verify authoritative VERSION synchronization across Go, Rust, C Zend loader, UI & NSIS
         run: |
           VER="$(tr -d '[:space:]' < VERSION)"
           echo "Authoritative VERSION: $VER"
           echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
           grep -Fq "Version   = \"$VER\"" internal/version/version.go
           grep -Fq "version = \"$VER\"" native/wallphp-crypto-rs/Cargo.toml
-          grep -Fq "WALLPHP-Native-Core/$VER" native/wallphp-crypto-rs/src/ffi.rs
+          grep -Fq "WhalePHP-Native-Core/$VER" native/wallphp-crypto-rs/src/ffi.rs
           grep -Fq "wallphp-encoder $VER" native/wallphp-crypto-rs/src/bin/wallphp_encoder.rs
           grep -Fq "#define PHP_WALLPHP_LOADER_VERSION \"$VER\"" native/wallphp-zend-ext/php_wallphp_loader.h
           grep -Fq "!define APP_VERSION \"$VER\"" packaging/windows/wallphp-installer.nsi
-          echo "OK: All native, Go, and installer version stamps match VERSION=$VER."
+          grep -Fq "\"version\": \"$VER\"" frontend/package.json
+          echo "OK: All native, Go, UI, and installer version stamps match VERSION=$VER."
 
-      - name: Verify AN-001..AN-007 anti-nulling & secret-leak detector via wallphp-cli
+      - name: Verify AN-001..AN-007 anti-nulling, secret-leak & REG-01..REG-12 auditor via wallphp-cli
         run: |
           mkdir -p frontend/dist
-          printf '<!doctype html>\n<title>WALLPHP CI placeholder</title>\n' > frontend/dist/index.html
+          printf '<!doctype html>\n<title>WhalePHP CI placeholder</title>\n' > frontend/dist/index.html
           go build -trimpath -buildvcs=false -o /tmp/wallphp-cli ./cmd/wallphp-cli
           /tmp/wallphp-cli version --json
           test_dir="$(mktemp -d)"
-          mkdir -p "$test_dir/clean" "$test_dir/leaked"
+          mkdir -p "$test_dir/clean" "$test_dir/leaked" "$test_dir/reg-pass"
           printf '<?php\ndeclare(strict_types=1);\necho "clean-ok";\n' > "$test_dir/clean/index.php"
           /tmp/wallphp-cli anti-null --root "$test_dir/clean" --json
+          cat > "$test_dir/reg-pass/protected.php" <<'PHP'
+          <?php
+          if (!extension_loaded('whalephp')) { exit(1); }
+          /* WHALEPHP:B64:eyJhbGciOiJFZDI1NTE5In0
+             eyJraWQiOiJrMSJ9
+             V1BIUDAxAQ==
+             WHALEPHP:END */
+          PHP
+          printf '{"version":"1.0.0","signature":"ok"}\n' > "$test_dir/reg-pass/manifest.sig.json"
+          printf 'User-agent: *\nDisallow: /\n' > "$test_dir/reg-pass/robots.txt"
+          reg_out="$(/tmp/wallphp-cli audit-regulations --target "$test_dir/reg-pass" --json)"
+          printf '%s\n' "$reg_out" | grep -Fq '"passed": true'
           printf 'WALLPHP_NATIVE_KEY=%064d\n' 1 > "$test_dir/leaked/leaked.env"
           set +e
           leak_out="$(/tmp/wallphp-cli anti-null --root "$test_dir/leaked" --json)"
           leak_rc=$?
+          /tmp/wallphp-cli audit-regulations --target "$test_dir/leaked" --json >/dev/null
+          reg_fail_rc=$?
           set -e
-          if [ "$leak_rc" -eq 0 ]; then
-            echo "ERROR: Expected AN-007 to reject leaked WALLPHP_NATIVE_KEY!" >&2
+          if [ "$leak_rc" -eq 0 ] || [ "$reg_fail_rc" -eq 0 ]; then
+            echo "ERROR: Expected AN-007 and audit-regulations to reject leaked directory!" >&2
             exit 1
           fi
           printf '%s\n' "$leak_out" | grep -Fq '"rule_id": "AN-007"'
           rm -rf "$test_dir" /tmp/wallphp-cli
-          echo "OK: AN-001..AN-007 detector verified (clean passed rc=0, AN-007 leak blocked rc=$leak_rc)."
+          echo "OK: AN-001..AN-007 & REG-01..REG-12 detectors verified (clean passed rc=0, leak blocked rc=$leak_rc/$reg_fail_rc)."
 
-      - name: Verify relative markdown links in README.md and docs/README.md
+      - name: Verify all relative markdown links in README.md, CHANGELOG.md, and docs/
         run: |
           python3 - <<'PY'
           import os, re, sys
 
           link_re = re.compile(r'\[[^\]]+\]\(([^)]+)\)')
+          md_files = ["README.md", "CHANGELOG.md", "docs/README.md"]
+          for root, _, fns in os.walk("docs"):
+              for fn in sorted(fns):
+                  if fn.endswith(".md"):
+                      p = os.path.join(root, fn)
+                      if p not in md_files:
+                          md_files.append(p)
           broken = []
-          for md_path in ["README.md", "docs/README.md"]:
+          for md_path in md_files:
               base_dir = os.path.dirname(os.path.abspath(md_path))
               text = open(md_path, "r", encoding="utf-8").read()
               for m in link_re.finditer(text):
                   target = m.group(1).strip()
-                  if target.startswith(("http://", "https://", "mailto:", "#")):
+                  if target.startswith(("http://", "https://", "mailto:", "#", "file://")):
                       continue
                   target_no_anchor = target.split("#", 1)[0]
                   if not target_no_anchor:
@@ -145,7 +167,7 @@ jobs:
               for b in broken:
                   print("  -", b, file=sys.stderr)
               sys.exit(1)
-          print("OK: All relative markdown links in README.md and docs/README.md resolved.")
+          print(f"OK: All relative markdown links across {len(md_files)} documentation files resolved.")
           PY
 
   go-and-rust-security:

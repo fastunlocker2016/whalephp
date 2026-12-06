@@ -197,7 +197,7 @@
     <div class="view-header-text">
       <h1 class="view-title">Runtime &amp; Engines</h1>
       <p class="view-subtitle">
-        Inspect Go, Rust, PHP, Composer, and Node.js compilers/runtimes, monitor WALLPHP's 100% first-party Native Engine (wallphp_loader), and verify CLI vs. Web/FPM PHP ABI axes.
+        Inspect Go, Rust, PHP, Composer, and Node.js compilers/runtimes, monitor WhalePHP's 100% first-party Native Engine (<span class="mono">whalephp</span> · WPHP03), and verify CLI vs. Web/FPM PHP ABI axes.
       </p>
     </div>
     <div class="view-actions">
@@ -587,12 +587,12 @@
     </section>
   {/if}
 
-  <!-- WALLPHP First-Party Native Engine & Multi-Version PHP Matrix -->
+  <!-- WhalePHP First-Party Native Engine & Multi-Version PHP Matrix -->
   {#if nativeStatus}
     <section aria-labelledby="wallphp-native-heading" style="display: flex; flex-direction: column; gap: 14px;">
       <div class="section-header" style="margin-bottom: 0;">
-        <h2 id="wallphp-native-heading" class="section-title">WALLPHP First-Party Native Engine (100% Proprietary — Zero Third-Party Licenses)</h2>
-        <span class="text-caption text-muted">Rust Crypto Core + Native C Zend Extension · Zero PHPcube / ionCube Required</span>
+        <h2 id="wallphp-native-heading" class="section-title">WhalePHP v1.0.0 First-Party Native Engine (100% Proprietary)</h2>
+        <span class="text-caption text-muted">Rust OpenSSL 3 Core + Native C Zend Extension (whalephp) · WPHP03 Armored Bytecode</span>
       </div>
 
       <Banner
@@ -605,7 +605,7 @@
         <article class="panel" aria-labelledby="native-engine-live-heading">
           <div class="section-header">
             <div>
-              <h3 id="native-engine-live-heading" class="section-title">WALLPHP Native Encoder &amp; Zend Loader</h3>
+              <h3 id="native-engine-live-heading" class="section-title">WhalePHP Native Encoder &amp; Zend Loader</h3>
               <div class="mono text-caption text-muted">{nativeStatus.format}</div>
             </div>
             <StatusBadge
@@ -623,7 +623,7 @@
                 </td>
               </tr>
               <tr>
-                <th>Native Zend Loader (wallphp_loader)</th>
+                <th>Native Zend Loader (whalephp)</th>
                 <td class="mono">
                   <StatusBadge status={nativeStatus.loaderReady ? 'Verified' : 'Planned'} label={nativeStatus.loaderReady ? `v${nativeStatus.loaderVersion} · PHP ${nativeStatus.phpVersion}` : 'Build for Target PHP ABI'} />
                 </td>
@@ -634,11 +634,11 @@
               </tr>
               <tr>
                 <th>Execution Mode</th>
-                <td class="mono">zend_compile_file -> WPHPBC02 zend_ast_process in RAM (userland eval: {nativeStatus.usesUserlandEval ? 'yes' : 'no'})</td>
+                <td class="mono">zend_compile_file -> WPHPBC03 zend_ast_process in RAM (userland eval: {nativeStatus.usesUserlandEval ? 'yes' : 'no'})</td>
               </tr>
               <tr>
-                <th>Strict Anti-Debugger Guard</th>
-                <td class="mono">{nativeStatus.strictRuntimeDefault ? 'Enabled (blocks xdebug, vld, uopz, runkit7, pcov, phpdbg, TracerPid)' : 'Configurable'}</td>
+                <th>Anti-Debugger &amp; CKL Revocation</th>
+                <td class="mono">{nativeStatus.strictRuntimeDefault ? 'Enabled (blocks xdebug, vld, uopz, runkit7, pcov, phpdbg, TracerPid + whalephp.revoked_keys)' : 'Configurable'}</td>
               </tr>
             </tbody>
           </table>
@@ -649,7 +649,7 @@
           <div class="section-header">
             <div>
               <h3 id="native-php-matrix-heading" class="section-title">Multi-Version PHP Support Matrix</h3>
-              <div class="mono text-caption text-muted">WPHP02 (WPHPBC02 binary bytecode) + WPHP01 · Per-minor ABI loader builds</div>
+              <div class="mono text-caption text-muted">WPHP03 Armored (WPHPBC03 Anti-AI Bytecode) · Per-minor ABI loader builds</div>
             </div>
             <StatusBadge status="Verified" label="PHP 8.1–8.5 Matrix" />
           </div>
@@ -666,28 +666,28 @@
                 <tr>
                   <td>
                     <div style="font-weight: 500;">Linux x86_64 NTS — PHP 8.1, 8.2, 8.3, 8.4, 8.5</div>
-                    <div class="text-caption text-secondary">Compiled per minor ABI (wallphp_loader_php8.x.so) &amp; live-tested over CLI + HTTP server</div>
+                    <div class="text-caption text-secondary">Compiled per minor ABI (whalephp_php8.x.so) &amp; live-tested over CLI + OPcache + HTTP server</div>
                   </td>
                   <td><StatusBadge status="Verified" /></td>
                 </tr>
                 <tr>
                   <td>
-                    <div style="font-weight: 500;">Linux x86_64 — PHP 7.4 &amp; PHP 8.0</div>
-                    <div class="text-caption text-secondary">Portable #if PHP_VERSION_ID guards included in wallphp_loader.c; build against EOL php-dev headers when required</div>
+                    <div style="font-weight: 500;">PHP Installer for Extensions (PIE)</div>
+                    <div class="text-caption text-secondary">composer.json (type: php-ext · ext-whalephp) + PHP 8.5 built-in OPcache zend_add_system_entropy()</div>
                   </td>
-                  <td><StatusBadge status="Planned" label="Source Ready" /></td>
+                  <td><StatusBadge status="Planned" label="PIE Ready" /></td>
                 </tr>
                 <tr>
                   <td>
-                    <div style="font-weight: 500;">Windows x64 NTS — PHP 8.3 &amp; 8.4 (.dll)</div>
-                    <div class="text-caption text-secondary">Rust encoder builds natively on Windows; config.w32 prepared for Windows PHP SDK DLL compilation</div>
+                    <div style="font-weight: 500;">Windows x64 NTS — PHP 8.1–8.5 (.dll)</div>
+                    <div class="text-caption text-secondary">Rust encoder builds natively on Windows; config.w32 prepared for php_whalephp.dll compilation</div>
                   </td>
                   <td><StatusBadge status="Planned" label="SDK Ready" /></td>
                 </tr>
                 <tr>
                   <td>
                     <div style="font-weight: 500;">Shared Hosting (No Custom Extensions)</div>
-                    <div class="text-caption text-secondary">Use WALLPHP Portable Envelope (WALLPHP-ENV-V1) — zero extensions beyond standard openssl + sodium</div>
+                    <div class="text-caption text-secondary">Use WhalePHP Portable Envelope (WALLPHP-ENV-V1) — zero extensions beyond standard openssl + sodium</div>
                   </td>
                   <td><StatusBadge status="Verified" label="Fallback Verified" /></td>
                 </tr>

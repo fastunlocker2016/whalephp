@@ -71,6 +71,6 @@ To cut a production release `vX.Y.Z`:
 Before making architectural changes, read [`AGENTS.md`](AGENTS.md), [`docs/README.md`](docs/README.md), and [`.agents/rules/`](.agents/rules/):
 
 - Separate code generation, PHP protection, runtime loading, packaging, and licensing.
-- Any new language, database, runtime, or service boundary requires an ADR under `docs/11-decisions/`.
+- Any new language, database, runtime, or service boundary requires an ADR under `docs/07-decisions/`.
 - Never commit compiled binaries, private signing keys, customer source, or third-party vendor loaders.
 - Never claim "100% security" or "100% compatibility" without exact reproducible test evidence.

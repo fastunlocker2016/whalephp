@@ -33,7 +33,7 @@ done <<< "$staged_files"
 
 # 2. Block leaked secrets in staged added lines (without ever printing secret values)
 pem_pat='-----BEGIN ''((RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY-----'
-wallphp_key_pat='WALLPHP_(NATIVE_KEY|ENVELOPE_KEY|ENCODER_MASTER_KEY|ENCODER_SIGNING_SEED)[[:space:]]*[:=][[:space:]]*["'"'"']?[0-9a-fA-F]{64}'
+wallphp_key_pat='(WALLPHP|WHALEPHP)_(MASTER_KEY|NATIVE_KEY|ENVELOPE_KEY|ENCODER_MASTER_KEY|ENCODER_SIGNING_SEED)[[:space:]]*[:=][[:space:]]*["'"'"']?[0-9a-fA-F]{64}'
 gh_pat='\b(ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b'
 aws_pat='\bAKIA[0-9A-Z]{16}\b'
 stripe_pat='\bsk_live_[A-Za-z0-9]{16,}\b'

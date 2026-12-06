@@ -19,6 +19,9 @@ extern "C" {
 #define WALLPHP_FLAG_TIME_LIMITED      (1u << 2)
 #define WALLPHP_FLAG_COMMENTS_STRIPPED (1u << 3)
 #define WALLPHP_FLAG_BYTECODE_PAYLOAD  (1u << 4)
+#define WALLPHP_FLAG_OPAQUE_PATH_HASH  (1u << 5)
+#define WALLPHP_FLAG_SEMANTIC_STRIPPED (1u << 6)
+#define WALLPHP_FLAG_ARMORED_B64       (1u << 7)
 
 const char *wallphp_native_version(void);
 

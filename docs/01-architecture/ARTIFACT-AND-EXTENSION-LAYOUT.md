@@ -3,7 +3,7 @@
 ## Application Binaries Are Not PHP Extensions
 WALLPHP desktop (`wallphp.exe` / `wallphp`), CLI (`wallphp-cli`), and Owner API (`wallphp-api`) are compiled **Go** applications, while `wallphp-encoder` is a **Rust** CLI binary. A PHP Zend runtime loader is a separate **native C ABI shared module** (`wallphp_loader.so` on Linux, `php_wallphp.dll` on Windows) linked statically against `libwallphp_crypto.a` / `wallphp_crypto.lib` and compiled against the exact PHP minor version's `ZEND_MODULE_API_NO`.
 
-See [ADR-0003](../11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md) and [ADR-0004](../11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md).
+See [ADR-0003](../07-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md) and [ADR-0004](../07-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md).
 
 ## Actual Repository Source Tree
 ```text
@@ -33,26 +33,25 @@ whalephp/
 │   ├── config/                             # Typed config & resource limit defaults
 │   ├── jobs/                               # Persistent cancellable job state machine
 │   ├── licensing/                          # Offline/online Ed25519 entitlement verifier
-│   ├── nativeengine/                       # First-party WPHP02/WPHP01 orchestrator & live PHP server demo
+│   ├── nativeengine/                       # First-party WPHP03/WPHP02/WPHP01 orchestrator & 7-vector live PHP demo
 │   ├── plugins/                            # Tier-1 adapter registry (planned Tier-2 wazero Wasm)
 │   ├── privacy/                            # GDPR/CCPA policy summary & secret redaction
 │   ├── project/                            # Read-only project registry & stack detector
 │   ├── protection/                         # Isolated protection builder, DefaultLaravelPolicy, WALLPHP-ENV-V1
 │   ├── report/                             # Deterministic JSON/Markdown report writer + SHA-256 check
-│   ├── runtimephp/                         # PHP CLI vs Web/FPM ABI & introspection inspector
+│   ├── runtimephp/                         # PHP CLI vs Web/FPM ABI inspector & CompatibilityStatus vocabulary
 │   ├── scanner/                            # Root-confined read-only filesystem scanner
 │   ├── skills/                             # Tier-1 Ed25519-signed Skill Pack verifier
 │   ├── storage/{sqlite,mysql}/             # pure-Go modernc.org/sqlite + MySQL 8.x schemas & repos
-│   ├── vendoradapter/                      # Optional legacy external adapter contracts (not required)
-│   └── version/                            # SemVer ldflags metadata
+│   └── version/                            # SemVer ldflags metadata (v1.0.0)
 ├── native/
-│   ├── wallphp-crypto-rs/                  # Zero-external-crate Rust WPHP02/WPHP01 crypto core + wallphp-encoder
-│   └── wallphp-zend-ext/                   # Narrow C PHP Zend extension (wallphp_loader.c, wallphp_bytecode.c, config.m4, config.w32)
+│   ├── wallphp-crypto-rs/                  # Zero-external-crate Rust WPHP03/WPHP02/WPHP01 crypto core + wallphp-encoder
+│   └── wallphp-zend-ext/                   # Narrow C PHP Zend extension (whalephp.so, wallphp_loader.c, wallphp_bytecode.c, config.m4, config.w32, composer.json)
 ├── packaging/
 │   └── windows/wallphp-installer.nsi       # NSIS 3 per-user Windows Auto-Installer
 ├── policies/ai-directives/                 # Canonical static AI opt-out templates
 ├── scripts/                                # Hook installer & build helper scripts
-├── docs/                                   # Canonical architecture, security, UX, roadmap & ADRs
+├── docs/                                   # 7 canonical documentation sections (01-architecture .. 07-decisions)
 └── .github/workflows/                      # ci.yml, security-scan.yml, release.yml
 ```
 
@@ -65,14 +64,14 @@ dist/
 ├── native/
 │   ├── wallphp-encoder                     # Linux x86_64 Rust encoder
 │   ├── wallphp-encoder.exe                 # Windows x64 Rust encoder
-│   └── wallphp_loader_php{8.1,8.2,8.3,8.4,8.5}.so  # Per-minor ABI Linux x86_64 NTS Zend loaders
+│   └── whalephp_php{8.1,8.2,8.3,8.4,8.5}.so # Per-minor ABI Linux x86_64 NTS Zend loaders
 └── checksums.sha256
 ```
 
 On developer workstations, automated imports and encrypted outputs live strictly outside source trees inside `~/.wallphp/{imports,encrypted,exports,vault}` with `0700`/`0600` permissions on `vault/`.
 
-## PHP Extension ABI Dimensions & `WPHPBC02` Bytecode Binding
-Every compiled `wallphp_loader` module and every `WPHP02` (`WPHPBC02`) bytecode payload records and enforces:
+## PHP Extension ABI Dimensions & `WPHPBC03` Bytecode Binding
+Every compiled `whalephp` module and every `WPHP03` (`WPHPBC03`) bytecode payload records and enforces:
 - Exact PHP minor version & `ZEND_MODULE_API_NO`:
   - PHP 8.1 → `20210902`
   - PHP 8.2 → `20220829`

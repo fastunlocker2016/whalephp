@@ -12,7 +12,8 @@ mod tests {
     use super::format::{
         hex_decode, hex_encode, host_matches_policy, inspect_frame, open_php_payload,
         path_matches_bound_rel, prepare_after_open_tag_source, seal_php_source, strip_php_comments,
-        OpenContext, SealOptions, FLAG_BYTECODE_PAYLOAD, FLAG_COMMENTS_STRIPPED,
+        OpenContext, SealOptions, FLAG_ARMORED_B64, FLAG_BYTECODE_PAYLOAD, FLAG_COMMENTS_STRIPPED,
+        FLAG_OPAQUE_PATH_HASH, FLAG_SEMANTIC_STRIPPED,
     };
     use super::openssl_ffi::{
         aes_256_gcm_decrypt, aes_256_gcm_encrypt, constant_time_eq, ed25519_keygen,
@@ -92,6 +93,9 @@ mod tests {
             include_php_guard_stub: true,
             strip_comments: false,
             payload_is_bytecode: false,
+            opaque_path_hash: false,
+            semantic_stripped: false,
+            armored_b64: false,
         }
     }
 
@@ -419,6 +423,176 @@ mod tests {
             assert_ne!(out_flags & FLAG_BYTECODE_PAYLOAD, 0);
             let slice = std::slice::from_raw_parts(out_buf, out_len);
             assert_eq!(slice, bc.as_slice());
+            wallphp_native_free_buffer(out_buf, out_len);
+        }
+    }
+
+    #[test]
+    fn test_wphp03_armored_b64_opaque_path_and_jose_claims_tamper() {
+        let (seed, pub_key) = ed25519_keygen().unwrap();
+        let mut master_key = [0u8; 32];
+        random_bytes(&mut master_key).unwrap();
+
+        let mut opts = sample_seal_opts();
+        opts.key_id = "tenant-acme-2026q4".to_string();
+        opts.product_id = "acme-billing".to_string();
+        opts.rel_path = "app/Services/SecretPricingEngine.php".to_string();
+        opts.allowed_domain = "localhost,*.acme.example".to_string();
+        opts.payload_is_bytecode = true;
+        opts.opaque_path_hash = true;
+        opts.semantic_stripped = true;
+        opts.armored_b64 = true;
+
+        // Valid WPHPBC03 binary payload
+        let mut bc = Vec::new();
+        bc.extend_from_slice(b"WPHPBC03");
+        bc.extend_from_slice(&20230831u32.to_le_bytes());
+        bc.extend_from_slice(&80306u32.to_le_bytes());
+        bc.extend_from_slice(&1u32.to_le_bytes());
+        bc.extend_from_slice(&[0x03, 0x00, 0x01, 0x02, 0x00, 0x00, 0xff]);
+
+        let sealed = seal_php_source(&bc, &master_key, &seed, &opts).unwrap();
+        let text = std::str::from_utf8(&sealed).expect("WPHP03 armored output must be pure UTF-8");
+
+        // 1. Pure 7-bit printable ASCII + newlines (immune to FTP ASCII/CRLF/NUL corruption)
+        assert!(
+            sealed
+                .iter()
+                .all(|&b| b == b'\n' || (0x20..=0x7e).contains(&b)),
+            "armored output contains non-ASCII or control bytes"
+        );
+        assert!(text.contains("if (!extension_loaded('whalephp'))"));
+        assert!(text.contains("/* WHALEPHP:B64:"));
+        assert!(text.contains("WHALEPHP:END */"));
+
+        // 2. Zero disk filename leakage (opaque sha256:<hex> bound instead of plaintext path)
+        assert!(!text.contains("SecretPricingEngine.php"));
+        assert!(!text.contains("app/Services"));
+
+        // 3. Inspect metadata & signature
+        let meta = inspect_frame(&sealed, Some(&pub_key)).unwrap();
+        assert_ne!(meta.flags & FLAG_BYTECODE_PAYLOAD, 0);
+        assert_ne!(meta.flags & FLAG_OPAQUE_PATH_HASH, 0);
+        assert_ne!(meta.flags & FLAG_SEMANTIC_STRIPPED, 0);
+        assert_ne!(meta.flags & FLAG_ARMORED_B64, 0);
+        assert!(meta.rel_path.starts_with("sha256:"));
+        assert_eq!(meta.rel_path.len(), 7 + 64);
+
+        // 4. Normal open with full Linux or Windows path matches opaque SHA-256 suffix
+        let ok_ctx = OpenContext {
+            php_version_id: 80306,
+            now_unix: 1_770_000_000,
+            runtime_host: "billing.acme.example:443",
+            actual_file_path: "/var/www/html/app/Services/SecretPricingEngine.php",
+        };
+        let opened = open_php_payload(&sealed, &master_key, &pub_key, &ok_ctx).unwrap();
+        assert_eq!(opened.plaintext.as_slice(), bc.as_slice());
+
+        let win_ctx = OpenContext {
+            actual_file_path: r"C:\inetpub\wwwroot\app\Services\SecretPricingEngine.php",
+            ..ok_ctx.clone()
+        };
+        assert!(open_php_payload(&sealed, &master_key, &pub_key, &win_ctx).is_ok());
+
+        // 5. Relocated filename must fail closed against opaque SHA-256 binding
+        let bad_path_ctx = OpenContext {
+            actual_file_path: "/var/www/html/app/Services/Renamed.php",
+            ..ok_ctx.clone()
+        };
+        assert!(open_php_payload(&sealed, &master_key, &pub_key, &bad_path_ctx).is_err());
+
+        // 6. Tamper 1 char in JOSE header line -> fail closed
+        let armor_idx = text.find("/* WHALEPHP:B64:").unwrap() + "/* WHALEPHP:B64:".len();
+        let mut tampered_jose = sealed.clone();
+        tampered_jose[armor_idx + 2] = if tampered_jose[armor_idx + 2] == b'A' {
+            b'B'
+        } else {
+            b'A'
+        };
+        assert!(open_php_payload(&tampered_jose, &master_key, &pub_key, &ok_ctx).is_err());
+
+        // 7. Tamper 1 char in Claims line -> fail closed
+        let after_jose = text[armor_idx..].find('\n').unwrap() + armor_idx + 1;
+        let claims_start = after_jose
+            + text[after_jose..]
+                .bytes()
+                .position(|b| !b.is_ascii_whitespace())
+                .unwrap();
+        let mut tampered_claims = sealed.clone();
+        tampered_claims[claims_start + 3] = if tampered_claims[claims_start + 3] == b'A' {
+            b'B'
+        } else {
+            b'A'
+        };
+        assert!(open_php_payload(&tampered_claims, &master_key, &pub_key, &ok_ctx).is_err());
+
+        // 8. Tamper 1 char in Base64 payload -> fail closed
+        let after_claims = text[claims_start..].find('\n').unwrap() + claims_start + 1;
+        let b64_start = after_claims
+            + text[after_claims..]
+                .bytes()
+                .position(|b| !b.is_ascii_whitespace())
+                .unwrap();
+        let mut tampered_b64 = sealed.clone();
+        tampered_b64[b64_start + 10] = if tampered_b64[b64_start + 10] == b'A' {
+            b'B'
+        } else {
+            b'A'
+        };
+        assert!(open_php_payload(&tampered_b64, &master_key, &pub_key, &ok_ctx).is_err());
+
+        // 9. C FFI has_magic, peek_key_id, and open_payload with strip_open_tag=1
+        let host_c = CString::new("billing.acme.example").unwrap();
+        let path_c = CString::new("/var/www/html/app/Services/SecretPricingEngine.php").unwrap();
+        let mut kid_buf = [0i8; 128];
+        let mut out_flags: u32 = 0;
+        let mut out_buf: *mut u8 = ptr::null_mut();
+        let mut out_len: usize = 0;
+        let mut err_buf = [0i8; 256];
+
+        unsafe {
+            assert_eq!(wallphp_native_has_magic(sealed.as_ptr(), sealed.len()), 1);
+            // Fast-path peek in C Zend loader reads only the first 512..1024 bytes!
+            let peek_len = sealed.len().min(512);
+            assert_eq!(wallphp_native_has_magic(sealed.as_ptr(), peek_len), 1);
+            assert_eq!(
+                wallphp_native_peek_key_id(
+                    sealed.as_ptr(),
+                    sealed.len(),
+                    kid_buf.as_mut_ptr(),
+                    kid_buf.len()
+                ),
+                WALLPHP_OK
+            );
+            assert_eq!(
+                CStr::from_ptr(kid_buf.as_ptr()).to_str().unwrap(),
+                "tenant-acme-2026q4"
+            );
+
+            let rc = wallphp_native_open_payload(
+                sealed.as_ptr(),
+                sealed.len(),
+                master_key.as_ptr(),
+                master_key.len(),
+                pub_key.as_ptr(),
+                pub_key.len(),
+                80306,
+                1_770_000_000,
+                host_c.as_ptr(),
+                path_c.as_ptr(),
+                1,
+                &mut out_flags,
+                &mut out_buf,
+                &mut out_len,
+                err_buf.as_mut_ptr(),
+                err_buf.len(),
+            );
+            assert_eq!(rc, WALLPHP_OK);
+            assert_ne!(out_flags & FLAG_BYTECODE_PAYLOAD, 0);
+            assert_ne!(out_flags & FLAG_ARMORED_B64, 0);
+            assert_ne!(out_flags & FLAG_OPAQUE_PATH_HASH, 0);
+            assert_ne!(out_flags & FLAG_SEMANTIC_STRIPPED, 0);
+            assert_eq!(std::slice::from_raw_parts(out_buf, out_len), bc.as_slice());
             wallphp_native_free_buffer(out_buf, out_len);
         }
     }

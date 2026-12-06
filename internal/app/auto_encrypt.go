@@ -109,13 +109,13 @@ func (a *DesktopApp) GetAutoWorkspaceInfo() (AutoWorkspaceInfo, error) {
 	recommended := string(protection.EngineSealedEnvelope)
 	reason := "Portable WALLPHP-ENV-V1 (AES-256-GCM + Ed25519) works immediately on Windows and Linux PHP without installing a local .so extension."
 	if nativeStatus.Ready && nativeStatus.BytecodeSupported {
-		recommended = string(protection.EngineWALLPHPNative)
-		reason = fmt.Sprintf("100%% first-party WALLPHP Native Bytecode Engine (WPHP02/%s · Rust encoder + wallphp_loader for PHP %s) is ready locally — zero PHP source in RAM and zero userland eval().", nativeStatus.BytecodeFormat, nativeStatus.PHPVersion)
+		recommended = string(protection.EngineWhalePHPNative)
+		reason = fmt.Sprintf("100%% first-party WhalePHP Native Bytecode Engine (WPHP03/%s · ext: whalephp for PHP %s) is ready locally — armored ASCII, zero source/docblocks/local-vars, CKL revocation, zero eval().", nativeStatus.BytecodeFormat, nativeStatus.PHPVersion)
 	} else if nativeStatus.Ready {
-		recommended = string(protection.EngineWALLPHPNative)
-		reason = fmt.Sprintf("100%% first-party WALLPHP Native Engine (WPHP01 · Rust encoder + wallphp_loader for PHP %s) is ready locally with zero userland eval().", nativeStatus.PHPVersion)
+		recommended = string(protection.EngineWhalePHPNative)
+		reason = fmt.Sprintf("100%% first-party WhalePHP Native Engine (WPHP03 · ext: whalephp for PHP %s) is ready locally with zero userland eval().", nativeStatus.PHPVersion)
 	} else if nativeStatus.EncoderReady {
-		reason = fmt.Sprintf("Rust wallphp-encoder is ready for WPHP02/WPHP01 builds (for Linux PHP 8.1–8.5 servers); Auto mode uses Portable Envelope locally so live PHP verification works immediately on %s.", runtime.GOOS)
+		reason = fmt.Sprintf("Rust wallphp-encoder is ready for WPHP03/WPHP02 builds (for Linux PHP 8.1–8.5 servers with whalephp.so); Auto mode uses Portable Envelope locally so live PHP verification works immediately on %s.", runtime.GOOS)
 	}
 
 	history := a.loadAutoEncryptHistory(ctx)
@@ -279,7 +279,7 @@ func (a *DesktopApp) AutoImportAndEncrypt(req AutoEncryptRequest) (AutoEncryptRe
 		return AutoEncryptResult{}, errors.New("no regular files were found in the imported selection")
 	}
 
-	// Step 2: Resolve active PHP binary & engine ("auto" | "wallphp-native" | "sealed-envelope").
+	// Step 2: Resolve active PHP binary & engine ("auto" | "whalephp-native" | "wallphp-native" | "sealed-envelope").
 	phpBin := a.resolveEffectivePHPBinary(ctx)
 	nativeStatus := nativeengine.Discover(ctx, a.repoRoot, phpBin)
 
@@ -293,29 +293,29 @@ func (a *DesktopApp) AutoImportAndEncrypt(req AutoEncryptRequest) (AutoEncryptRe
 	switch requestedEngine {
 	case "auto":
 		if nativeStatus.Ready {
-			selectedEngine = protection.EngineWALLPHPNative
-			selectionReason = fmt.Sprintf("Auto-selected 100%% first-party WALLPHP Native Engine (WPHP01 · wallphp_loader ready for PHP %s, zero eval()).", nativeStatus.PHPVersion)
+			selectedEngine = protection.EngineWhalePHPNative
+			selectionReason = fmt.Sprintf("Auto-selected 100%% first-party WhalePHP Native Engine (WPHP03/%s · ext: whalephp ready for PHP %s, zero eval()).", nativeStatus.BytecodeFormat, nativeStatus.PHPVersion)
 		} else {
 			selectedEngine = protection.EngineSealedEnvelope
-			selectionReason = fmt.Sprintf("Auto-selected WALLPHP Portable Envelope (WALLPHP-ENV-V1 · AES-256-GCM + Ed25519) for immediate zero-extension execution on %s.", runtime.GOOS)
+			selectionReason = fmt.Sprintf("Auto-selected WhalePHP Portable Envelope (WALLPHP-ENV-V1 · AES-256-GCM + Ed25519) for immediate zero-extension execution on %s.", runtime.GOOS)
 		}
-	case string(protection.EngineWALLPHPNative):
-		selectedEngine = protection.EngineWALLPHPNative
+	case string(protection.EngineWhalePHPNative), string(protection.EngineWALLPHPNative):
+		selectedEngine = protection.EngineWhalePHPNative
 		if !nativeStatus.EncoderReady {
 			_ = os.RemoveAll(importBatchDir)
-			return AutoEncryptResult{}, errors.New("WALLPHP Native Engine encoder (wallphp-encoder) was not found locally. Build it with `make build-native` or switch Engine to Auto / WALLPHP Portable Envelope")
+			return AutoEncryptResult{}, errors.New("WhalePHP Native Engine encoder (wallphp-encoder) was not found locally. Build it with `make build-native` or switch Engine to Auto / WhalePHP Portable Envelope")
 		}
 		if nativeStatus.LoaderReady {
-			selectionReason = fmt.Sprintf("Explicitly selected WALLPHP Native Engine (WPHP01 · PHP %s Zend loader ready locally).", nativeStatus.PHPVersion)
+			selectionReason = fmt.Sprintf("Explicitly selected WhalePHP Native Engine (WPHP03/%s · PHP %s whalephp Zend loader ready locally).", nativeStatus.BytecodeFormat, nativeStatus.PHPVersion)
 		} else {
-			selectionReason = "Explicitly selected WALLPHP Native Engine (WPHP01 · encrypted artifacts ready for Linux PHP 8.1–8.5 servers with wallphp_loader.so)."
+			selectionReason = "Explicitly selected WhalePHP Native Engine (WPHP03 · encrypted artifacts ready for Linux PHP 8.1–8.5 servers with whalephp.so)."
 		}
 	case string(protection.EngineSealedEnvelope):
 		selectedEngine = protection.EngineSealedEnvelope
-		selectionReason = "Explicitly selected WALLPHP Portable Envelope (WALLPHP-ENV-V1 · zero-extension AES-256-GCM + Ed25519)."
+		selectionReason = "Explicitly selected WhalePHP Portable Envelope (WALLPHP-ENV-V1 · zero-extension AES-256-GCM + Ed25519)."
 	default:
 		_ = os.RemoveAll(importBatchDir)
-		return AutoEncryptResult{}, fmt.Errorf("unsupported automated engine %q (supported: auto, wallphp-native, sealed-envelope)", req.Engine)
+		return AutoEncryptResult{}, fmt.Errorf("unsupported automated engine %q (supported: auto, whalephp-native, sealed-envelope)", req.Engine)
 	}
 
 	// Step 3: Auto-detect Laravel project vs Standalone / Multi-File PHP batch.
@@ -411,6 +411,7 @@ func (a *DesktopApp) AutoImportAndEncrypt(req AutoEncryptRequest) (AutoEncryptRe
 		SourcePath:          importBatchDir,
 		OutputDir:           outputBatchDir,
 		OutputZIPPath:       zipOutPath,
+		ManifestOutPath:     filepath.Join(exportsDir, batchID+"-manifest.sig.json"),
 		Engine:              selectedEngine,
 		Policy:              pol,
 		EnvelopeKey:         aesKey,
@@ -472,7 +473,7 @@ func (a *DesktopApp) AutoImportAndEncrypt(req AutoEncryptRequest) (AutoEncryptRe
 
 	// Step 9: Run live PHP execution + anti-tamper verification on the encrypted output!
 	if runLive && entryRel != "" {
-		if selectedEngine == protection.EngineWALLPHPNative {
+		if protection.IsNativeEngine(selectedEngine) {
 			nativeRep, nErr := nativeengine.ValidateLiveNativeBuild(ctx, nativeengine.LiveNativeValidationRequest{
 				WorkspaceRoot:     a.repoRoot,
 				PHPBinary:         phpBin,
@@ -1001,8 +1002,10 @@ func inspectEncryptedArtifacts(
 			zeroPlaintextOK = false
 			continue
 		}
-		if engine == protection.EngineWALLPHPNative {
-			if !bytes.Contains(encBytes, []byte("WPHP01")) || !bytes.Contains(encBytes, []byte("__halt_compiler();")) {
+		if protection.IsNativeEngine(engine) {
+			isArmored := bytes.Contains(encBytes, []byte("/* WHALEPHP:B64:")) && bytes.Contains(encBytes, []byte("WHALEPHP:END */"))
+			isLegacy := bytes.Contains(encBytes, []byte("WPHP01")) && bytes.Contains(encBytes, []byte("__halt_compiler();"))
+			if !isArmored && !isLegacy {
 				zeroPlaintextOK = false
 			}
 		} else {
@@ -1033,7 +1036,7 @@ func inspectEncryptedArtifacts(
 		}
 	}
 	if raw, err := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(previewRel))); err == nil {
-		previewSnippet = sanitizePreviewBytes(raw, 340)
+		previewSnippet = sanitizePreviewBytes(raw, 680)
 	}
 	return zeroPlaintextOK, previewRel, previewSnippet
 }
@@ -1054,7 +1057,7 @@ func sanitizePreviewBytes(raw []byte, maxChars int) string {
 		}
 	}
 	if len(raw) > maxChars {
-		sb.WriteString(" ... [binary ciphertext]")
+		sb.WriteString(" ... [WPHP03 ciphertext]")
 	}
 	return sb.String()
 }
@@ -1082,25 +1085,25 @@ func writeBatchVaultFiles(
 	var guide strings.Builder
 	var runHint string
 
-	envContent.WriteString("# WALLPHP Automated Runtime Key Vault (Owner-Only 0600 — NEVER commit or place inside webroot)\n")
+	envContent.WriteString("# WhalePHP Automated Runtime Key Vault (Owner-Only 0600 — NEVER commit or place inside webroot)\n")
 	envContent.WriteString(fmt.Sprintf("# Batch ID: %s | Engine: %s\n", batchID, engine))
 
-	if engine == protection.EngineWALLPHPNative {
-		envContent.WriteString(fmt.Sprintf("WALLPHP_NATIVE_KEY=%s\n", masterKeyHex))
-		envContent.WriteString(fmt.Sprintf("WALLPHP_PUBLIC_KEY=%s\n", publicKeyHex))
+	if protection.IsNativeEngine(engine) {
+		envContent.WriteString(fmt.Sprintf("WHALEPHP_MASTER_KEY=%s\n", masterKeyHex))
+		envContent.WriteString(fmt.Sprintf("WHALEPHP_PUBLIC_KEY=%s\n", publicKeyHex))
 		if strings.TrimSpace(allowedDomain) != "" {
 			firstHost := strings.TrimSpace(strings.Split(allowedDomain, ",")[0])
-			envContent.WriteString(fmt.Sprintf("WALLPHP_SERVER_HOST=%s\n", firstHost))
+			envContent.WriteString(fmt.Sprintf("WHALEPHP_SERVER_HOST=%s\n", firstHost))
 		}
 		if loaderPath != "" {
-			envContent.WriteString(fmt.Sprintf("WALLPHP_LOADER_PATH=%s\n", loaderPath))
+			envContent.WriteString(fmt.Sprintf("WHALEPHP_LOADER_PATH=%s\n", loaderPath))
 		}
 		if runtime.GOOS == "windows" {
-			runHint = fmt.Sprintf(`# Load keys from %q into environment, then deploy %q to Linux PHP 8.1-8.5 with wallphp_loader.so`, vaultEnvPath, zipPath)
+			runHint = fmt.Sprintf(`# Load keys from %q into environment, then deploy %q to Linux PHP 8.1-8.5 with whalephp.so`, vaultEnvPath, zipPath)
 		} else {
 			extArg := loaderPath
 			if extArg == "" {
-				extArg = "wallphp_loader.so"
+				extArg = "whalephp.so"
 			}
 			runHint = fmt.Sprintf(`set -a; source %q; set +a; php -d extension=%q %q`, vaultEnvPath, extArg, entryFull)
 		}

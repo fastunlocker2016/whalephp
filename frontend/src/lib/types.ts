@@ -180,10 +180,10 @@ export interface VendorCapabilityRow {
 }
 
 export interface VendorPreflightCard {
-  id: 'phpcube' | 'ioncube';
+  id: string;
   name: string;
   versionLabel: string;
-  installStatus: 'Not Detected' | 'Detected — Unverified' | 'Ready';
+  installStatus: string;
   licensePrerequisiteState: string;
   overallStatus: CompatibilityStatus;
   architectureNotes: string;
@@ -361,7 +361,7 @@ export interface PrivacyPolicyResponse {
 }
 
 export type ProtectionInputMode = 'directory' | 'single_file' | 'zip';
-export type ProtectionEngine = 'wallphp-native' | 'sealed-envelope' | 'phpcube' | 'ioncube';
+export type ProtectionEngine = 'whalephp-native' | 'wallphp-native' | 'sealed-envelope';
 export type ProtectionDisposition =
   | 'protected'
   | 'intentionally_readable'

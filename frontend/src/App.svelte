@@ -192,7 +192,7 @@
         <span class="brand-glyph">
           <Icon name="shield" size={14} />
         </span>
-        <span>WALLPHP</span>
+        <span>WhalePHP</span>
       </div>
 
       <span class="topbar-divider" aria-hidden="true"></span>
@@ -220,7 +220,7 @@
         title={runtimeMode === 'wails'
           ? 'Connected to Wails Go DesktopApp runtime'
           : runtimeMode === 'live-rpc'
-            ? 'Connected to local WALLPHP Go core over loopback HTTP RPC (/api/rpc)'
+            ? 'Connected to local WhalePHP Go core over loopback HTTP RPC (/api/rpc)'
             : 'Running standalone outside Wails using deterministic local fixtures'}
       >
         <span>{runtimeModeLabel}</span>
@@ -272,7 +272,7 @@
       </div>
 
       <div class="nav-footer">
-        <div class="nav-footer-text mono">v0.9.0 · SQLite Local</div>
+        <div class="nav-footer-text mono">v1.0.0 · SQLite Local</div>
         <div class="nav-footer-text">AI Egress: Blocked</div>
       </div>
     </nav>
@@ -328,7 +328,7 @@
   <!-- Bottom Status Strip -->
   <footer class="status-bar" aria-label="Workspace status bar">
     <div class="status-bar-group">
-      <span class="mono">WALLPHP v0.9.0</span>
+      <span class="mono">WhalePHP v1.0.0</span>
       <span>·</span>
       <span>{runtimeModeLabel}</span>
     </div>

@@ -6,10 +6,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.0.0] — WhalePHP `WPHP03` ASCII-Armored Bytecode Engine, `whalephp` Zend Module & Complete Repository Cleanup
+
+### Added
+- **ASCII-Armored `WPHP03` Protected File Format ([`WHALEPHP-FORMAT-SPEC.md`](docs/02-encryption/WHALEPHP-FORMAT-SPEC.md), [ADR-0006](docs/07-decisions/ADR-0006-whalephp-v1-armored-wphp03-and-repo-reorg.md)):**
+  - 100% printable 7-bit ASCII PHP wrapper (`if (!extension_loaded('whalephp')) ... /* WHALEPHP:B64:<JOSE> <CLAIMS> <76-char Base64> WHALEPHP:END */`) immune to FTP ASCII-mode corruption, Git CRLF rewriting, and NUL-byte scanner false positives.
+  - Constant-time (`CRYPTO_memcmp`) anti-tamper verification binding the ASCII JOSE Header and Claims summary to the Ed25519-signed binary frame before AES-256-GCM decryption (`FLAG_ARMORED_B64 = 1 << 7`).
+  - Opaque `sha256:<hex>` relative-path binding (`FLAG_OPAQUE_PATH_HASH = 1 << 5`) eliminating plaintext filenames from on-disk headers while still rejecting file swapping/relocation fail-closed.
+  - Backward-compatible runtime loading of legacy `WPHP02` and `WPHP01` artifacts.
+- **Anti-AI `WPHPBC03` Semantic-Stripped Binary Zend AST-Bytecode (`native/wallphp-zend-ext/wallphp_bytecode.c`):**
+  - Read-only deterministic scope-safe local-variable alpha-renaming (`$unitPriceCents` → `$_w0`, zero AST mutation) preserving parameters, named arguments, `$this`, superglobals, closure `use`, `static` locals, attributes, and automatic per-scope safety bailout on `$$var`/`global`/`include`/`eval`/arrow-fn/`compact`/`extract`/`get_defined_vars`/`parse_str`.
+- **Canonical `whalephp` PHP Zend Extension (`v1.0.0`):**
+  - Registered PHP module name **`whalephp`** (`extension_loaded('whalephp') === true`), `whalephp_version/abi/info/compile_bytecode()` functions (+ backward-compatible `wallphp_loader_*` aliases), and `whalephp.*` INI directives (+ distinct legacy `wallphp.*` aliases).
+  - **Fail-Closed CKL Key Revocation (`whalephp.revoked_keys`, `WHALEPHP_REVOKED_KEYS`, `revoked.<id>=1` in `key_file`):** Immediately rejects revoked `key_id`s before key lookup or decryption (verified as attack vector **7/7** in live `demo-live-native` & CI).
+  - **OPcache File-Cache Isolation:** Injects `zend_add_system_entropy("whalephp", "format", "WPHP03-1.0.0", 12)` into `zend_system_id`.
+  - **PIE Distribution Metadata:** Added `native/wallphp-zend-ext/composer.json` (`type: "php-ext"`, `"extension-name": "whalephp"`).
+- **Automated `REG-01`–`REG-12` Compliance Auditor (`internal/aipolicy/regulations.go`, `wallphp-cli audit-regulations`):** Verifies armored `WPHP03` framing, opaque path hashing, semantic stripping, CKL/keyring hygiene, AI directives, and anti-nulling compliance (`AN-001`–`AN-007` updated for `WPHP03` armor offset handling).
+
+### Changed
+- **Documentation Reorganization (24 Directories → 7 Clean Canonical Directories):** Consolidated all documentation into `docs/01-architecture/`, `docs/02-encryption/`, `docs/03-security/`, `docs/04-platforms/`, `docs/05-testing/`, `docs/06-roadmap/`, and `docs/07-decisions/`, removing obsolete phase/draft duplicates and fixing all cross-references.
+- **Desktop UI (`frontend/` v1.0.0):** Updated Protection Studio, Runtime & Engines, Code Studio, and Billing views for WhalePHP `v1.0.0`, `whalephp` extension, `WPHP03` armored preview, and 7/7 live fail-closed verification.
+- **Synchronized `VERSION` (`1.0.0`)** across Go, Rust (`WhalePHP-Native-Core/1.0.0`), C (`PHP_WALLPHP_LOADER_VERSION`), Wails, Svelte frontend, and Windows NSIS installer.
+
+### Removed
+- **Deleted `internal/vendoradapter/`:** Permanently removed ~140 KB of obsolete third-party PHPcube/ionCube adapter code, registries, and fixtures as well as `EnginePHPcube` / `EngineIonCube` constants; replaced canonical compatibility vocabulary cleanly in `internal/runtimephp/status.go`.
+
+---
+
 ## [0.9.0] — Automated Native Binary PHP Bytecode (`WPHP02`/`WPHPBC02`), 4-Language Code Studio & Plan Reconciliation (Phase 9)
 
 ### Added
-- **Automated First-Party Native Binary PHP Bytecode Engine (`WPHP02` / `WPHPBC02`, [ADR-0004](docs/11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)):**
+- **Automated First-Party Native Binary PHP Bytecode Engine (`WPHP02` / `WPHPBC02`, [ADR-0004](docs/07-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)):**
   - **Rust Cryptographic Core (`wallphp-crypto-rs` v0.9.0):** Added `FLAG_BYTECODE_PAYLOAD` (`1 << 4`), `WPHPBC02` inner binary magic validation, `--bytecode` CLI mode (`WPHP02` JSON metadata), and binary-safe FFI handling (skips comment stripping and PHP 8.1 open-tag stripping when `FLAG_BYTECODE_PAYLOAD` is set).
   - **Native PHP Zend Extension (`wallphp_loader` v0.9.0):** Added `wallphp_bytecode.c` / `wallphp_bytecode.h` implementing a bounds-checked binary Zend AST-bytecode serializer/deserializer (`WPHPBC02`, `max_depth=512`, `max_nodes=200000`, `max_string=8MiB`, strict `ZEND_MODULE_API_NO` verification, docblock stripping, PHP 8.1–8.5 compatibility including PHP 8.5 `ZEND_AST_CALLABLE_CONVERT` / `zend_ast_fcc`), `zend_ast_process` compiler hook (`wallphp_ast_process_hook`), and `wallphp_loader_compile_bytecode()` — zero PHP source text stored on disk or decrypted in RAM at runtime.
   - **Go Automated Bytecode Pipeline (`internal/nativeengine`):** Automatically precompiles eligible `.php` files to `WPHPBC02` and seals them into `WPHP02` frames inside `Adapter.Encode` (safely falling back to `WPHP01` only for files containing `__halt_compiler()`), with live PHP + OPcache + ABI-mismatch fail-closed tests (`TestLiveNativeBytecodeWPHP02AndABIMismatch`).
@@ -19,7 +46,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Supports 1-click **`AutoProtectBytecode`** (`--protect-bytecode`) directly from Code Studio for PHP and Laravel outputs into verified `WPHP02` bytecode + SHA-256 ZIP + `0600` key vault.
   - Added 3 new Desktop/HTTP-RPC bridge methods (`PlanProjectGeneration`, `GenerateMultiLangProject`, `VerifyGeneratedProject` -> **41 total RPC methods**), `wallphp-cli generate` subcommand, and Tab 4 **Multi-Language Studio (PHP · Go · Rust · Laravel)** in `CodeStudioView.svelte`.
 - **Architecture & Documentation Reconciliation:**
-  - Authored [ADR-0004](docs/11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md) and corrected all 11 documentation errors/contradictions across `docs/` (exact little-endian `WPHP01`/`WPHP02` wire layout, exact `AN-001`–`AN-007` table, actual repository tree, Phase M01 completion status, unified `ENGINEERING-PLAN.md` & `ENGINEERING-MIND-MAP.md`, PHP 8.5 ABI `20250925` in `COMPATIBILITY-MATRIX.md`, `REVERSE-ENGINEERING-THREATS.md`, `CODE-GENERATION.md`, `ROADMAP.md`, and `docs/README.md`).
+  - Authored [ADR-0004](docs/07-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md) and corrected all 11 documentation errors/contradictions across `docs/` (exact little-endian `WPHP01`/`WPHP02` wire layout, exact `AN-001`–`AN-007` table, actual repository tree, Phase M01 completion status, unified `ENGINEERING-PLAN.md` & `ENGINEERING-MIND-MAP.md`, PHP 8.5 ABI `20250925` in `COMPATIBILITY-MATRIX.md`, `REVERSE-ENGINEERING-THREATS.md`, `CODE-GENERATION.md`, `ROADMAP.md`, and `docs/README.md`).
 
 ---
 
@@ -60,7 +87,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - First-party Rust cryptographic core (`native/wallphp-crypto-rs`) implementing `WPHP01` (AES-256-GCM + Ed25519 + HKDF-SHA256 via vetted OpenSSL 3 `libcrypto`, `OPENSSL_cleanse` zeroization, zero external crate dependencies).
 - First-party C PHP Zend loader extension (`native/wallphp-zend-ext`) hooking `zend_compile_file()` directly into Zend opcodes in RAM with zero userland `eval()` and zero temporary plaintext files.
 - Verified across **PHP 8.1, 8.2, 8.3, 8.4, and 8.5** on Ubuntu (`ubuntu-latest`) with live HTTP 200, OPcache compatibility, and 6/6 fail-closed attack vectors (bit-flip, wrong key, expired license, unauthorized domain, path relocation, missing loader).
-- Documented in `docs/11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md`.
+- Documented in `docs/07-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md`.
 
 ---
 

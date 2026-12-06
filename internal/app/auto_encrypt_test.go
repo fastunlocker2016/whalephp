@@ -59,7 +59,7 @@ func TestAutoImportAndEncrypt_MultiFileLiveEndToEnd(t *testing.T) {
 	if wsInfo.ImportsDir == "" || wsInfo.EncryptedDir == "" || wsInfo.ExportsDir == "" || wsInfo.VaultDir == "" {
 		t.Fatalf("expected all managed dirs populated, got %+v", wsInfo)
 	}
-	if wsInfo.RecommendedEngine != "wallphp-native" && wsInfo.RecommendedEngine != "sealed-envelope" {
+	if wsInfo.RecommendedEngine != "whalephp-native" && wsInfo.RecommendedEngine != "wallphp-native" && wsInfo.RecommendedEngine != "sealed-envelope" {
 		t.Fatalf("unexpected recommended engine %q", wsInfo.RecommendedEngine)
 	}
 

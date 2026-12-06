@@ -1,93 +1,73 @@
-# WALLPHP Documentation (`v0.9.0`)
+# WhalePHP Documentation (`v1.0.0`)
 
-This is the canonical product, architecture, UX, security, privacy, billing, skill/plugin, native PHP bytecode engine, 4-language code generation, version control, implementation, and release specification index for **WALLPHP**.
+Welcome to the canonical documentation hub for **WhalePHP** (`fastunlocker2016/whalephp`), a **100% first-party, independent PHP encryption, native bytecode protection, multi-language code generation, and security governance platform**.
 
-## Release Governance, Version Control & Security Policy
-
-- [Security & anti-leak policy](../SECURITY.md)
-- [Changelog (SemVer)](../CHANGELOG.md)
-- [Contributing & release tagging guide](../CONTRIBUTING.md)
-- [Authoritative `VERSION` file](../VERSION)
-- [Local anti-leak pre-commit hook](../.githooks/pre-commit) & [installer script](../scripts/install-git-hooks.sh)
-- [CI workflow](../.github/workflows/ci.yml) | [Security & leak scan workflow](../.github/workflows/security-scan.yml) | [SemVer release workflow](../.github/workflows/release.yml)
-
-## Product & Core Architecture
-
-- [Product charter](00-product/PRODUCT-CHARTER.md)
-- [Project overview](00-PROJECT-OVERVIEW/README.md)
-- [System architecture](01-architecture/SYSTEM-ARCHITECTURE.md)
-- [Design architecture overview](01-DESIGN/ARCHITECTURE.md)
-- [Engine design](01-architecture/ENGINE-DESIGN.md)
-- [Artifact and extension layout](01-architecture/ARTIFACT-AND-EXTENSION-LAYOUT.md)
-- [Payment and billing system](01-architecture/PAYMENT-AND-BILLING-SYSTEM.md)
-- [Skill and plugin system](01-architecture/SKILL-AND-PLUGIN-SYSTEM.md)
-- [Technology stack](02-INFRASTRUCTURE/TECHNOLOGY-STACK.md)
-- [Infrastructure architecture](02-INFRASTRUCTURE/INFRASTRUCTURE.md)
-- [Database design (SQLite + MySQL)](02-INFRASTRUCTURE/DATABASE.md)
-
-## Desktop UX & Design System
-
-- [Desktop UI/UX specification](01-DESIGN/UI-UX.md)
-- [Desktop design system](01-DESIGN/DESIGN-SYSTEM.md)
-
-## Pipelines, Platforms & Testing
-
-- [Code generation (Laravel 13, Pure Modern PHP, Go, Rust)](02-code-generation/CODE-GENERATION.md)
-- [Protection pipeline (`WPHP02` Binary Bytecode, `WPHP01`, `WALLPHP-ENV-V1`)](03-protection/PROTECTION-PIPELINE.md)
-- [Live Before & After Encryption Demo (`WPHPBC02` / `WPHP02` / Phase 10 `WPHP03`)](03-protection/ENCRYPTION-DEMO-BEFORE-AFTER.md)
-- [Platform compatibility matrix](04-platforms/COMPATIBILITY-MATRIX.md)
-- [Engine compatibility evidence registry](07-REFERENCES/ENGINE-COMPATIBILITY.md)
-- [Testing strategy](06-testing/TEST-STRATEGY.md)
-
-## Security, Privacy & AI Policy
-
-- [Threat model](05-security/THREAT-MODEL.md)
-- [Anti-AI Decoding, Anti-Reverse-Engineering & Catastrophe-Prevention Regulations (`REG-01`–`REG-12`)](05-security/ANTI-AI-AND-ANTI-RE-REGULATIONS.md)
-- [Security engineering requirements](06-SECURITY/SECURITY.md)
-- [AI protection and anti-nulling specification (`AN-001`–`AN-007`)](05-security/AI-PROTECTION-AND-ANTI-NULLING.md)
-- [Formal privacy policy (GDPR & 2026 CCPA/CPRA)](05-security/PRIVACY-POLICY.md)
-- [Public privacy summary](../PRIVACY.md)
-- [Repository AI ignore policy](../.aiignore)
-- [AI directive template: `robots.txt`](../policies/ai-directives/robots.txt)
-- [AI directive template: `/.well-known/ai.txt`](../policies/ai-directives/well-known/ai.txt)
-- [AI directive template: `/.well-known/ai.json`](../policies/ai-directives/well-known/ai.json)
-- [AI directive template: `/.well-known/tdmrep.json`](../policies/ai-directives/well-known/tdmrep.json)
-- [AI directive template: IDE ignore pack](../policies/ai-directives/ide-ignore.template)
-
-## Implementation Plans, Phases & Roadmap
-
-- [Master engineering plan](07-implementation/ENGINEERING-PLAN.md)
-- [Engineering mind map](07-implementation/ENGINEERING-MIND-MAP.md)
-- [Phase 1 implementation blueprint](07-implementation/PHASE-1-IMPLEMENTATION-BLUEPRINT.md)
-- [Canonical Roadmap](08-roadmap/ROADMAP.md) & [Roadmap summary](ROADMAP.md)
-- [Phase M01 — Foundation (Completed)](01-PHASE-M01-FOUNDATION/README.md)
-- [Phase M02 — First-Party & Adapter Engine Contracts](02-PHASE-M02-ENGINE-ADAPTERS/README.md)
-- [Phase M03 — Isolated Protected Builds](03-PHASE-M03-PROTECTED-BUILDS/README.md)
-- [Phase M04 — PHP Compatibility Matrix](04-PHASE-M04-PHP-COMPATIBILITY/README.md) & [PHP 8.x Compatibility Plan](04-PHASE-M04-PHP-COMPATIBILITY/MVP-PLAN.md)
-- [Phase M05 — Owner Licensing & Signed Releases](05-PHASE-M05-LICENSING-RELEASE/README.md)
-
-## Research, Operations & Architecture Decisions
-
-- [Vendor research](09-research/VENDOR-AND-MARKET-RESEARCH.md)
-- [Reverse-engineering threat analysis](09-research/REVERSE-ENGINEERING-THREATS.md)
-- [Deployment profiles & production hardening](10-operations/DEPLOYMENT-PROFILES.md)
-- [ADR-0001: Platform boundaries](11-decisions/ADR-0001-platform-boundaries.md)
-- [ADR-0002: Payments, plugins, tooling, and AI policy](11-decisions/ADR-0002-payments-plugins-ai-policy.md)
-- [ADR-0003: First-party native PHP encryption engine & Rust core](11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)
-- [ADR-0004: Native binary PHP bytecode (`WPHP02`) & multi-language Code Studio](11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)
-- [ADR-0005: Phase 10 Anti-AI bytecode hardening (`WPHP03`), key revocation & Tier-0 split execution](11-decisions/ADR-0005-anti-ai-bytecode-hardening-and-catastrophe-isolation.md)
-
-## Antigravity Rules, Environment & Workspace Skills
-
-Read the repository-root [AGENTS.md](../AGENTS.md) and workspace rules ([architecture](../.agents/rules/architecture.md), [security](../.agents/rules/security.md), [testing](../.agents/rules/testing.md)), plus the cloud setup manifest [`.agents/environment.json`](../.agents/environment.json).
-
-Workspace Agent Skills (`agentskills.io` standard):
-- [wallphp-architecture](../.agents/skills/wallphp-architecture/SKILL.md)
-- [wallphp-security-audit](../.agents/skills/wallphp-security-audit/SKILL.md)
-- [wallphp-php-compat](../.agents/skills/wallphp-php-compat/SKILL.md)
-- [wallphp-billing-licensing](../.agents/skills/wallphp-billing-licensing/SKILL.md)
-- [wallphp-release-gate](../.agents/skills/wallphp-release-gate/SKILL.md)
+The documentation is organized into **7 clean directories** with zero legacy duplicates:
 
 ---
 
-Compatibility rows remain `Planned`, `Unknown`, or `Vendor-stated` until exact-environment tests produce reproducible evidence. A green Ubuntu test does not imply Windows support. Static AI directives govern compliant AI systems and IDEs; technical controls raise attack cost without stopping a privileged host administrator inspecting local execution.
+## 1. Architecture & Desktop UX (`docs/01-architecture/`)
+
+- [System Architecture](01-architecture/SYSTEM-ARCHITECTURE.md) — Go 1.26+ modular monolith, Rust `libwallphp_crypto.a`, C PHP Zend extension `whalephp.so`, Wails v2 + Svelte 5 desktop shell, SQLite + MySQL split
+- [Engine Design](01-architecture/ENGINE-DESIGN.md) — First-party native PHP bytecode engine (`WPHP03` / `WPHPBC03`) & zero-extension portable envelope architecture
+- [Artifact & Extension Layout](01-architecture/ARTIFACT-AND-EXTENSION-LAYOUT.md) — Isolated build workspaces, ABI-matched extension directories, and `0600` keyrings outside webroot
+- [Database Design (SQLite + MySQL)](01-architecture/DATABASE.md) — Local pure-Go SQLite desktop state vs. MySQL 8.x Owner API schema
+- [Infrastructure Architecture](01-architecture/INFRASTRUCTURE.md) — Self-contained local workstation operation + Owner API deployment topology
+- [Payment & Billing System](01-architecture/PAYMENT-AND-BILLING-SYSTEM.md) — Provider-agnostic Merchant-of-Record billing (Paddle Billing, Polar.sh, Stripe; PCI-DSS SAQ-A)
+- [Skill & Plugin System](01-architecture/SKILL-AND-PLUGIN-SYSTEM.md) — Workspace Agent Skills, Tier-1 Ed25519-signed declarative skill packs, and Tier-2 `wazero` Wasm boundary
+- [Desktop UI/UX Specification](01-architecture/UI-UX.md) — 10-view presentational Wails + Svelte 5 workspace, keyboard shortcuts, and WCAG 2.1 AA flows
+- [Desktop Design System](01-architecture/DESIGN-SYSTEM.md) — Dark Neutral & Crisp Daylight color tokens, typography, and component anatomy
+
+## 2. Encryption Engine & Code Generation (`docs/02-encryption/`)
+
+- [WhalePHP `WPHP03` & `WPHPBC03` Format Specification](02-encryption/WHALEPHP-FORMAT-SPEC.md) — **Canonical `v1.0.0` wire spec**: ASCII-armored `/* WHALEPHP:B64:... WHALEPHP:END */`, constant-time JOSE/Claims binding, AES-256-GCM + Ed25519 + HKDF-SHA256, `WPHPBC03` local-variable alpha-renaming, opaque `sha256:<hex>` path binding, and `whalephp.*` INI directives
+- [Live Before & After Encryption Demo (`WPHP03` / `WPHPBC03`)](02-encryption/ENCRYPTION-DEMO-BEFORE-AFTER.md) — Real byte-accurate PHP 8.3 capture showing source -> `WPHPBC03` -> ASCII-armored `WPHP03` -> authorized execution + fail-closed attack & CKL revocation proof
+- [Protection Pipeline](02-encryption/PROTECTION-PIPELINE.md) — Safe archive ingestion, Laravel-safe exclusion policies, isolated output builds, and automatic key vault management
+- [4-Language Code Generation (`CODE-GENERATION.md`)](02-encryption/CODE-GENERATION.md) — Proprietary project generation & native compiler gates for Laravel 13, Pure Modern PHP 8.3–8.5, Go, and Rust
+
+## 3. Security, Privacy & Anti-AI Regulations (`docs/03-security/`)
+
+- [Threat Model](03-security/THREAT-MODEL.md) — End-to-end adversary model, trust boundaries, and cryptographic mitigations
+- [Anti-AI Decoding, Anti-RE & Catastrophe-Prevention Regulations (`REG-01`–`REG-12`)](03-security/ANTI-AI-AND-ANTI-RE-REGULATIONS.md) — Enforced automatically via `wallphp-cli audit-regulations`
+- [AI Protection & Anti-Nulling Specification (`AN-001`–`AN-007`)](03-security/AI-PROTECTION-AND-ANTI-NULLING.md) — Static AI opt-out directives, Ed25519 `manifest.sig`, and secret/tamper scanning
+- [Reverse-Engineering Threats Analysis](03-security/REVERSE-ENGINEERING-THREATS.md) — Honest engineering evaluation of Zend opcode inspection, AST stripping, and Tier-0 split execution
+- [Formal Privacy Policy (GDPR & 2026 CCPA/CPRA)](03-security/PRIVACY-POLICY.md) & [Public Privacy Summary](../PRIVACY.md)
+
+## 4. Target Platforms & Operations (`docs/04-platforms/`)
+
+- [Platform & PHP Compatibility Matrix](04-platforms/COMPATIBILITY-MATRIX.md) — Exact PHP 8.1–8.5 `ZEND_MODULE_API_NO` matrix, Ubuntu vs. Windows evidence separation, and hosting compatibility
+- [Deployment Profiles & Production Hardening](04-platforms/DEPLOYMENT-PROFILES.md) — PHP-FPM, CLI, OPcache `zend_system_id`, `0600` keyring rotation, CKL revocation, and PIE `composer.json` installation
+
+## 5. Verification & Testing (`docs/05-testing/`)
+
+- [Testing Strategy](05-testing/TEST-STRATEGY.md) — Go race/fuzz gates, zero-crate Rust clippy/tests, C Zend extension matrix (PHP 8.1–8.5), 7-vector fail-closed security suite, Vitest/a11y, and live browser QA
+
+## 6. Engineering Plans & Roadmap (`docs/06-roadmap/`)
+
+- [Canonical Roadmap (`v1.0.0`)](06-roadmap/ROADMAP.md) — Completed milestones through `v1.0.0` and upcoming multi-platform / PQC work
+- [Master Engineering Plan](06-roadmap/ENGINEERING-PLAN.md) — Unified architecture & delivery reference
+- [Engineering Mind Map](06-roadmap/ENGINEERING-MIND-MAP.md) — Visual system breakdown
+
+## 7. Architecture Decision Records (`docs/07-decisions/`)
+
+- [ADR-0001: Platform Boundaries](07-decisions/ADR-0001-platform-boundaries.md)
+- [ADR-0002: Payments, Plugins, Tooling & AI Policy](07-decisions/ADR-0002-payments-plugins-ai-policy.md)
+- [ADR-0003: First-Party Native PHP Encryption Engine & Rust Core](07-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)
+- [ADR-0004: Automated Native Binary PHP Bytecode (`WPHP02`) & 4-Language Code Studio](07-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)
+- [ADR-0005: Anti-AI Bytecode Hardening, Key Revocation & Tier-0 Split Execution](07-decisions/ADR-0005-anti-ai-bytecode-hardening-and-catastrophe-isolation.md)
+- [ADR-0006: WhalePHP `v1.0.0` Armored `WPHP03`, `whalephp` Module & Codebase Cleanup](07-decisions/ADR-0006-whalephp-v1-armored-wphp03-and-repo-reorg.md)
+
+---
+
+## Repository Governance, CI & Agent Skills
+
+- [Security & Anti-Leak Policy](../SECURITY.md) | [Changelog](../CHANGELOG.md) | [Contributing Guide](../CONTRIBUTING.md) | [Authoritative `VERSION`](../VERSION)
+- [Local Anti-Leak Git Hook](../.githooks/pre-commit) & [Installer](../scripts/install-git-hooks.sh) | [`.aiignore`](../.aiignore)
+- [CI Workflow](../.github/workflows/ci.yml) | [Security Scan Workflow](../.github/workflows/security-scan.yml) | [Release Workflow](../.github/workflows/release.yml)
+- [AI Directives Pack](../policies/ai-directives/robots.txt) (`robots.txt`, [`ai.txt`](../policies/ai-directives/well-known/ai.txt), [`ai.json`](../policies/ai-directives/well-known/ai.json), [`tdmrep.json`](../policies/ai-directives/well-known/tdmrep.json), [`ide-ignore.template`](../policies/ai-directives/ide-ignore.template))
+- [AGENTS.md](../AGENTS.md) | [Architecture Rules](../.agents/rules/architecture.md) | [Security Rules](../.agents/rules/security.md) | [Testing Rules](../.agents/rules/testing.md)
+- Workspace Skills: [wallphp-architecture](../.agents/skills/wallphp-architecture/SKILL.md) · [wallphp-security-audit](../.agents/skills/wallphp-security-audit/SKILL.md) · [wallphp-php-compat](../.agents/skills/wallphp-php-compat/SKILL.md) · [wallphp-billing-licensing](../.agents/skills/wallphp-billing-licensing/SKILL.md) · [wallphp-release-gate](../.agents/skills/wallphp-release-gate/SKILL.md)
+
+---
+
+> **Honesty & Compatibility Invariant (`REG-12`):** Compatibility rows remain `Planned` or `Unknown` until exact-environment tests produce reproducible evidence. A green Ubuntu test does not imply Windows support. WhalePHP's native `WPHP03`/`WPHPBC03` engine dramatically raises static and AI-assisted reverse-engineering cost, but no client-side PHP loader can mathematically stop a privileged `root` host administrator inspecting live CPU/RAM execution.

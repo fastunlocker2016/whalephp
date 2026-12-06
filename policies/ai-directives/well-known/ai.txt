@@ -2,7 +2,7 @@
 # WALLPHP Static AI Opt-Out Declaration — /.well-known/ai.txt
 # ==============================================================================
 # Specification: draft-car-ai-txt-wellknown-00
-# Reference: docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md
+# Reference: docs/03-security/AI-PROTECTION-AND-ANTI-NULLING.md
 #
 # Deployment instructions:
 #   1. Serve this file at https://<your-domain>/.well-known/ai.txt

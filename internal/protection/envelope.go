@@ -45,7 +45,7 @@ const (
 	EnvStrictRuntime = "WALLPHP_STRICT_RUNTIME"
 
 	// SealedEnvelopeHonestyNotice states WALLPHP's mandatory security and runtime boundaries.
-	SealedEnvelopeHonestyNotice = "WALLPHP-ENV-V1 uses NIST AES-256-GCM authenticated encryption (confidentiality at rest) and RFC 8032 Ed25519 signatures with canonical path/product AAD binding (anti-tamper and anti-nulling verification), enabling live PHP 8.3 execution testing. It does NOT provide native in-RAM Zend bytecode compilation bypassing PHP userland hooks; native Zend bytecode compilation requires an official customer-licensed PHPcube or ionCube Encoder 15 installation and exact ABI-matching runtime loader. Technical protection raises attack cost and detects tampering, but cannot stop a privileged host administrator controlling the OS, PHP runtime, or memory from inspecting execution. WALLPHP never promises 100% security or 100% compatibility."
+	SealedEnvelopeHonestyNotice = "WALLPHP-ENV-V1 uses NIST AES-256-GCM authenticated encryption (confidentiality at rest) and RFC 8032 Ed25519 signatures with canonical path/product AAD binding (anti-tamper and anti-nulling verification), enabling zero-extension shared-host PHP 8.1-8.5 deployment. It does NOT provide native in-RAM Zend bytecode compilation bypassing PHP userland hooks; native in-RAM WPHP03/WPHPBC03 binary bytecode compilation uses the first-party WhalePHP Zend loader extension (whalephp.so / php_whalephp.dll) matched to the exact PHP ABI. Technical protection raises attack cost and detects tampering, but cannot stop a privileged host administrator controlling the OS, PHP runtime, or memory from inspecting execution. WhalePHP never promises 100% security or 100% compatibility."
 
 	maxEnvelopeKeyIDLen  = 128
 	maxEnvelopeAADLen    = 2048
@@ -500,7 +500,7 @@ if (!class_exists(EnvelopeLoader::class, false)) {
      *
      * Honest boundary:
      *  - Provides confidentiality at rest and anti-tamper verification; native in-RAM Zend bytecode
-     *    compilation requires an official licensed PHPcube or ionCube Encoder 15 installation.
+     *    compilation uses the first-party WhalePHP Zend loader extension (whalephp.so / php_whalephp.dll).
      */
     final class EnvelopeLoader
     {

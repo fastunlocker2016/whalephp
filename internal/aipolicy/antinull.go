@@ -549,6 +549,13 @@ func ScanForNullingIndicators(relPath string, content []byte) []Finding {
 }
 
 func detectWPHP01FrameOffset(content []byte) (int, bool) {
+	armorCap := len(content)
+	if armorCap > 1024 {
+		armorCap = 1024
+	}
+	if idx := bytes.Index(content[:armorCap], []byte("/* WHALEPHP:B64:")); idx >= 0 && bytes.Contains(content[idx:], []byte("WHALEPHP:END */")) {
+		return idx, true
+	}
 	magic := []byte("WPHP01")
 	if bytes.HasPrefix(content, magic) {
 		return 0, true

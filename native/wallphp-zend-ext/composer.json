@@ -1,0 +1,22 @@
+{
+  "name": "whalephp/ext-whalephp",
+  "type": "php-ext",
+  "description": "WhalePHP first-party native PHP Zend Engine loader extension for WPHP03 armored binary AST-bytecode (PHP 8.1-8.5)",
+  "license": "Proprietary",
+  "require": {
+    "php": "^8.1"
+  },
+  "php-ext": {
+    "extension-name": "whalephp",
+    "priority": 80,
+    "support-nts": true,
+    "support-zts": true,
+    "configure-options": [
+      {
+        "name": "enable-whalephp",
+        "description": "Enable WhalePHP native Zend loader extension",
+        "needs-value": false
+      }
+    ]
+  }
+}

@@ -1,298 +1,200 @@
-# WALLPHP — Independent Proprietary PHP Encryption, Code Generation & Security Platform
+# WhalePHP (`v1.0.0`) — First-Party PHP Encryption & Native Bytecode Protection Platform
 
-**Working name:** WALLPHP  
-**Repository:** fastunlocker2016/whalephp (slug retained pending approval)  
-**Tagline:** Generate. Protect. Validate. Deploy.
+**Product:** WhalePHP (CLI/service binaries: `wallphp`, `wallphp-cli`, `wallphp-api`, `wallphp-encoder`; PHP Zend extension: **`whalephp`**)  
+**Repository:** `fastunlocker2016/whalephp`  
+**Tagline:** Protect. Verify. Deploy.
 
-WALLPHP is a **100% first-party, independent proprietary platform** — from development to production — for automated **native binary PHP bytecode protection** (`WPHP02`/`WPHPBC02` via Rust cryptographic core + narrow C PHP Zend extension `wallphp_loader.so` / `php_wallphp.dll`), **4-language proprietary source code generation** (**Laravel 13**, **Pure Modern PHP 8.3–8.5**, **Go 1.24–1.26**, **Rust 2021**), AI-policy/anti-nulling verification, Merchant-of-Record licensing, and server deployment validation built with **Go 1.26+**, **Rust**, **Wails v2**, **Svelte 5**, pure-Go **SQLite**, and a **MySQL 8.x** Owner API.
+**WhalePHP `v1.0.0`** is a **100% first-party, proprietary PHP code protection platform** built with a **zero-external-crate Rust cryptographic core** (OpenSSL 3 `libcrypto`), a **native C PHP 8.1–8.5 Zend Engine loader extension (`whalephp.so` / `php_whalephp.dll`)**, a **Go 1.26+ modular monolith core & CLI**, and a **Wails v2 + Svelte 5 desktop application** — with **zero third-party PHPcube or ionCube dependencies or licenses**.
 
-> **100% First-Party Ownership & Honesty Notice ([ADR-0003](docs/11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md), [ADR-0004](docs/11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)):** WALLPHP **does not require any third-party PHPcube or ionCube licenses**. Both the Rust native encoder (`wallphp-encoder`, `WPHP02` binary bytecode + `WPHP01` legacy framing: AES-256-GCM + Ed25519 + HKDF-SHA256 via vetted OpenSSL 3 `libcrypto`) and the native PHP Zend extension (`wallphp_loader`, precompiling PHP into binary `WPHPBC02` Zend AST-bytecode and injecting it directly into the Zend compiler in RAM with **zero PHP source text on disk or in RAM** and **zero userland `eval()`**) are owned and shipped by WALLPHP, with a built-in zero-extension `WALLPHP Portable Envelope` fallback for restricted shared hosts. Per `AGENTS.md`, WALLPHP **never promises** 100% compatibility across untested PHP ABIs or 100% unbreakable secrecy against a privileged root host administrator.
+> **Honest Security Boundary (`REG-12`):** WhalePHP eliminates PHP source code, comments, docblocks, semantic local variable names, and disk filenames from protected releases, verifies Ed25519 signatures and CKL key revocation *before* AES-256-GCM decryption, and injects precompiled `WPHPBC03` binary Zend AST-bytecode directly into Zend's compiler in RAM with **zero userland `eval()`**. Per [`AGENTS.md`](AGENTS.md), no client-side PHP loader can mathematically stop a privileged `root` host administrator inspecting live CPU/RAM execution; keep irreplaceable Tier-0 algorithms behind an authenticated remote service boundary.
 
 ---
 
-## Quickstart: Where to Find the Executables (`.exe` / Linux)
+## What a WhalePHP `v1.0.0` Encrypted PHP File Looks Like (`WPHP03` / `WPHPBC03`)
 
-Compiled binaries (`wallphp.exe`, `wallphp-cli.exe`, `wallphp-api.exe`) are **intentionally excluded from git** (`.gitignore` and CI security hygiene disallow tracking native executables, private keys, or vendor loaders in source control). You have **two ways** to get the executables:
+Every protected `.php` file is **100% printable 7-bit ASCII** (immune to FTP ASCII-mode corruption, Git CRLF rewriting, and NUL-byte scanner false positives), contains **zero plaintext PHP source**, **zero comments/docblocks**, **zero semantic local variable names**, and **zero disk filename leaks**:
 
-### Option A — 1-Click Windows Auto-Installer (Recommended, Zero Build Required)
-
-Every successful **WALLPHP CI** workflow run on GitHub Actions uploads a clickable Windows Auto-Installer plus portable checksummed executables (retained 14 days):
-
-1. Open the repository's **Actions** tab on GitHub (`WALLPHP CI` workflow) and click the latest green run.
-2. Scroll to **Artifacts** at the bottom of the run page and download:
-   - **`wallphp-windows-installer-amd64`** *(Recommended)* → extract and double-click **`WALLPHP-Setup-Windows-amd64.exe`**! Installs `wallphp.exe` (Desktop GUI), `wallphp-cli.exe`, and `wallphp-api.exe` into `%LOCALAPPDATA%\WALLPHP` (no admin password needed, safe with spaces in usernames), adds it to your User `PATH`, creates Desktop & Start Menu shortcuts, and offers to launch **`wallphp.exe --auto-bootstrap`** automatically to download verified portable runtimes.
-   - **`wallphp-desktop-windows-amd64`** → portable standalone **`wallphp.exe`** (built with `-tags desktop,production -H windowsgui`) + `SHA256SUMS.txt`.
-   - **`wallphp-cli-api-windows-amd64`** → portable **`wallphp-cli.exe`** + **`wallphp-api.exe`** + `SHA256SUMS.txt`.
-   - *(Ubuntu equivalents: `wallphp-desktop-ubuntu-amd64` and `wallphp-cli-api-ubuntu-amd64`)*
-3. Verify the checksum on Windows PowerShell before launching (optional):
-   ```powershell
-   Get-FileHash .\WALLPHP-Setup-Windows-amd64.exe -Algorithm SHA256
-   Get-Content .\INSTALLER-SHA256SUMS.txt
-   ```
-
-### Option B — Build & Auto-Install Locally on Windows
-
-**Prerequisites:**
-- **Node.js 22 LTS (`>=22.22.2`)** — required for Vite 8 + Vitest 5 + jsdom 31 (`winget install OpenJS.NodeJS.LTS`)
-- **Go 1.24+** (`winget install GoLang.Go`)
-- **Optional PHP 8.3+ CLI** (or let WALLPHP's built-in SHA-256 verified Auto-Bootstrapper download portable Windows PHP 8.4 NTS automatically!)
-
-**One-command local build & auto-install (Windows PowerShell):**
-
-```powershell
-# 1. Allow this session's PowerShell script (safe, process-only)
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-
-# 2. Check environment prerequisites
-npm run doctor
-
-# 3. Build production Wails binaries (-tags desktop,production), install into %LOCALAPPDATA%\WALLPHP,
-#    add User PATH, create Desktop & Start Menu shortcuts, and launch wallphp.exe --auto-bootstrap:
-.\scripts\install-wallphp-windows.ps1
+```php
+<?php
+// WhalePHP Protected File - WPHP03 Native Binary Bytecode
+// Requires the WhalePHP Zend Engine Loader Extension (whalephp)
+if (!extension_loaded('whalephp')) {
+    if (PHP_SAPI === 'cli') {
+        fwrite(STDERR, "This application requires the WhalePHP loader extension.\n");
+    } else {
+        http_response_code(500);
+        echo "This application requires the WhalePHP loader extension.\n";
+    }
+    exit(1);
+}
+/* WHALEPHP:B64:eyJhbGciOiJFZDI1NTE5IiwiZW5jIjoiQTI1NkdDTSIsImtkZiI6IkhLREYtU0hBMjU2IiwiZm10IjoiV1BIUDAzIiwiYmMiOiJXUEhQQkMwMyJ9
+   eyJraWQiOiJ0ZW5hbnQtYWNtZS12MSIsInByb2QiOiJhY21lLWJpbGxpbmciLCJwYXRoIjoic2hhMjU2OjkzMWUwMDJiOWQwMWRjY2Q2N2E1N2E0NjdlYjY1YzU3NDM3MDI5ZWFmODc3MjZkYThhMzU5YTE5YWVhNjliZGUiLCJkb21haW4iOiJsb2NhbGhvc3QsMTI3LjAuMC4xLGJpbGxpbmcuYWNtZS5leGFtcGxlIiwiZXhwIjoxODkzNDU2MDAwLCJmbGFncyI6MjQ3fQ
+   V1BIUDAxAQD3AAAA5DgBAI9fAQA9KxVrAAAAAIDY23AAAAAADgB0ZW5hbnQtYWNtZS12MQwAYWNt
+   ZS1iaWxsaW5nRwBzaGEyNTY6OTMxZTAwMmI5ZDAxZGNjZDY3YTU3YTQ2N2ViNjVjNTc0MzcwMjll
+   YWY4NzcyNmRhOGEzNTlhMTlhZWE2OWJkZSgAbG9jYWxob3N0LDEyNy4wLjAuMSxiaWxsaW5nLmFj
+   bWUuZXhhbXBsZQmHBDxHoKIx9onFp4ojxfaWveuyGEue8l12Ia/TDQAArWsa3rTDZZC25KVXJOXG
+   ... (wrapped 76-char authenticated AES-256-GCM + Ed25519 binary WPHP03 frame) ...
+   WHALEPHP:END */
 ```
 
-Or build into `.\bin\` without installing into `%LOCALAPPDATA%\WALLPHP`:
+- **Line 1 (JOSE Header):** `{"alg":"Ed25519","enc":"A256GCM","kdf":"HKDF-SHA256","fmt":"WPHP03","bc":"WPHPBC03"}` — verified in constant time (`CRYPTO_memcmp`) against the Ed25519-signed binary frame.
+- **Line 2 (Claims Summary):** Key ID (`kid`), product (`prod`), opaque `sha256:<hex>` relative-path hash (`path` — zero filename leakage on disk), domain lock (`domain`), expiry (`exp`), and flags (`flags`).
+- **Body:** Base64-encoded binary frame containing AES-256-GCM encrypted `WPHPBC03` binary Zend AST-bytecode (scope-safe local variable alpha-renaming `$unitPriceCents` → `$_w0`, zero docblocks) + 64-byte RFC 8032 Ed25519 signature.
 
-```powershell
-.\scripts\windows-setup-and-run.ps1 -LaunchGui
+See the full byte-accurate live capture in [Live Before & After Encryption Demo](docs/02-encryption/ENCRYPTION-DEMO-BEFORE-AFTER.md) and the full wire spec in [`WHALEPHP-FORMAT-SPEC.md`](docs/02-encryption/WHALEPHP-FORMAT-SPEC.md).
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Desktop["WhalePHP Desktop & CLI (Go 1.26+ · Wails v2 · Svelte 5 · pure-Go SQLite)"]
+        UI["Svelte 5 UI (Presentational Only)"]
+        App["Go Application Core\nauto-encrypt · protect · codegen · audit-regulations"]
+        Vault["Owner-Only 0600 Vault\n~/.wallphp/vault (Outside Webroot)"]
+        UI <--> App
+        App --> Vault
+    end
+
+    subgraph BuildPipeline["Isolated Protection Pipeline (Zero Source Mutation)"]
+        BC["whalephp_compile_bytecode()\nWPHPBC03 AST + Local Var Alpha-Renaming"]
+        Enc["Rust wallphp-encoder (0 Crates · OpenSSL 3)\nHKDF-SHA256 + AES-256-GCM + Ed25519 -> WPHP03 ASCII"]
+        BC --> Enc
+    end
+
+    subgraph ProdServer["Customer PHP 8.1–8.5 Server (CLI / PHP-FPM / OPcache)"]
+        Ext["whalephp.so / php_whalephp.dll\nzend_compile_file() + zend_ast_process()"]
+        CKL["Fail-Closed Checks\nCKL Revocation · Ed25519 · Domain · Expiry · Opaque Path · 10 Debugger Blocks"]
+        Zend["Zend Compiler + OPcache\nzend_add_system_entropy() · 0 userland eval()"]
+        Ext --> CKL --> Zend
+    end
+
+    App --> BC
+    Enc -->|WPHP03 .php + SHA-256 ZIP| Ext
 ```
 
-After a local build, all three Windows executables live in **`.\bin\`**:
+---
 
-| Executable | Location after local build | Purpose |
-|---|---|---|
-| **Desktop GUI** | `bin\wallphp.exe` | Native Wails v2 + Svelte 5 Desktop Application (`-tags desktop,production -H windowsgui`) |
-| **Headless CLI** | `bin\wallphp-cli.exe` | Terminal inspection, PHP encryption, Laravel 13 Code Studio, live tests, loopback preview |
-| **Owner API** | `bin\wallphp-api.exe` | HTTPS/MySQL licensing & Merchant-of-Record webhook backend |
-| **Checksums** | `bin\SHA256SUMS.txt` | SHA-256 verification digests for all three binaries |
+## Key Capabilities (`v1.0.0`)
 
-**Manual Windows build commands** (always include **`-tags desktop,production`** for `cmd/wallphp`!):
+1. **100% First-Party `WPHP03` / `WPHPBC03` Native Engine ([ADR-0006](docs/07-decisions/ADR-0006-whalephp-v1-armored-wphp03-and-repo-reorg.md)):**
+   - **Rust Cryptographic Core (`native/wallphp-crypto-rs`, 0 external crates):** Uses OpenSSL 3 `libcrypto` for AES-256-GCM, RFC 8032 Ed25519, RFC 5869 HKDF-SHA256, `RAND_bytes`, `CRYPTO_memcmp`, and `OPENSSL_cleanse`. Backward-compatible with `WPHP02` and `WPHP01`.
+   - **Native C PHP Zend Extension (`native/wallphp-zend-ext` → `whalephp`):** Registers `extension_loaded('whalephp')`, hooks `zend_compile_file` + `zend_ast_process` beneath OPcache (including PHP 8.5 built-in OPcache), isolates `opcache.file_cache` via `zend_add_system_entropy()`, supports PIE `composer.json` installation, and compiles cleanly across **PHP 8.1, 8.2, 8.3, 8.4, and 8.5**.
+   - **7/7 Live Fail-Closed Security Suite:** Verifies bit-flip tamper rejection, wrong-key rejection, expired license rejection, unauthorized domain lock rejection, relocated/swapped opaque-path rejection, missing-loader guard exit, and **`whalephp.revoked_keys` / `revoked.<id>=1` CKL key revocation** before decryption.
+   - **Zero-Extension Shared-Host Fallback:** Built-in `WALLPHP-ENV-V1` (AES-256-GCM + Ed25519) Portable Envelope when a shared host forbids custom PHP extensions.
+2. **Automated Multi-File Import & 1-Click Encryption:** Drag & drop `.php` files, folders, or `.zip` archives into **Protection Studio (`Alt+5`)** or run `wallphp-cli auto-encrypt` for automatic isolated staging (`~/.wallphp/{imports,encrypted,exports,vault}`), SHA-256 ZIP export, `0600` keyring generation, and live PHP verification.
+3. **Automated `REG-01`–`REG-12` Compliance & Anti-Nulling Auditor:** `wallphp-cli audit-regulations` and `wallphp-cli anti-null` (`AN-001`–`AN-007`) enforce anti-leak, anti-AI, Ed25519 manifest integrity, and production hygiene rules automatically.
+4. **4-Language Proprietary Code Studio (`Alt+4`):** Clean, runnable project generation & native compiler verification for **Laravel 13**, **Pure Modern PHP 8.3–8.5**, **Go**, and **Rust** with optional 1-click `WPHP03` bytecode protection.
+5. **Runtime Bootstrapper & Owner API:** SHA-256 verified portable toolchain installer (`internal/bootstrap`), local-first pure-Go SQLite desktop state, and provider-agnostic Merchant-of-Record Owner API (`cmd/wallphp-api`, MySQL 8.x, Paddle Billing / Polar.sh / Stripe).
 
-```powershell
-npm run setup                                                                       # installs frontend/package-lock.json
-npm run check                                                                       # svelte-check + TypeScript
-npm test                                                                            # 34 Vitest UI & a11y tests
-npm run build                                                                       # builds frontend/dist (required BEFORE go build!)
-New-Item -ItemType Directory -Force -Path bin | Out-Null
-go build -tags desktop,production -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o bin\wallphp.exe .\cmd\wallphp
-go build                          -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp-cli.exe .\cmd\wallphp-cli
-go build                          -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp-api.exe .\cmd\wallphp-api
-```
+---
 
-### Option C — Build Locally on Ubuntu 24.04 / Linux (Produces `bin/wallphp`)
+## Quickstart: Build, Encrypt & Test Locally
+
+### Linux / Ubuntu 24.04 (Build Native `whalephp.so`, Rust Encoder, CLI & Desktop)
 
 ```bash
-# Install GTK3 + WebKit2GTK 4.1 development libraries (Ubuntu 24.04)
-sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config jq
+# 1. Install build prerequisites (Ubuntu 24.04)
+sudo apt-get update && sudo apt-get install -y \
+  build-essential libssl-dev pkg-config php-dev libgtk-3-dev libwebkit2gtk-4.1-dev jq
 
-# Install deps, run checks/tests, compile ./bin/{wallphp,wallphp-cli,wallphp-api} (-tags desktop,production,webkit2_41), and run live PHP demo
-./scripts/unix-setup-and-run.sh --run-cli-demo
+# 2. Activate local anti-leak git pre-commit hook (one-time per clone)
+make install-hooks
 
-# Launch the native Desktop GUI (on a desktop Linux session):
-./bin/wallphp
+# 3. Verify Rust core (0 external crates) and build whalephp_php8.x.so + wallphp-encoder
+make test-rust
+make build-native
 
-# Or launch the loopback browser preview (works on headless/remote machines too):
+# 4. Build hardened CLI & API binaries
+make build-cli build-api
+./bin/wallphp-cli version --json
+./bin/wallphp-cli native-status
+
+# 5. Run live WPHP03/WPHPBC03 PHP HTTP server demo + 7/7 fail-closed security suite
+./bin/wallphp-cli demo-live-native
+
+# 6. Auto-encrypt PHP files/folders in 1 command & verify REG-01..REG-12 compliance
+./bin/wallphp-cli auto-encrypt ./my-php-project/
+./bin/wallphp-cli audit-regulations --target ~/.wallphp/encrypted/<batch-id>
+
+# 7. Run Desktop GUI (native GTK/WebKit2GTK 4.1) or headless loopback browser preview
+make build-desktop-linux && ./bin/wallphp
+# or:
 ./bin/wallphp-cli serve-preview --addr 127.0.0.1:4173 --dist frontend/dist
 ```
 
----
+### Windows (1-Click Auto-Installer or Local PowerShell Build)
 
-## Launching & Managing WALLPHP
+1. **GitHub Actions Artifacts (Zero Build Required):** Open the latest green **WALLPHP CI** run and download **`wallphp-windows-installer-amd64`** (`WALLPHP-Setup-Windows-amd64.exe`, which bundles `wallphp.exe`, `wallphp-cli.exe`, `wallphp-api.exe`, and Rust `wallphp-encoder.exe` + `libcrypto-3-x64.dll`), or portable **`wallphp-desktop-windows-amd64`** / **`wallphp-cli-api-windows-amd64`**.
+2. **Build Locally on Windows PowerShell** (requires Node.js `>=22.22.2` and Go `1.24+`; **always include `-tags desktop,production`** for `cmd/wallphp`):
+   ```powershell
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+   npm run doctor
+   .\scripts\install-wallphp-windows.ps1
+   ```
+   Manual Windows build:
+   ```powershell
+   npm run setup && npm run check && npm test && npm run build
+   New-Item -ItemType Directory -Force -Path bin | Out-Null
+   go build -tags desktop,production -trimpath -buildvcs=false "-ldflags=-s -w -H windowsgui" -o bin\wallphp.exe .\cmd\wallphp
+   go build                          -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp-cli.exe .\cmd\wallphp-cli
+   go build                          -trimpath -buildvcs=false "-ldflags=-s -w"               -o bin\wallphp-api.exe .\cmd\wallphp-api
+   ```
 
-### 1. Fully Automated Multi-File PHP Import & 1-Click Encryption (GUI & CLI)
-- **Desktop GUI (`Protection Studio · Alt+5`):**
-  1. Drag & drop **one or multiple `.php` files**, an entire **project folder**, or a **`.zip` archive** into the drop zone (or click **Import PHP Files (Multi-Select)** / **1-Click Test: Encrypt Sample PHP Files**).
-  2. With **Auto-encrypt immediately** enabled (default), WALLPHP automatically stages immutable copies in `~/.wallphp/imports/<batch-id>/`, selects the best available first-party engine (`WALLPHP Native Engine WPHP02/WPHPBC02` binary bytecode when `wallphp_loader` is ready, or `WALLPHP Portable Envelope` for immediate Windows/Linux execution), encrypts all eligible PHP files into isolated `~/.wallphp/encrypted/<batch-id>/`, creates a SHA-256 verified archive at `~/.wallphp/exports/<batch-id>-protected.zip`, saves runtime keys into owner-only `0600` `~/.wallphp/vault/<batch-id>.env` (strictly outside webroot), and runs live PHP execution + plaintext-vs-encrypted parity proof!
-  3. Click **Download Verified ZIP** or **Copy Run Command** directly from the result card or **Recent Automated Encrypted Batches** history.
-- **1-Command Terminal CLI:**
-  ```bash
-  ./bin/wallphp-cli auto-encrypt file1.php file2.php index.php
-  # or encrypt a whole folder / ZIP archive automatically:
-  ./bin/wallphp-cli auto-encrypt ./my-php-project/
-  ```
-- **Desktop GUI (`wallphp.exe` / `wallphp`) & Automatic Runtime Bootstrapper:**
-  - **Launch:** Double-click `WALLPHP Desktop` on your Desktop / Start Menu (or run `bin\wallphp.exe` / `./bin/wallphp`).
-  - Open **Runtime & Engines (`Alt+8`) → Environment & Compiler Auto-Bootstrapper** to inspect **Go**, **Rust**, **WALLPHP Native Engine**, **PHP**, **Composer**, **Node.js**, and **Git**, and 1-click download any missing portable open-source toolchains into `%USERPROFILE%\.wallphp\toolchains\` (verified via mandatory SHA-256 checksums over strict official HTTPS allowlists).
-- **Local Data Storage (100% Automatic):**
-  - Windows: `%USERPROFILE%\.wallphp\{imports,encrypted,exports,vault,generated,toolchains,reports,wallphp.db}`
-  - Linux / macOS: `~/.wallphp/{imports,encrypted,exports,vault,generated,toolchains,reports,wallphp.db}`
+### Server Installation (`php.ini`)
 
-### 2. Terminal CLI (`wallphp-cli.exe` / `wallphp-cli`)
+```ini
+; Load ABI-matched WhalePHP extension (Linux x86_64 NTS example for PHP 8.3)
+extension=/usr/lib/php/whalephp/whalephp_php8.3.so
 
-```powershell
-# List all CLI commands
-.\bin\wallphp-cli.exe --help
-
-# Inspect local runtimes/compilers & auto-download missing SHA-256 verified portable components
-.\bin\wallphp-cli.exe bootstrap --status
-.\bin\wallphp-cli.exe bootstrap --dry-run
-.\bin\wallphp-cli.exe bootstrap --auto --accept-official-downloads
-.\bin\wallphp-cli.exe bootstrap --verify
-
-# Inspect WALLPHP's own Rust encoder & native PHP Zend extension (wallphp_loader.so · WPHP02 bytecode)
-./bin/wallphp-cli native-status
-
-# Run complete 100% first-party Native Binary PHP Bytecode Server Demo (WPHP02 + real PHP HTTP server + 6/6 fail-closed attacks)
-./bin/wallphp-cli demo-live-native
-
-# Encrypt your own PHP project with WALLPHP Native Bytecode Engine (WPHP02 · domain lock + expiry + zero eval() + zero source mutation)
-./bin/wallphp-cli protect --src "/path/to/my-php-app" --out "/path/to/protected-out" --engine wallphp-native --domain "localhost,127.0.0.1"
-
-# Build WALLPHP's Rust cryptographic core & ABI-matched PHP Zend loader locally (Linux/macOS; requires rustc/cargo + php-dev + libssl-dev)
-make test-rust && make build-native
-
-# Run portable zero-extension fallback PHP demo (works on restricted shared hosting without custom extensions)
-.\bin\wallphp-cli.exe demo-live-php
-
-# Unified 4-Language Proprietary Code Studio (Pure Modern PHP, Go, Rust, or Laravel 13) with real native compiler/test gates
-./bin/wallphp-cli generate --lang php     --name "Acme Billing" --verify --protect-bytecode
-./bin/wallphp-cli generate --lang go      --name "Acme Gateway" --module "github.com/acme/gateway" --verify
-./bin/wallphp-cli generate --lang rust    --name "Acme Engine"  --verify
-./bin/wallphp-cli generate --lang laravel --name "Acme Portal"  --verify
-
-# Generate a modular Laravel 13 project, run Security Guard audit (LSG-001..LSG-012), or run the full Laravel lab
-.\bin\wallphp-cli.exe generate-laravel --name "Acme Portal" --out "C:\path\to\acme-out"
-.\bin\wallphp-cli.exe audit-laravel --path "C:\path\to\acme-out"
-.\bin\wallphp-cli.exe demo-live-laravel
-
-# Inspect local PHP CLI ABI fingerprint (Web/FPM SAPI explicitly reported Unknown unless probed separately)
-.\bin\wallphp-cli.exe php-info --bin php
-```
-
-### 3. Owner API (`wallphp-api.exe` / `wallphp-api`)
-- Binds `127.0.0.1:8090` by default (reads signing keys, webhook secrets, and MySQL DSN exclusively from environment variables — never hardcoded or stored in desktop clients).
-
----
-
-## NPM & Windows Troubleshooting
-
-| Symptom / Error | Cause | Exact Fix |
-|---|---|---|
-| `Wails applications will not build without the correct build tags` | `cmd/wallphp` was compiled with plain `go build` without `-tags desktop,production`. | Rebuild with **`-tags desktop,production`** (Windows/macOS) or **`-tags desktop,production,webkit2_41`** (Ubuntu), or run **`.\scripts\install-wallphp-windows.ps1`** / download **`WALLPHP-Setup-Windows-amd64.exe`** from CI Artifacts. |
-| `npm error code ENOENT: Could not read package.json` | Older clones only had `frontend/package.json`, not a root `package.json`. | Pull latest branch (includes root `package.json`) and run `npm run setup` (or `npm --prefix frontend ci`). |
-| `npm warn EBADENGINE` / `ERR_REQUIRE_ESM` / `SyntaxError` during `npm ci` or `npm test` | Node.js is older than `22.22.2` (required by Vitest 5 + jsdom 31; Vite 8 needs `>=20.19.0` or `>=22.12.0`). | Upgrade to Node.js 22 LTS (`winget install OpenJS.NodeJS.LTS` or `nvm install 22 && nvm use 22`), then re-open terminal and run `npm run doctor`. |
-| `npm.ps1 cannot be loaded because running scripts is disabled` (`PSSecurityException`) | Default Windows PowerShell execution policy blocks `.ps1` shims. | Run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in PowerShell, or run `npm.cmd` / Command Prompt (`cmd.exe`). |
-| `Cannot find module '@rolldown/binding-win32-x64-msvc'` or `lightningcss` native binding error | `frontend/node_modules` was copied from WSL/Linux or interrupted mid-install. | Run `.\scripts\windows-setup-and-run.ps1 -CleanNpm` (or delete `frontend\node_modules` and run `npm --prefix frontend ci --no-audit --no-fund`). |
-| `wallphp.exe` opens a blank white window | `go build ./cmd/wallphp` was run before building `frontend/dist/`. | Run `npm run build` first (confirm `frontend\dist\index.html` exists), then rebuild `bin\wallphp.exe`. |
-| Cannot find `.exe` anywhere in cloned repository | `.exe` files are excluded from git by `.gitignore` and CI security policy. | Download from GitHub Actions Artifacts (**Option A**) or build into `bin\wallphp.exe` (**Option B**). |
-
----
-
-## Automated Bytecode Protection, Anti-Leak Hardening & Version Control (`v0.9.0`)
-
-WALLPHP enforces defense-in-depth from developer workstation to production PHP server so proprietary source code and cryptographic secrets do not leak:
-
-1. **Automated Native Binary PHP Bytecode (`WPHP02` / `WPHPBC02` · [ADR-0004](docs/11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)):**
-   - Precompiles eligible PHP files via `wallphp_loader_compile_bytecode()` into bounds-checked, ABI-pinned (`ZEND_MODULE_API_NO`) binary `WPHPBC02` Zend AST-bytecode (all comments/docblocks stripped), then seals them in Rust `WPHP02` frames (AES-256-GCM + Ed25519 + HKDF-SHA256 + `FLAG_BYTECODE_PAYLOAD`).
-   - At runtime, `wallphp_loader` decrypts in RAM, verifies Ed25519 + ABI + domain + expiry, injects the reconstructed binary AST directly into Zend's compiler via `zend_ast_process` (compiles to opcodes, caches cleanly in OPcache), and zeroes memory immediately — **zero PHP source text on disk or in RAM** and **zero userland `eval()`**.
-2. **Repository Confidentiality ([`SECURITY.md`](SECURITY.md)):** Keep proprietary application and commercial source repositories **Private** on GitHub; publish only compiled, SHA-256-checksummed, Ed25519-signed distribution artifacts (protected builds, `wallphp_loader_php8.x.so`, installers, `SHA256SUMS.txt`, and `build-provenance.json`) to public or customer channels.
-3. **Local Anti-Leak Git Hooks (`make install-hooks`):** Activates [`.githooks/pre-commit`](.githooks/pre-commit), automatically blocking `.env`, private keys (`.pem`/`.key`), `.keyring`, `WALLPHP_NATIVE_KEY`/`WALLPHP_ENVELOPE_KEY`, live API tokens, SQLite DBs, and compiled binaries (`.so`/`.dll`/`.exe`/`.a`/`.lib`) before commit.
-4. **Production Engine Hardening (`WPHP02` / `WPHP01` + `wallphp_loader` v0.9.0):**
-   - **OS Kernel Core-Dump & Ptrace Guard (`wallphp.disable_core_dumps=1`, default ON):** Calls `prctl(PR_SET_DUMPABLE, 0)` (Linux) and `setrlimit(RLIMIT_CORE, {0, 0})` (POSIX) in `PHP_MINIT` so crashes cannot dump decrypted bytecode/opcodes/keys to core files.
-   - **Zero-Downtime Key Rotation (`wallphp.key_file`):** Supports simultaneous `key.<key_id>.master` / `key.<key_id>.public` entries in a `0600` keyring outside webroot so rolling deployments decrypt both old and rotated `WPHP02`/`WPHP01` artifacts inside the same PHP process.
-   - **Expanded Anti-Introspection & Path Redaction:** Blocks `xdebug`, `vld`, `uopz`, `runkit7`, `spx`, `xhprof`, `tideways_xhprof`, `pcov`, `zend_test`, `phpdbg` SAPI, and Linux `TracerPid`, plus optional `wallphp.hide_error_paths=1`.
-5. **Authoritative Semantic Versioning & Automated Releases:** Single [`VERSION`](VERSION) file (`0.9.0`) synchronized across Go (`internal/version` `-ldflags`), Rust (`wallphp-crypto-rs`), C (`wallphp_loader`), Svelte UI, and NSIS (`/DAPP_VERSION`). Pushing a `v*.*.*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) alongside continuous [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [`.github/workflows/security-scan.yml`](.github/workflows/security-scan.yml).
-
-```bash
-# Activate local anti-leak git pre-commit hooks (one-time per clone)
-make install-hooks
-
-# Inspect authoritative version, commit SHA, and build timestamp
-./bin/wallphp-cli version --json
+; Owner-only 0600 keyring stored strictly OUTSIDE webroot
+whalephp.key_file=/etc/whalephp/whalephp.keyring
+whalephp.strict_runtime=1
+whalephp.disable_core_dumps=1
+whalephp.hide_error_paths=1
+; Optional instant Compromised Key List revocation (also supports revoked.<key_id>=1 in key_file)
+; whalephp.revoked_keys=compromised-tenant-2026q1
 ```
 
 ---
 
-## Product pillars
+## PHP Compatibility Matrix (Evidence-Backed)
 
-1. **Protection Studio (100% First-Party Automated Binary Bytecode Engine):** precompile and encrypt PHP/Laravel apps with WALLPHP's own Rust cryptographic core (`WPHP02`/`WPHP01`) and native PHP Zend extension (`wallphp_loader.so` / `php_wallphp.dll`) featuring binary `WPHPBC02` AST-bytecode, AES-256-GCM, Ed25519 verify-before-decrypt, HKDF-SHA256 path binding, zero-downtime key rotation, OS core-dump disable, license expiry, domain locks, anti-debugger guards, and zero userland `eval()` — plus WALLPHP Portable Envelope fallback for restricted shared hosts. Zero PHPcube or ionCube licenses required.
-2. **Code Studio (4-Language Proprietary Generator):** generate clean, idiomatic, runnable projects in **Laravel 13**, **Pure Modern PHP 8.3–8.5**, **Go 1.24–1.26**, and **Rust 2021** (zero external crates) with real language-native verification gates (`php -l`, `LSG-001`–`LSG-012`, `gofmt`/`go vet`/`go test -race`/`go build`, `cargo fmt`/`cargo clippy -D warnings`/`cargo test`/`cargo build`, `AN-001`–`AN-007`) and optional 1-click `WPHP02` bytecode protection for PHP/Laravel outputs.
-3. **AI Policy & Anti-Nulling Guard:** emit standardized static AI opt-out directives (`robots.txt` with `__usage_ai-training`, `Content-Usage`, `/.well-known/ai.txt`, `ai.json`, `tdmrep.json`, `.aiignore` pack) and enforce fail-closed Ed25519 `manifest.sig` + SHA-256 + static anti-nulling & secret-leak checks (`AN-001`–`AN-007`).
-4. **Runtime, Compiler & Extension Manager:** inspect Go, Rust, PHP, Composer, and Node.js compilers/runtimes plus exact PHP CLI vs. Web/FPM ABI prerequisites and `wallphp_loader` multi-version readiness.
-5. **Validation Lab:** test generated and encrypted applications on real PHP HTTP servers across independent Ubuntu (PHP 8.1–8.5 matrix) and Windows environments.
-6. **Owner Console & MoR Billing:** manage customers, plans, provider-agnostic Merchant-of-Record webhooks (Paddle Billing, Polar.sh, Stripe), Ed25519-signed license entitlements, activations, and audit logs.
+| Target | Zend API (`ZEND_MODULE_API_NO`) | Status | Evidence |
+|---|---|---|---|
+| **PHP 8.1** (Ubuntu Linux x86_64 NTS) | `20210902` | **Verified** | GitHub Actions live `WPHP03` / `WPHPBC03` + 7/7 fail-closed suite |
+| **PHP 8.2** (Ubuntu Linux x86_64 NTS) | `20220829` | **Verified** | GitHub Actions live `WPHP03` / `WPHPBC03` + 7/7 fail-closed suite |
+| **PHP 8.3** (Ubuntu Linux x86_64 NTS) | `20230831` | **Verified** | Local Ubuntu 24.04 + GitHub Actions live `WPHP03` / `WPHPBC03` + OPcache parity |
+| **PHP 8.4** (Ubuntu Linux x86_64 NTS) | `20240924` | **Verified** | GitHub Actions live `WPHP03` / `WPHPBC03` + 7/7 fail-closed suite |
+| **PHP 8.5** (Ubuntu Linux x86_64 NTS) | `20250925` | **Verified** | GitHub Actions live `WPHP03` / `WPHPBC03` + built-in OPcache + `zend_ast_fcc` |
+| **Windows x64** (`wallphp-encoder.exe` + Desktop + CLI + `WALLPHP-ENV-V1`) | Go / Rust / PHP 8.4 | **Verified** | GitHub Actions `windows-latest` CI + NSIS installer |
+| **Windows VC16/VC17 `php_whalephp.dll`** & **Linux ARM64 / musl** | Exact per-ABI | **Planned** | `config.w32` & PIE `composer.json` shipped; native runner compilation pending |
 
-Code generation and source protection are separate pipelines. Generated Laravel, PHP, Go, or Rust code remains clean and editable unless you explicitly opt into 1-click `AutoProtectBytecode` (`--protect-bytecode`) or run Protection Studio.
+Full details: [Platform & PHP Compatibility Matrix](docs/04-platforms/COMPATIBILITY-MATRIX.md).
 
-## Technology direction
+---
 
-| Layer | Baseline |
+## Documentation Directory (`docs/` — 7 Canonical Sections)
+
+| Section | Key Documents |
 |---|---|
-| Primary application language | Go 1.26+ (modular monolith, authoritative `VERSION` + `-ldflags` provenance) |
-| First-party native PHP bytecode & loader (`ADR-0003`, `ADR-0004`) | **Rust (`native/wallphp-crypto-rs`, zero external crates, OpenSSL 3 `libcrypto`) + Narrow C PHP Zend Extension (`native/wallphp-zend-ext` → `wallphp_loader.so` / `config.w32`, `WPHP02`/`WPHPBC02` binary AST-bytecode)** |
-| Desktop shell | Wails v2 (`v2.17.x`; Ubuntu 24.04 `-tags desktop,production,webkit2_41`, Windows WebView2 `-tags desktop,production` + NSIS Auto-Installer with bundled `wallphp-encoder.exe`) |
-| Desktop UI | Svelte 5 + TypeScript + Vite 8 (presentational only; 10 views; 41 RPC methods; Dark Neutral & Crisp Daylight themes; production source maps disabled) |
-| Local desktop database | SQLite via pure-Go `modernc.org/sqlite` (zero CGO) |
-| Owner API & database | Single modular Go HTTPS service (`cmd/wallphp-api`) + MySQL 8.x |
-| Billing & MoR | Provider-agnostic `PaymentProvider` — Paddle Billing (primary), Polar.sh (secondary), Stripe (enterprise); hosted checkout/portals only (PCI-DSS SAQ-A); Lemon Squeezy excluded (Nov 2026 / Mar 2027 sunset) |
-| Skills & plugins | Workspace Agent Skills (`.agents/skills/`, `agentskills.io`) + Tier-1 compiled Go / Ed25519-signed declarative Skill Packs + Tier-2 planned pure-Go `wazero` Wasm (Go native `.so` rejected) |
-| AI policy & anti-nulling | IETF `__usage_ai-training` & `Content-Usage`, `draft-car-ai-txt-wellknown-00`, W3C `tdmrep.json`, `.aiignore` pack + Ed25519 `manifest.sig` & static tamper/secret-leak scanner (`AN-001`–`AN-007`) |
-| Shared-host fallback | WALLPHP Portable Envelope (`WALLPHP-ENV-V1` AES-256-GCM + Ed25519) for shared hosts forbidding custom PHP extensions |
+| **Index** | [Full Documentation Index](docs/README.md) |
+| **1. Architecture** | [System Architecture](docs/01-architecture/SYSTEM-ARCHITECTURE.md) · [Engine Design](docs/01-architecture/ENGINE-DESIGN.md) · [Artifact Layout](docs/01-architecture/ARTIFACT-AND-EXTENSION-LAYOUT.md) · [Database](docs/01-architecture/DATABASE.md) · [Infrastructure](docs/01-architecture/INFRASTRUCTURE.md) · [Billing](docs/01-architecture/PAYMENT-AND-BILLING-SYSTEM.md) · [Skills & Plugins](docs/01-architecture/SKILL-AND-PLUGIN-SYSTEM.md) · [UI/UX](docs/01-architecture/UI-UX.md) · [Design System](docs/01-architecture/DESIGN-SYSTEM.md) |
+| **2. Encryption** | [`WPHP03` / `WPHPBC03` Format Spec](docs/02-encryption/WHALEPHP-FORMAT-SPEC.md) · [Live Before/After Demo](docs/02-encryption/ENCRYPTION-DEMO-BEFORE-AFTER.md) · [Protection Pipeline](docs/02-encryption/PROTECTION-PIPELINE.md) · [4-Language Code Generation](docs/02-encryption/CODE-GENERATION.md) |
+| **3. Security** | [Threat Model](docs/03-security/THREAT-MODEL.md) · [Anti-AI & Anti-RE Regulations (`REG-01`–`REG-12`)](docs/03-security/ANTI-AI-AND-ANTI-RE-REGULATIONS.md) · [AI Protection & Anti-Nulling (`AN-001`–`AN-007`)](docs/03-security/AI-PROTECTION-AND-ANTI-NULLING.md) · [Reverse-Engineering Threats](docs/03-security/REVERSE-ENGINEERING-THREATS.md) · [Privacy Policy](docs/03-security/PRIVACY-POLICY.md) |
+| **4. Platforms** | [PHP Compatibility Matrix](docs/04-platforms/COMPATIBILITY-MATRIX.md) · [Deployment Profiles](docs/04-platforms/DEPLOYMENT-PROFILES.md) |
+| **5. Testing** | [Testing Strategy](docs/05-testing/TEST-STRATEGY.md) |
+| **6. Roadmap** | [Canonical Roadmap (`v1.0.0`)](docs/06-roadmap/ROADMAP.md) · [Master Engineering Plan](docs/06-roadmap/ENGINEERING-PLAN.md) · [Engineering Mind Map](docs/06-roadmap/ENGINEERING-MIND-MAP.md) |
+| **7. Decisions** | [ADR-0001](docs/07-decisions/ADR-0001-platform-boundaries.md) · [ADR-0002](docs/07-decisions/ADR-0002-payments-plugins-ai-policy.md) · [ADR-0003](docs/07-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md) · [ADR-0004](docs/07-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md) · [ADR-0005](docs/07-decisions/ADR-0005-anti-ai-bytecode-hardening-and-catastrophe-isolation.md) · [ADR-0006](docs/07-decisions/ADR-0006-whalephp-v1-armored-wphp03-and-repo-reorg.md) |
+| **Governance** | [`SECURITY.md`](SECURITY.md) · [`PRIVACY.md`](PRIVACY.md) · [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`VERSION`](VERSION) · [`AGENTS.md`](AGENTS.md) |
 
-Go executables are not PHP Zend extensions. WALLPHP's own `wallphp_loader` uses the native PHP Zend C ABI backed by our Rust cryptographic static library (`ADR-0003`, `ADR-0004`), matching each target PHP minor version (`ZEND_MODULE_API_NO`), OS, architecture, NTS/ZTS, debug mode, compiler runtime, and libc.
+---
 
-## Documentation
+## Non-Negotiable Engineering Rules
 
-### Security, Version Control & Release Governance
-- [Security & anti-leak policy](SECURITY.md)
-- [Changelog (SemVer)](CHANGELOG.md)
-- [Contributing & release tagging guide](CONTRIBUTING.md)
-- [Authoritative `VERSION` file](VERSION)
-- [Local anti-leak pre-commit hook](.githooks/pre-commit) & [hook installer](scripts/install-git-hooks.sh)
-- [CI workflow](.github/workflows/ci.yml) | [Security & leak scan workflow](.github/workflows/security-scan.yml) | [SemVer release workflow](.github/workflows/release.yml)
-
-### Core Architecture & Infrastructure
-- [Documentation index](docs/README.md)
-- [Product charter](docs/00-product/PRODUCT-CHARTER.md)
-- [System architecture](docs/01-architecture/SYSTEM-ARCHITECTURE.md)
-- [Engine design](docs/01-architecture/ENGINE-DESIGN.md)
-- [Artifact and extension layout](docs/01-architecture/ARTIFACT-AND-EXTENSION-LAYOUT.md)
-- [Payment and billing system](docs/01-architecture/PAYMENT-AND-BILLING-SYSTEM.md)
-- [Skill and plugin system](docs/01-architecture/SKILL-AND-PLUGIN-SYSTEM.md)
-- [Infrastructure architecture](docs/02-INFRASTRUCTURE/INFRASTRUCTURE.md)
-- [Database design (SQLite + MySQL)](docs/02-INFRASTRUCTURE/DATABASE.md)
-
-### Desktop UX & Design System
-- [Desktop UI/UX specification](docs/01-DESIGN/UI-UX.md)
-- [Desktop design system](docs/01-DESIGN/DESIGN-SYSTEM.md)
-
-### Pipelines, Compatibility & Testing
-- [Code generation](docs/02-code-generation/CODE-GENERATION.md)
-- [Protection pipeline](docs/03-protection/PROTECTION-PIPELINE.md)
-- [Live Before & After Encryption Demo (`WPHPBC02` / `WPHP02` / Phase 10 `WPHP03`)](docs/03-protection/ENCRYPTION-DEMO-BEFORE-AFTER.md)
-- [Compatibility matrix](docs/04-platforms/COMPATIBILITY-MATRIX.md)
-- [Test strategy](docs/06-testing/TEST-STRATEGY.md)
-
-### Security, Privacy & AI Policy
-- [Threat model](docs/05-security/THREAT-MODEL.md)
-- [Anti-AI Decoding, Anti-Reverse-Engineering & Catastrophe-Prevention Regulations (`REG-01`–`REG-12`)](docs/05-security/ANTI-AI-AND-ANTI-RE-REGULATIONS.md)
-- [AI protection and anti-nulling specification](docs/05-security/AI-PROTECTION-AND-ANTI-NULLING.md)
-- [Privacy summary](PRIVACY.md)
-- [Formal privacy policy (GDPR & 2026 CCPA/CPRA)](docs/05-security/PRIVACY-POLICY.md)
-- [Repository AI ignore policy](.aiignore)
-- [AI directive templates](policies/ai-directives/robots.txt) (`robots.txt`), [`ai.txt`](policies/ai-directives/well-known/ai.txt), [`ai.json`](policies/ai-directives/well-known/ai.json), [`tdmrep.json`](policies/ai-directives/well-known/tdmrep.json), and [`ide-ignore.template`](policies/ai-directives/ide-ignore.template)
-
-### Engineering Plans, Decisions & Workspace Setup
-- [Master engineering plan](docs/07-implementation/ENGINEERING-PLAN.md)
-- [Engineering mind map](docs/07-implementation/ENGINEERING-MIND-MAP.md)
-- [Phase 1 implementation blueprint](docs/07-implementation/PHASE-1-IMPLEMENTATION-BLUEPRINT.md)
-- [Roadmap](docs/08-roadmap/ROADMAP.md)
-- [Deployment profiles & production hardening](docs/10-operations/DEPLOYMENT-PROFILES.md)
-- [ADR-0001: Platform boundaries](docs/11-decisions/ADR-0001-platform-boundaries.md)
-- [ADR-0002: Payments, plugins, tooling, and AI policy](docs/11-decisions/ADR-0002-payments-plugins-ai-policy.md)
-- [ADR-0003: First-party native PHP encryption engine & Rust core](docs/11-decisions/ADR-0003-first-party-native-php-engine-and-rust-core.md)
-- [ADR-0004: Automated native binary PHP bytecode (`WPHP02`/`WPHPBC02`) & 4-language Code Studio](docs/11-decisions/ADR-0004-native-php-bytecode-and-multilang-codegen.md)
-- [ADR-0005: Phase 10 Anti-AI bytecode hardening (`WPHP03`), key revocation & Tier-0 split execution](docs/11-decisions/ADR-0005-anti-ai-bytecode-hardening-and-catastrophe-isolation.md)
-- [Antigravity instructions](AGENTS.md) and [cloud environment setup](.agents/environment.json)
-- [Windows auto-installer script](scripts/install-wallphp-windows.ps1), [NSIS installer spec](packaging/windows/wallphp-installer.nsi), [Windows setup & build script](scripts/windows-setup-and-run.ps1), and [Unix setup & build script](scripts/unix-setup-and-run.sh)
-
-## Non-negotiable engineering rules
-
-- No universal 100% compatibility, 100% security, 100% AI-undetectability, or unbreakable-protection claims.
-- Static AI directives govern compliant AI systems and IDEs; technical integrity and native Zend encryption raise attack cost significantly but cannot stop a privileged `root` host administrator inspecting local CPU execution.
-- Never redistribute PHPcube/ionCube binaries unless the vendor license permits it, and never bypass or decode third-party encoders.
-- Never upload source code remotely by default or transmit workspace contents to AI models silently.
+- Never promise 100% compatibility across untested PHP ABIs, 100% unbreakable secrecy against a privileged `root` host administrator, or unrun test passes.
+- Never commit compiled binaries (`.so`, `.dll`, `.exe`, `.a`, `.lib`), private keys, `.env`, `.keyring`, SQLite DBs, or third-party vendor loaders.
+- Never upload customer source code silently to remote servers or AI models; keep all signing private keys server-side or offline.
+- Never overwrite original source files during protection builds; build strictly into isolated output directories.
 - Never collect or store raw payment card data (hosted MoR checkout/portals only; PCI-DSS SAQ-A).
-- Never overwrite source during a protection build.
-- Never label generated code production-ready until it passes required gates.
-- Never store signing private keys in desktop clients, MySQL tables, or public repositories.

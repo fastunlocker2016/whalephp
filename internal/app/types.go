@@ -373,7 +373,7 @@ type PrivacyPolicyResponse struct {
 type ProtectionPlanRequest struct {
 	SourcePath    string `json:"sourcePath"`
 	InputMode     string `json:"inputMode"` // "directory" | "single_file" | "zip"
-	Engine        string `json:"engine"`    // "sealed-envelope" | "phpcube" | "ioncube"
+	Engine        string `json:"engine"`    // "whalephp-native" | "wallphp-native" | "sealed-envelope"
 	ProductID     string `json:"productId"`
 	ProtectRoutes bool   `json:"protectRoutes"`
 }

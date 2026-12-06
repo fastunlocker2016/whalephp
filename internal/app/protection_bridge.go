@@ -18,11 +18,10 @@ import (
 	"github.com/fastunlocker2016/whalephp/internal/protection"
 	"github.com/fastunlocker2016/whalephp/internal/runtimephp"
 	"github.com/fastunlocker2016/whalephp/internal/scanner"
-	"github.com/fastunlocker2016/whalephp/internal/vendoradapter"
 )
 
 const (
-	defaultProtectionProductID = "wallphp-app"
+	defaultProtectionProductID = "whalephp-app"
 	maxCachedEphemeralKeys     = 32
 )
 
@@ -63,78 +62,12 @@ func (a *archiveAdapter) CreateAndVerifyZIP(ctx context.Context, srcDir, destZIP
 	return res.ArchiveSHA256, nil
 }
 
-// vendorEncoderAdapter bridges internal/vendoradapter.EncoderAdapter into protection.VendorEncoder.
-type vendorEncoderAdapter struct {
-	engine  protection.EngineID
-	adapter vendoradapter.EncoderAdapter
-}
-
-var _ protection.VendorEncoder = (*vendorEncoderAdapter)(nil)
-
-func (v *vendorEncoderAdapter) Engine() protection.EngineID {
-	return v.engine
-}
-
-func (v *vendorEncoderAdapter) Encode(ctx context.Context, req protection.VendorEncodeRequest) (protection.VendorEncodeResult, error) {
-	if v.adapter == nil {
-		return protection.VendorEncodeResult{Engine: v.engine}, fmt.Errorf("%w: vendor adapter not configured", protection.ErrEngineUnavailable)
-	}
-	vReq := vendoradapter.EncodeRequest{
-		WorkspaceDir:      req.WorkInputDir,
-		OutputDir:         req.WorkOutDir,
-		PHPTarget:         req.TargetPHP,
-		ProtectedRelPaths: append([]string(nil), req.Files...),
-		EncoderBinaryPath: req.Options["encoder_binary_path"],
-		LicenseFilePath:   req.Options["license_file_path"],
-		PHPRuntimePath:    req.Options["php_runtime_path"],
-		EncryptScriptPath: req.Options["encrypt_script_path"],
-	}
-
-	encRes, err := v.adapter.Encode(ctx, vReq)
-	warnings := make([]string, 0, len(encRes.Warnings))
-	warnings = append(warnings, encRes.Warnings...)
-	if err != nil {
-		return protection.VendorEncodeResult{
-			Engine:   v.engine,
-			Warnings: warnings,
-		}, err
-	}
-
-	encoded := make([]string, len(req.Files))
-	copy(encoded, req.Files)
-	return protection.VendorEncodeResult{
-		Engine:         v.engine,
-		EncoderVersion: encRes.CommandSummary,
-		EncodedFiles:   encoded,
-		Warnings:       warnings,
-	}, nil
-}
-
-func (a *DesktopApp) resolveVendorEncoder(engine protection.EngineID) protection.VendorEncoder {
-	switch engine {
-	case protection.EnginePHPcube:
-		if enc, ok := a.phpcube.(vendoradapter.EncoderAdapter); ok {
-			return &vendorEncoderAdapter{engine: engine, adapter: enc}
-		}
-		return &vendorEncoderAdapter{engine: engine, adapter: vendoradapter.NewPHPcubeAdapter("")}
-	case protection.EngineIonCube:
-		if enc, ok := a.ioncube.(vendoradapter.EncoderAdapter); ok {
-			return &vendorEncoderAdapter{engine: engine, adapter: enc}
-		}
-		return &vendorEncoderAdapter{engine: engine, adapter: vendoradapter.NewIonCubeAdapter("")}
-	default:
-		return nil
-	}
-}
-
 func (a *DesktopApp) newProtectionPipeline() *protection.Pipeline {
 	return protection.NewPipeline(
 		protection.WithPipelineClock(a.clk),
 		protection.WithPipelineIDGenerator(a.ids),
 		protection.WithArchiveHandler(newArchiveAdapter()),
 		protection.WithVendorEncoder(nativeengine.NewAdapter(a.repoRoot)),
-		protection.WithVendorEncoder(a.resolveVendorEncoder(protection.EnginePHPcube)),
-		protection.WithVendorEncoder(a.resolveVendorEncoder(protection.EngineIonCube)),
 	)
 }
 
@@ -296,7 +229,7 @@ func (a *DesktopApp) executeProtectionInternal(
 	}
 
 	var aesKey []byte
-	if engine == protection.EngineSealedEnvelope || engine == protection.EngineWALLPHPNative {
+	if engine == protection.EngineSealedEnvelope || protection.IsNativeEngine(engine) {
 		aesKey, err = protection.GenerateEnvelopeKey()
 		if err != nil {
 			return ProtectionExecuteResult{}, err
@@ -367,7 +300,7 @@ func (a *DesktopApp) executeProtectionInternal(
 	result := mapBuildResultToDTO(buildRes, req.AttachAIDirectives)
 
 	if req.RunLiveTest {
-		if engine == protection.EngineWALLPHPNative {
+		if protection.IsNativeEngine(engine) {
 			resolvedEntry := liveEntry
 			if resolvedEntry == "" {
 				resolvedEntry = detectDefaultLiveEntry(buildRes.OutputDir, buildRes.Files)
@@ -844,7 +777,7 @@ func parseProtectionEngine(raw string) (protection.EngineID, error) {
 	}
 	eng := protection.EngineID(trimmed)
 	if !protection.IsValidEngine(eng) {
-		return "", fmt.Errorf("unsupported engine %q (expected wallphp-native, sealed-envelope, phpcube, or ioncube)", raw)
+		return "", fmt.Errorf("unsupported engine %q (expected whalephp-native, wallphp-native, or sealed-envelope)", raw)
 	}
 	return eng, nil
 }

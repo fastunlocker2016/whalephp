@@ -1,23 +1,32 @@
 use crate::openssl_ffi::{
-    aes_256_gcm_decrypt, aes_256_gcm_encrypt, cleanse, ed25519_sign, ed25519_verify, hkdf_sha256,
-    random_bytes, SecretBytes,
+    aes_256_gcm_decrypt, aes_256_gcm_encrypt, cleanse, constant_time_eq, ed25519_sign,
+    ed25519_verify, hkdf_sha256, random_bytes, sha256, SecretBytes,
 };
 
 pub const FRAME_MAGIC: [u8; 6] = *b"WPHP01";
 pub const BYTECODE_MAGIC: [u8; 8] = *b"WPHPBC02";
+pub const BYTECODE_MAGIC_V3: [u8; 8] = *b"WPHPBC03";
 pub const FRAME_VERSION: u16 = 1;
 pub const MAX_CIPHERTEXT_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_FILE_BYTES: usize = MAX_CIPHERTEXT_BYTES + 64 * 1024;
+pub const MAX_FILE_BYTES: usize = MAX_CIPHERTEXT_BYTES + 6 * 1024 * 1024; // accommodates base64 armor expansion
 
 pub const FLAG_STRICT_RUNTIME: u32 = 1 << 0;
 pub const FLAG_DOMAIN_BOUND: u32 = 1 << 1;
 pub const FLAG_TIME_LIMITED: u32 = 1 << 2;
 pub const FLAG_COMMENTS_STRIPPED: u32 = 1 << 3;
 pub const FLAG_BYTECODE_PAYLOAD: u32 = 1 << 4;
+pub const FLAG_OPAQUE_PATH_HASH: u32 = 1 << 5;
+pub const FLAG_SEMANTIC_STRIPPED: u32 = 1 << 6;
+pub const FLAG_ARMORED_B64: u32 = 1 << 7;
 
-/// Friendly PHP loader guard emitted before the binary WPHP01/WPHP02 payload.
-/// If wallphp_loader is missing on a server, PHP stops cleanly without leaking ciphertext.
-pub const PHP_GUARD_STUB: &[u8] = b"<?php if(!extension_loaded('wallphp_loader')){if(PHP_SAPI==='cli'){fwrite(STDERR,\"WALLPHP Native Loader (wallphp_loader) is required to run this protected file.\\n\");}else{http_response_code(500);echo \"WALLPHP Native Loader (wallphp_loader) is required to run this protected file.\\n\";}exit(1);}__halt_compiler();\n";
+pub const ARMOR_BEGIN: &[u8] = b"/* WHALEPHP:B64:";
+pub const ARMOR_END: &[u8] = b"WHALEPHP:END */";
+
+/// Friendly PHP loader guard emitted before binary WPHP01/WPHP02 payloads (legacy compatibility).
+pub const PHP_GUARD_STUB: &[u8] = b"<?php if(!extension_loaded('whalephp')&&!extension_loaded('wallphp_loader')){if(PHP_SAPI==='cli'){fwrite(STDERR,\"This application requires the WhalePHP loader extension.\\n\");}else{http_response_code(500);echo \"This application requires the WhalePHP loader extension.\\n\";}exit(1);}__halt_compiler();\n";
+
+/// Clean commercial WhalePHP loader guard emitted before armored `/* WHALEPHP:B64:... WHALEPHP:END */` WPHP03 payloads.
+pub const PHP_WHALEPHP_GUARD_STUB: &[u8] = b"<?php\n// WhalePHP Protected File - WPHP03 Native Binary Bytecode\n// Requires the WhalePHP Zend Engine Loader Extension (whalephp)\nif (!extension_loaded('whalephp')) {\n    if (PHP_SAPI === 'cli') {\n        fwrite(STDERR, \"This application requires the WhalePHP loader extension.\\n\");\n    } else {\n        http_response_code(500);\n        echo \"This application requires the WhalePHP loader extension.\\n\";\n    }\n    exit(1);\n}\n";
 
 #[derive(Debug, Clone)]
 pub struct SealOptions {
@@ -33,6 +42,9 @@ pub struct SealOptions {
     pub include_php_guard_stub: bool,
     pub strip_comments: bool,
     pub payload_is_bytecode: bool,
+    pub opaque_path_hash: bool,
+    pub semantic_stripped: bool,
+    pub armored_b64: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +84,26 @@ fn normalize_rel_path(path: &str) -> String {
         .to_string()
 }
 
-/// Locate the `WPHP01` binary frame offset inside raw file bytes.
+/// Locate an ASCII-armored `/* WHALEPHP:B64:... WHALEPHP:END */` block within the file.
+pub fn locate_armor_bounds(file_bytes: &[u8]) -> Option<(usize, usize, bool)> {
+    let search_cap = file_bytes.len().min(1024);
+    let begin_pos = file_bytes[..search_cap]
+        .windows(ARMOR_BEGIN.len())
+        .position(|w| w == ARMOR_BEGIN)?;
+    let content_start = begin_pos + ARMOR_BEGIN.len();
+    let tail = &file_bytes[content_start..];
+    let rel_end = tail
+        .windows(ARMOR_END.len())
+        .rposition(|w| w == ARMOR_END)?;
+    let content_end = content_start + rel_end;
+    let after_end = &file_bytes[content_end + ARMOR_END.len()..];
+    if !after_end.iter().all(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    Some((content_start, content_end, begin_pos > 0))
+}
+
+/// Locate the legacy binary `WPHP01` frame offset inside raw file bytes.
 pub fn locate_frame_offset(file_bytes: &[u8]) -> Option<(usize, bool)> {
     if file_bytes.len() >= FRAME_MAGIC.len() && file_bytes[..FRAME_MAGIC.len()] == FRAME_MAGIC {
         return Some((0, false));
@@ -108,6 +139,13 @@ pub fn locate_frame_offset(file_bytes: &[u8]) -> Option<(usize, bool)> {
 }
 
 pub fn has_native_magic(file_bytes: &[u8]) -> bool {
+    let search_cap = file_bytes.len().min(1024);
+    if file_bytes[..search_cap]
+        .windows(ARMOR_BEGIN.len())
+        .any(|w| w == ARMOR_BEGIN)
+    {
+        return true;
+    }
     locate_frame_offset(file_bytes).is_some()
 }
 
@@ -479,7 +517,154 @@ pub fn strip_php_comments(src: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Seal raw PHP source bytes into a signed, authenticated WALLPHP Native (`WPHP01`) file.
+fn json_escape_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 4);
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+pub fn base64_encode(input: &[u8], url_safe_no_pad: bool) -> String {
+    let table: &[u8; 64] = if url_safe_no_pad {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    } else {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    };
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i];
+        let b1 = if i + 1 < input.len() { input[i + 1] } else { 0 };
+        let b2 = if i + 2 < input.len() { input[i + 2] } else { 0 };
+        out.push(table[(b0 >> 2) as usize] as char);
+        out.push(table[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if i + 1 < input.len() {
+            out.push(table[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        } else if !url_safe_no_pad {
+            out.push('=');
+        }
+        if i + 2 < input.len() {
+            out.push(table[(b2 & 0x3f) as usize] as char);
+        } else if !url_safe_no_pad {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+fn b64_val(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' | b'-' => Some(62),
+        b'/' | b'_' => Some(63),
+        _ => None,
+    }
+}
+
+pub fn base64_decode(input: &[u8]) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input
+        .iter()
+        .copied()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() {
+        return Err("empty base64 payload".to_string());
+    }
+    let trimmed = match clean.iter().rposition(|&b| b != b'=') {
+        Some(idx) => &clean[..=idx],
+        None => return Err("invalid base64 padding".to_string()),
+    };
+    let pad_count = clean.len() - trimmed.len();
+    if pad_count > 2 || (pad_count > 0 && (clean.len() & 3) != 0) || (trimmed.len() & 3) == 1 {
+        return Err("invalid base64 length or padding".to_string());
+    }
+    let mut out = Vec::with_capacity((trimmed.len() * 3) / 4);
+    let mut i = 0;
+    while i < trimmed.len() {
+        let rem = trimmed.len() - i;
+        let v0 = b64_val(trimmed[i]).ok_or("invalid base64 character")?;
+        let v1 = b64_val(trimmed[i + 1]).ok_or("invalid base64 character")?;
+        out.push((v0 << 2) | (v1 >> 4));
+        if rem >= 3 {
+            let v2 = b64_val(trimmed[i + 2]).ok_or("invalid base64 character")?;
+            out.push((v1 << 4) | (v2 >> 2));
+            if rem >= 4 {
+                let v3 = b64_val(trimmed[i + 3]).ok_or("invalid base64 character")?;
+                out.push((v2 << 6) | v3);
+            }
+        }
+        i += 4;
+    }
+    Ok(out)
+}
+
+fn format_armored_jose_and_claims(meta: &FrameMetadata) -> (String, String) {
+    let bc_tag = if (meta.flags & FLAG_SEMANTIC_STRIPPED) != 0 {
+        "WPHPBC03"
+    } else if (meta.flags & FLAG_BYTECODE_PAYLOAD) != 0 {
+        "WPHPBC02"
+    } else {
+        "source"
+    };
+    let jose = format!(
+        "{{\"alg\":\"Ed25519\",\"enc\":\"A256GCM\",\"kdf\":\"HKDF-SHA256\",\"fmt\":\"WPHP03\",\"bc\":\"{}\"}}",
+        bc_tag
+    );
+    let claims = format!(
+        "{{\"kid\":\"{}\",\"prod\":\"{}\",\"path\":\"{}\",\"domain\":\"{}\",\"exp\":{},\"flags\":{}}}",
+        json_escape_str(&meta.key_id),
+        json_escape_str(&meta.product_id),
+        json_escape_str(&meta.rel_path),
+        json_escape_str(&meta.allowed_domain),
+        meta.expires_at_unix,
+        meta.flags
+    );
+    (
+        base64_encode(jose.as_bytes(), true),
+        base64_encode(claims.as_bytes(), true),
+    )
+}
+
+fn wrap_armored_php_file(frame: &[u8], meta: &FrameMetadata, include_guard: bool) -> Vec<u8> {
+    let (jose_b64, claims_b64) = format_armored_jose_and_claims(meta);
+    let frame_b64 = base64_encode(frame, false);
+    let mut out = Vec::with_capacity(
+        PHP_WHALEPHP_GUARD_STUB.len() + jose_b64.len() + claims_b64.len() + frame_b64.len() + 128,
+    );
+    if include_guard {
+        out.extend_from_slice(PHP_WHALEPHP_GUARD_STUB);
+    }
+    out.extend_from_slice(ARMOR_BEGIN);
+    out.extend_from_slice(jose_b64.as_bytes());
+    out.push(b'\n');
+    out.extend_from_slice(b"   ");
+    out.extend_from_slice(claims_b64.as_bytes());
+    out.push(b'\n');
+    for chunk in frame_b64.as_bytes().chunks(76) {
+        out.extend_from_slice(b"   ");
+        out.extend_from_slice(chunk);
+        out.push(b'\n');
+    }
+    out.extend_from_slice(b"   ");
+    out.extend_from_slice(ARMOR_END);
+    out.push(b'\n');
+    out
+}
+
+/// Seal PHP source or binary `WPHPBC02`/`WPHPBC03` bytecode into a signed, authenticated
+/// WhalePHP (`WPHP03` armored / `WPHP02` / `WPHP01`) file.
 pub fn seal_php_source(
     plaintext: &[u8],
     master_key: &[u8; 32],
@@ -499,12 +684,18 @@ pub fn seal_php_source(
     if product_id.is_empty() {
         return Err("product_id is required".to_string());
     }
-    let rel_path = normalize_rel_path(&opts.rel_path);
-    if rel_path.is_empty() || rel_path.contains("..") {
-        return Err("invalid rel_path for WPHP01 binding".to_string());
+    let rel_path_norm = normalize_rel_path(&opts.rel_path);
+    if rel_path_norm.is_empty() || rel_path_norm.contains("..") {
+        return Err("invalid rel_path for WPHP binding".to_string());
     }
+    let bound_rel_path = if opts.opaque_path_hash {
+        let digest = sha256(rel_path_norm.as_bytes())?;
+        format!("sha256:{}", hex_encode(&digest))
+    } else {
+        rel_path_norm
+    };
     let key_id = if opts.key_id.trim().is_empty() {
-        "wallphp-native-v1"
+        "whalephp-v1"
     } else {
         opts.key_id.trim()
     };
@@ -521,12 +712,24 @@ pub fn seal_php_source(
         flags |= FLAG_TIME_LIMITED;
     }
     if opts.payload_is_bytecode {
-        if plaintext.len() < 20 || plaintext[..BYTECODE_MAGIC.len()] != BYTECODE_MAGIC {
-            return Err("invalid WPHPBC02 bytecode payload header".to_string());
+        let is_v2 = plaintext.len() >= 20 && plaintext[..BYTECODE_MAGIC.len()] == BYTECODE_MAGIC;
+        let is_v3 =
+            plaintext.len() >= 20 && plaintext[..BYTECODE_MAGIC_V3.len()] == BYTECODE_MAGIC_V3;
+        if !is_v2 && !is_v3 {
+            return Err("invalid WPHPBC02/WPHPBC03 bytecode payload header".to_string());
         }
         flags |= FLAG_BYTECODE_PAYLOAD;
+        if is_v3 || opts.semantic_stripped {
+            flags |= FLAG_SEMANTIC_STRIPPED;
+        }
     } else if opts.strip_comments {
         flags |= FLAG_COMMENTS_STRIPPED;
+    }
+    if opts.opaque_path_hash {
+        flags |= FLAG_OPAQUE_PATH_HASH;
+    }
+    if opts.armored_b64 {
+        flags |= FLAG_ARMORED_B64;
     }
 
     let mut stripped_buf: Option<Vec<u8>> = if !opts.payload_is_bytecode && opts.strip_comments {
@@ -549,14 +752,14 @@ pub fn seal_php_source(
     frame.extend_from_slice(&opts.expires_at_unix.to_le_bytes());
     push_len_prefixed(&mut frame, key_id, 128, "key_id")?;
     push_len_prefixed(&mut frame, product_id, 128, "product_id")?;
-    push_len_prefixed(&mut frame, &rel_path, 512, "rel_path")?;
+    push_len_prefixed(&mut frame, &bound_rel_path, 512, "rel_path")?;
     push_len_prefixed(&mut frame, &allowed_domain, 255, "allowed_domain")?;
 
     let aad_end = frame.len();
     let mut nonce = [0u8; 12];
     random_bytes(&mut nonce)?;
 
-    let mut file_key = derive_file_key(master_key, &nonce, product_id, &rel_path)?;
+    let mut file_key = derive_file_key(master_key, &nonce, product_id, &bound_rel_path)?;
     let enc_res = aes_256_gcm_encrypt(&file_key, &nonce, &frame[..aad_end], effective_plaintext);
     cleanse(&mut file_key);
     if let Some(ref mut buf) = stripped_buf {
@@ -573,7 +776,27 @@ pub fn seal_php_source(
     let signature = ed25519_sign(ed25519_seed, &frame)?;
     frame.extend_from_slice(&signature);
 
-    if opts.include_php_guard_stub {
+    if opts.armored_b64 {
+        let meta = FrameMetadata {
+            format_version: FRAME_VERSION,
+            flags,
+            min_php_version_id: opts.min_php_version_id,
+            max_php_version_id: opts.max_php_version_id,
+            issued_at_unix: opts.issued_at_unix,
+            expires_at_unix: opts.expires_at_unix,
+            key_id: key_id.to_string(),
+            product_id: product_id.to_string(),
+            rel_path: bound_rel_path,
+            allowed_domain,
+            ciphertext_len: ciphertext.len(),
+            has_php_guard_stub: opts.include_php_guard_stub,
+        };
+        Ok(wrap_armored_php_file(
+            &frame,
+            &meta,
+            opts.include_php_guard_stub,
+        ))
+    } else if opts.include_php_guard_stub {
         let mut full = Vec::with_capacity(PHP_GUARD_STUB.len() + frame.len());
         full.extend_from_slice(PHP_GUARD_STUB);
         full.extend_from_slice(&frame);
@@ -583,49 +806,44 @@ pub fn seal_php_source(
     }
 }
 
-struct ParsedFrame<'a> {
+struct ParsedFrameOwned {
     meta: FrameMetadata,
-    aad_slice: &'a [u8],
-    signed_slice: &'a [u8],
+    frame_buf: Vec<u8>,
+    aad_end: usize,
+    ct_start: usize,
+    ct_end: usize,
     nonce: [u8; 12],
     tag: [u8; 16],
-    ciphertext: &'a [u8],
     signature: [u8; 64],
 }
 
-fn parse_frame(file_bytes: &[u8]) -> Result<ParsedFrame<'_>, String> {
-    if file_bytes.len() > MAX_FILE_BYTES {
-        return Err(format!(
-            "protected file exceeds {} byte cap",
-            MAX_FILE_BYTES
-        ));
-    }
-    let (offset, has_guard) =
-        locate_frame_offset(file_bytes).ok_or("not a WALLPHP Native (WPHP01) protected file")?;
-    let frame = &file_bytes[offset..];
+fn parse_binary_frame_bytes(frame: Vec<u8>, has_guard: bool) -> Result<ParsedFrameOwned, String> {
     if frame.len() < 6 + 2 + 4 + 4 + 4 + 8 + 8 + 8 + 12 + 16 + 4 + 64 {
-        return Err("WPHP01 frame is truncated".to_string());
+        return Err("WPHP frame is truncated".to_string());
     }
-    let mut cursor: usize = 6; // already checked FRAME_MAGIC
-    let version = read_u16(frame, &mut cursor)?;
+    if frame[..FRAME_MAGIC.len()] != FRAME_MAGIC {
+        return Err("invalid WPHP binary frame magic".to_string());
+    }
+    let mut cursor: usize = 6;
+    let version = read_u16(&frame, &mut cursor)?;
     if version != FRAME_VERSION {
-        return Err(format!("unsupported WPHP01 format version {}", version));
+        return Err(format!("unsupported WPHP format version {}", version));
     }
-    let flags = read_u32(frame, &mut cursor)?;
-    let min_php_version_id = read_u32(frame, &mut cursor)?;
-    let max_php_version_id = read_u32(frame, &mut cursor)?;
-    let issued_at_unix = read_i64(frame, &mut cursor)?;
-    let expires_at_unix = read_i64(frame, &mut cursor)?;
-    let key_id = read_utf8_field(frame, &mut cursor, 128)?;
-    let product_id = read_utf8_field(frame, &mut cursor, 128)?;
-    let rel_path = read_utf8_field(frame, &mut cursor, 512)?;
-    let allowed_domain = read_utf8_field(frame, &mut cursor, 255)?;
+    let flags = read_u32(&frame, &mut cursor)?;
+    let min_php_version_id = read_u32(&frame, &mut cursor)?;
+    let max_php_version_id = read_u32(&frame, &mut cursor)?;
+    let issued_at_unix = read_i64(&frame, &mut cursor)?;
+    let expires_at_unix = read_i64(&frame, &mut cursor)?;
+    let key_id = read_utf8_field(&frame, &mut cursor, 128)?;
+    let product_id = read_utf8_field(&frame, &mut cursor, 128)?;
+    let rel_path = read_utf8_field(&frame, &mut cursor, 512)?;
+    let allowed_domain = read_utf8_field(&frame, &mut cursor, 255)?;
 
     let aad_end = cursor;
     let nonce_end = cursor.checked_add(12).ok_or("offset overflow")?;
     let tag_end = nonce_end.checked_add(16).ok_or("offset overflow")?;
     if tag_end + 4 > frame.len() {
-        return Err("truncated WPHP01 nonce/tag".to_string());
+        return Err("truncated WPHP nonce/tag".to_string());
     }
     let mut nonce = [0u8; 12];
     nonce.copy_from_slice(&frame[cursor..nonce_end]);
@@ -633,15 +851,16 @@ fn parse_frame(file_bytes: &[u8]) -> Result<ParsedFrame<'_>, String> {
     tag.copy_from_slice(&frame[nonce_end..tag_end]);
     cursor = tag_end;
 
-    let ct_len = read_u32(frame, &mut cursor)? as usize;
+    let ct_len = read_u32(&frame, &mut cursor)? as usize;
     if ct_len == 0 || ct_len > MAX_CIPHERTEXT_BYTES {
-        return Err(format!("invalid WPHP01 ciphertext length {}", ct_len));
+        return Err(format!("invalid WPHP ciphertext length {}", ct_len));
     }
+    let ct_start = cursor;
     let ct_end = cursor.checked_add(ct_len).ok_or("offset overflow")?;
     let sig_end = ct_end.checked_add(64).ok_or("offset overflow")?;
     if sig_end != frame.len() {
         return Err(format!(
-            "WPHP01 frame trailing/missing bytes (expected {}, got {})",
+            "WPHP frame trailing/missing bytes (expected {}, got {})",
             sig_end,
             frame.len()
         ));
@@ -650,7 +869,7 @@ fn parse_frame(file_bytes: &[u8]) -> Result<ParsedFrame<'_>, String> {
     let mut signature = [0u8; 64];
     signature.copy_from_slice(&frame[ct_end..sig_end]);
 
-    Ok(ParsedFrame {
+    Ok(ParsedFrameOwned {
         meta: FrameMetadata {
             format_version: version,
             flags,
@@ -665,29 +884,68 @@ fn parse_frame(file_bytes: &[u8]) -> Result<ParsedFrame<'_>, String> {
             ciphertext_len: ct_len,
             has_php_guard_stub: has_guard,
         },
-        aad_slice: &frame[..aad_end],
-        signed_slice: &frame[..ct_end],
+        frame_buf: frame,
+        aad_end,
+        ct_start,
+        ct_end,
         nonce,
         tag,
-        ciphertext: &frame[cursor..ct_end],
         signature,
     })
 }
 
-/// Inspect metadata of a WPHP01 file without decrypting ciphertext (optionally verifying Ed25519).
+fn parse_frame(file_bytes: &[u8]) -> Result<ParsedFrameOwned, String> {
+    if file_bytes.len() > MAX_FILE_BYTES {
+        return Err(format!(
+            "protected file exceeds {} byte cap",
+            MAX_FILE_BYTES
+        ));
+    }
+    if let Some((start, end, has_guard)) = locate_armor_bounds(file_bytes) {
+        let body = std::str::from_utf8(&file_bytes[start..end])
+            .map_err(|_| "armored WHALEPHP:B64 block is not valid UTF-8".to_string())?;
+        let tokens: Vec<&str> = body.split_whitespace().collect();
+        if tokens.len() < 3 {
+            return Err("truncated WHALEPHP:B64 armored block".to_string());
+        }
+        let seen_jose = tokens[0];
+        let seen_claims = tokens[1];
+        let frame_b64: String = tokens[2..].concat();
+        let raw_frame = base64_decode(frame_b64.as_bytes())?;
+        let parsed = parse_binary_frame_bytes(raw_frame, has_guard)?;
+        if (parsed.meta.flags & FLAG_ARMORED_B64) == 0 {
+            return Err("armored container missing FLAG_ARMORED_B64 in signed header".to_string());
+        }
+        let (expected_jose, expected_claims) = format_armored_jose_and_claims(&parsed.meta);
+        if !constant_time_eq(seen_jose.as_bytes(), expected_jose.as_bytes())
+            || !constant_time_eq(seen_claims.as_bytes(), expected_claims.as_bytes())
+        {
+            return Err(
+                "armored WHALEPHP:B64 header/claims mismatch against signed frame".to_string(),
+            );
+        }
+        return Ok(parsed);
+    }
+
+    let (offset, has_guard) =
+        locate_frame_offset(file_bytes).ok_or("not a WhalePHP protected file")?;
+    parse_binary_frame_bytes(file_bytes[offset..].to_vec(), has_guard)
+}
+
+/// Inspect metadata of a WhalePHP (`WPHP03`/`WPHP02`/`WPHP01`) file without decrypting ciphertext.
 pub fn inspect_frame(
     file_bytes: &[u8],
     public_key: Option<&[u8; 32]>,
 ) -> Result<FrameMetadata, String> {
     let parsed = parse_frame(file_bytes)?;
     if let Some(pk) = public_key {
-        ed25519_verify(pk, parsed.signed_slice, &parsed.signature)?;
+        ed25519_verify(pk, &parsed.frame_buf[..parsed.ct_end], &parsed.signature)?;
     }
     Ok(parsed.meta)
 }
 
-/// Extract the `key_id` string from a WPHP01 frame header without decrypting,
-/// enabling multi-key keyring rotation in `wallphp_loader`.
+/// Extract the `key_id` string from a WhalePHP frame header without decrypting,
+/// enabling multi-key keyring rotation and key revocation in `whalephp`.
 pub fn peek_frame_key_id(file_bytes: &[u8]) -> Result<String, String> {
     let parsed = parse_frame(file_bytes)?;
     Ok(parsed.meta.key_id)
@@ -739,18 +997,49 @@ pub fn host_matches_policy(allowed_domain_csv: &str, runtime_host: &str) -> bool
     false
 }
 
-/// Verify actual filesystem path matches the signed relative path suffix (prevents cross-file swapping/relocation).
+/// Verify actual filesystem path matches the signed relative path suffix or opaque `sha256:<hex>` binding.
 pub fn path_matches_bound_rel(bound_rel_path: &str, actual_file_path: &str) -> bool {
-    let bound = normalize_rel_path(bound_rel_path);
-    let actual = actual_file_path.trim().replace('\\', "/");
-    if bound.is_empty() || actual.is_empty() {
+    let actual_raw = actual_file_path.trim().replace('\\', "/");
+    if bound_rel_path.trim().is_empty() || actual_raw.is_empty() {
         return true;
     }
-    if actual == bound {
+    if let Some(hex_digest) = bound_rel_path.trim().strip_prefix("sha256:") {
+        let expected = match hex_decode(hex_digest) {
+            Ok(d) if d.len() == 32 => d,
+            _ => return false,
+        };
+        let norm_actual = actual_raw.trim_start_matches("./").trim_start_matches('/');
+        if norm_actual.is_empty() {
+            return false;
+        }
+        // Check full normalized path and every '/'-delimited suffix against expected SHA-256
+        if let Ok(d) = sha256(norm_actual.as_bytes()) {
+            if constant_time_eq(&d, &expected) {
+                return true;
+            }
+        }
+        let norm_bytes = norm_actual.as_bytes();
+        for (idx, &b) in norm_bytes.iter().enumerate() {
+            if b == b'/' && idx + 1 < norm_bytes.len() {
+                if let Ok(d) = sha256(&norm_bytes[idx + 1..]) {
+                    if constant_time_eq(&d, &expected) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    let bound = normalize_rel_path(bound_rel_path);
+    if bound.is_empty() {
+        return true;
+    }
+    if actual_raw == bound {
         return true;
     }
     let suffix = format!("/{}", bound);
-    actual.ends_with(&suffix)
+    actual_raw.ends_with(&suffix)
 }
 
 /// Verify Ed25519 signature, policy constraints (PHP version, expiry, domain, path binding),
@@ -764,7 +1053,11 @@ pub fn open_php_payload(
     let parsed = parse_frame(file_bytes)?;
 
     // 1. Verify-before-decrypt: Ed25519 signature check over full header + metadata + ciphertext
-    ed25519_verify(public_key, parsed.signed_slice, &parsed.signature)?;
+    ed25519_verify(
+        public_key,
+        &parsed.frame_buf[..parsed.ct_end],
+        &parsed.signature,
+    )?;
 
     // 2. Check PHP version constraints (if specified)
     if ctx.php_version_id > 0 {
@@ -787,7 +1080,7 @@ pub fn open_php_payload(
     // 3. Check license expiration timestamp (fail-closed)
     if parsed.meta.expires_at_unix > 0 && ctx.now_unix > parsed.meta.expires_at_unix {
         return Err(format!(
-            "WALLPHP protected artifact expired at unix {} (current {})",
+            "WhalePHP protected artifact expired at unix {} (current {})",
             parsed.meta.expires_at_unix, ctx.now_unix
         ));
     }
@@ -802,7 +1095,7 @@ pub fn open_php_payload(
         ));
     }
 
-    // 5. Check path relocation binding (prevents swapping/renaming signed stubs)
+    // 5. Check path relocation binding (supports both opaque sha256: and legacy rel_path)
     if !ctx.actual_file_path.is_empty()
         && !path_matches_bound_rel(&parsed.meta.rel_path, ctx.actual_file_path)
     {
@@ -822,8 +1115,8 @@ pub fn open_php_payload(
     let dec_res = aes_256_gcm_decrypt(
         &file_key,
         &parsed.nonce,
-        parsed.aad_slice,
-        parsed.ciphertext,
+        &parsed.frame_buf[..parsed.aad_end],
+        &parsed.frame_buf[parsed.ct_start..parsed.ct_end],
         &parsed.tag,
     );
     cleanse(&mut file_key);

@@ -44,7 +44,7 @@ func IsValidLayerProfile(p LayerProfile) bool {
 	return p == LayerProfileMinimal || p == LayerProfileStandard || p == LayerProfileEnterprise
 }
 
-// QualityLabel captures the honest progressive verification stage from docs/02-code-generation/CODE-GENERATION.md.
+// QualityLabel captures the honest progressive verification stage from docs/02-encryption/CODE-GENERATION.md.
 // Generated output is never automatically labeled "100% production-ready".
 type QualityLabel string
 

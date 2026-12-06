@@ -9,11 +9,11 @@ import (
 
 // Version, Commit, and BuildDate are overridden at link time via -ldflags:
 //
-//	-X github.com/fastunlocker2016/whalephp/internal/version.Version=0.9.0
+//	-X github.com/fastunlocker2016/whalephp/internal/version.Version=1.0.0
 //	-X github.com/fastunlocker2016/whalephp/internal/version.Commit=<sha>
 //	-X github.com/fastunlocker2016/whalephp/internal/version.BuildDate=<rfc3339>
 var (
-	Version   = "0.9.0"
+	Version   = "1.0.0"
 	Commit    = "dev"
 	BuildDate = "unknown"
 )
